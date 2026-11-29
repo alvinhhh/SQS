@@ -44,9 +44,13 @@ without one stay read-only until they are linked to it.
 
 ## Against scraping
 
-- Nothing is reachable without signing in, `robots.txt` disallows every crawler (only Discord's
-  link-preview fetcher is let in, and it sees the sign-in page like anyone else), and every response
-  is marked `noindex`.
+- Nothing is reachable without signing in. Search engines, web archives and AI crawlers that say who
+  they are get "Not found." at every address but `robots.txt`; every response and page is marked
+  `noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate`. `robots.txt` lets in
+  Discord's link-preview fetcher (it sees the sign-in page like anyone else) and the big search
+  engines (so they find nothing and drop even a bare address linked from elsewhere), and disallows
+  everyone else. Archives that pose as a browser, such as archive.today, can only ever capture the
+  sign-in and privacy pages. Keep Cloudflare's Always Online off: it sends pages to the Internet Archive.
 - Data is only handed to the catalog page's own request. Opening a data address directly, calling it
   from another site, or fetching it with a plain script gets a 403.
 - The list arrives 20 summaries at a time, searched and ordered on the server. A full intro and any

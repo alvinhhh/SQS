@@ -525,8 +525,41 @@ test('each member has a per-minute allowance, counted separately for the list an
 test('crawlers are told to stay out', async () => {
   const response = await get(makeEnv(), '/robots.txt');
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /User-agent: \*\nDisallow: \/\n$/);
-  assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  const text = await response.text();
+  assert.match(text, /User-agent: \*\nDisallow: \/\n$/);
+  // The big search engines may look, only to find nothing, so they drop even a bare address.
+  assert.match(text, /User-agent: Googlebot\n(?:User-agent: \w+\n)*Allow: \/\n/);
+  assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate');
+});
+
+test('search engines, archives and AI crawlers find nothing at any address', async () => {
+  const env = makeEnv();
+  const as = (agent, path) => worker.fetch(new Request(ORIGIN + path, { headers: { 'User-Agent': agent } }), env);
+  const crawlers = [
+    'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0 Safari/537.36',
+    'DuckDuckBot/1.1; (+http://duckduckgo.com/duckduckbot.html)',
+    'Mozilla/5.0 (compatible; archive.org_bot; Wayback Machine Live Record; +http://archive.org/details/archive.org_bot)',
+    'Mozilla/2.0 (compatible; Ask Jeeves/Teoma; +http://about.ask.com/en/docs/about/webmasters.shtml)',
+    'Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)',
+    'CCBot/2.0 (https://commoncrawl.org/faq/)',
+    'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.1; +https://openai.com/gptbot)',
+    'Mozilla/5.0 (compatible; Kagibot/1.0)',
+  ];
+  for (const agent of crawlers) {
+    for (const path of ['/', '/privacy', '/embed.png', '/api/directory']) {
+      const response = await as(agent, path);
+      assert.equal(response.status, 404, `${agent} ${path}`);
+      assert.match(response.headers.get('X-Robots-Tag'), /noindex/);
+    }
+    assert.equal((await as(agent, '/robots.txt')).status, 200, agent);
+  }
+  // People's browsers, including a phone whose model name ends in "bot", still get the sign-in page.
+  for (const agent of [
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    'Mozilla/5.0 (Linux; Android 13; CUBOT KINGKONG 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+    'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)',
+  ]) assert.equal(await (await as(agent, '/')).text(), '<h1>sign-in page</h1>', agent);
 });
 
 test('someone who is not in the server is turned away', async (t) => {

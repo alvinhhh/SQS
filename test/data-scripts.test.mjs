@@ -137,7 +137,8 @@ test('pull, push and the removals command delete what a member removed, from eve
     const pushed = box.run(DATA, ['push'], { REMOVALS });
     assert.equal(pushed.status, 0, pushed.stderr);
     const after = kv();
-    assert.doesNotMatch(JSON.stringify(after), /17/);
+    // Only what is stored: a backup key carries the time, which can contain "17".
+    assert.doesNotMatch(JSON.stringify(Object.values(after)), /17/);
     assert.equal(Object.keys(after).filter((key) => key.startsWith('backup:')).length, 1);
     assert.doesNotMatch(local(), /17/);
     const stored = JSON.parse(after.directory).students.find((student) => student.id === '42');
@@ -149,7 +150,7 @@ test('pull, push and the removals command delete what a member removed, from eve
     const cleaned = box.run(DATA, ['removals'], { REMOVALS });
     assert.equal(cleaned.status, 0, cleaned.stderr);
     assert.match(cleaned.stdout, /1 member has removed something\. Rewrote 1 entry in the stored directory, 1 backup, and 1 entry/);
-    assert.doesNotMatch(JSON.stringify(kv()), /17/);
+    assert.doesNotMatch(JSON.stringify(Object.values(kv())), /17/);
     assert.doesNotMatch(local(), /17/);
     assert.equal(existsSync(join(box.root, 'private/.removals.json')), false);
 
