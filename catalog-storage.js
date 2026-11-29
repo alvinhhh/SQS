@@ -1,5 +1,5 @@
 import { find as findLinks } from 'linkifyjs';
-import { introductionFields } from './introduction-fields.js';
+import { introductionFields, MAX_SUBJECTS } from './introduction-fields.js';
 
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
@@ -43,7 +43,9 @@ export function includeMessages(base, messages) {
       if (!contact.some(old => old.value.toLowerCase() === item.value.toLowerCase())) contact.push(item);
     }
     students.set(id, {
-      ...student, links, contact, subjects: [...new Set([...(student.subjects || []), ...(fields.subjects || [])])],
+      ...student, links, contact,
+      // Reviewed tags come first, so a later message only fills the free places.
+      subjects: [...new Set([...(student.subjects || []), ...(fields.subjects || [])])].slice(0, MAX_SUBJECTS),
       messageIds: [...(student.messageIds || []), ...batch.map(row => row.message_id)],
       selectedIntro: text,
     });

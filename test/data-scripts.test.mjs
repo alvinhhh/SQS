@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 
 const DATA = fileURLToPath(new URL('../scripts/data.mjs', import.meta.url));
 const FORGET = fileURLToPath(new URL('../scripts/forget.mjs', import.meta.url));
-const DIRECTORY = { updated: '2026-11-28', source: {}, optOut: [], students: [{ id: '1', name: 'One', intro: 'Hello', subjects: [] }] };
+const DIRECTORY = { updated: '2026-11-28', source: {}, optOut: [], students: [{ id: '1', name: 'One', intro: 'Hello', subjects: ['Art', 'Music', 'Film'] }] };
 
 function sandbox() {
   const root = mkdtempSync(join(tmpdir(), 'sqs-data-'));
@@ -72,6 +72,21 @@ test('a push aborts instead of replacing corrupt stored JSON', () => {
   } finally { box.cleanup(); }
 });
 
+test('a push refuses real entries with fewer than three or more than four subject tags', () => {
+  const box = sandbox();
+  try {
+    const students = [{ ...DIRECTORY.students[0], subjects: ['Art', 'Music'] },
+      { id: '2', name: 'Two', intro: 'Hi', subjects: ['Art', 'Music', 'Film', 'Writing', 'History'] }];
+    writeFileSync(join(box.root, 'private/directory.json'), JSON.stringify({ ...DIRECTORY, students }));
+    box.state({ directory: JSON.stringify(DIRECTORY) });
+    const result = box.run(DATA, ['push']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /One\): give 3 or 4 subject tags \(has 2\)/);
+    assert.match(result.stderr, /Two\): give 3 or 4 subject tags \(has 5\)/);
+    assert.equal(JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8')).directory, JSON.stringify(DIRECTORY));
+  } finally { box.cleanup(); }
+});
+
 test('a failed backup upload removes its temporary private copy', () => {
   const box = sandbox();
   try {
@@ -104,7 +119,7 @@ test('an incomplete erasure exits unsuccessfully and clears local Wrangler snaps
 test('pull, push and the removals command delete what a member removed, from every stored copy', () => {
   const box = sandbox();
   try {
-    const person = { id: '42', name: 'Maya', age: 17, location: 'Toronto', subjects: [], intro: "I'm Maya, 17, from Toronto.",
+    const person = { id: '42', name: 'Maya', age: 17, location: 'Toronto', subjects: ['Art', 'Music', 'Film'], intro: "I'm Maya, 17, from Toronto.",
       cuts: { age: [[', 17', '']], location: [[', from Toronto', '']] } };
     const withHer = JSON.stringify({ ...DIRECTORY, students: [...DIRECTORY.students, person] });
     const REMOVALS = JSON.stringify([{ results: [{ member_id: '42', hide: '["age"]' }], success: true }]);
