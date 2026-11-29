@@ -1,0 +1,148 @@
+// Pictures in a member's README are fetched by this site, never by the reader's browser.
+//
+// A picture loaded straight from the address a member typed would tell that address who is
+// reading the page (their IP address, their browser, and when). So the page only ever asks this
+// site for a picture, and this site fetches it with nothing attached: no cookies, no referrer,
+// nothing about the reader.
+//
+// The address a picture is served from carries a signature made with the site's secret. Only
+// addresses this site wrote into a page can be fetched, so it cannot be used as a general proxy.
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_HOPS = 3;
+const TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/svg+xml']);
+
+// An address a picture may be fetched from, as a URL, or null. Only ordinary public https
+// addresses: no logins in the address, no odd ports, no bare IP addresses or local names.
+export function imageAddress(value, ownHost = '') {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  let url;
+  try { url = new URL(value.trim()); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  const host = url.hostname.toLowerCase();
+  if (!host.includes('.') || host.startsWith('[') || /^[\d.]+$/.test(host)) return null;
+  if (/(^|\.)(localhost|local|internal|lan|home|arpa)$/.test(host)) return null;
+  if (ownHost && host === ownHost.toLowerCase()) return null;
+  url.hash = '';
+  return url;
+}
+
+const keys = new Map();
+function signingKey(secret) {
+  if (!keys.has(secret)) {
+    keys.set(secret, crypto.subtle.importKey('raw', new TextEncoder().encode('image-proxy:' + secret),
+      { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']));
+  }
+  return keys.get(secret);
+}
+
+const toBase64Url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromBase64Url = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
+const signed = (period, address) => new TextEncoder().encode('image\n' + period + '\n' + address);
+
+// This site's address for a picture. It stops working one to two weeks after it was written;
+// pages are written fresh on every visit, so a reader never holds a stale one.
+export async function proxiedImagePath(address, secret, now = Date.now()) {
+  const period = Math.floor(now / WEEK);
+  const signature = await crypto.subtle.sign('HMAC', await signingKey(secret), signed(period, address));
+  return '/img/' + period + '/' + toBase64Url(new Uint8Array(signature)) + '/' + toBase64Url(new TextEncoder().encode(address));
+}
+
+async function requestedAddress(pathname, secret, now) {
+  const match = /^\/img\/(\d{1,6})\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]{1,3000})$/.exec(pathname);
+  if (!match) return null;
+  const period = Number(match[1]);
+  const current = Math.floor(now / WEEK);
+  if (period !== current && period !== current - 1) return null;
+  try {
+    const address = new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(match[3]));
+    const valid = await crypto.subtle.verify('HMAC', await signingKey(secret), fromBase64Url(match[2]), signed(period, address));
+    return valid ? address : null;
+  } catch {
+    return null;
+  }
+}
+
+const refused = (status) => new Response(null, { status });
+
+async function fetchPicture(address, ownHost) {
+  let url = imageAddress(address, ownHost);
+  for (let hop = 0; url && hop <= MAX_HOPS; hop += 1) {
+    const response = await fetch(url.href, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers: { Accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8', 'User-Agent': 'Mozilla/5.0 (compatible; image-proxy)' },
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('Location');
+      await response.body?.cancel().catch(() => {});
+      // Every stop on the way is held to the same rules as the first address.
+      url = location ? imageAddress(new URL(location, url).href, ownHost) : null;
+      continue;
+    }
+    if (response.status !== 200) { await response.body?.cancel().catch(() => {}); return null; }
+    const type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+    const stated = Number(response.headers.get('Content-Length'));
+    if (!TYPES.has(type) || (Number.isFinite(stated) && stated > MAX_BYTES) || !response.body) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const reader = response.body.getReader();
+    const chunks = [];
+    let length = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > MAX_BYTES) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+    return { type, bytes };
+  }
+  return null;
+}
+
+function pictureResponse({ type, bytes }, cacheControl) {
+  return new Response(bytes, { headers: {
+    'Content-Type': type,
+    'Cache-Control': cacheControl,
+    // A picture can be an SVG, which is a document. Opened on its own it runs nothing and can
+    // reach nothing, and it is never treated as part of this site.
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    'Content-Disposition': 'inline; filename="image"',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  } });
+}
+
+// Answers GET /img/<period>/<signature>/<address>. `limit` is asked only when the picture has to
+// be fetched; it returns false when the reader has fetched too many in the last minute.
+export async function serveImage(request, secret, { limit, ctx, now = Date.now() } = {}) {
+  const url = new URL(request.url);
+  const address = await requestedAddress(url.pathname, secret, now);
+  if (!address) return refused(404);
+
+  // One copy is kept at Cloudflare's edge for a day so a popular page is not fetched again for
+  // every reader. The copy is filed under the picture's own address, not the signed one.
+  const store = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const cacheKey = new Request(url.origin + '/img-cache/' + url.pathname.split('/').at(-1));
+  if (store) {
+    try {
+      const kept = await store.match(cacheKey);
+      if (kept) return pictureResponse({ type: kept.headers.get('Content-Type'), bytes: await kept.arrayBuffer() }, 'private, max-age=86400');
+    } catch { /* the edge copy is a convenience: fetch instead */ }
+  }
+  if (limit && !(await limit())) return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+
+  let picture;
+  try { picture = await fetchPicture(address, url.hostname); } catch { picture = null; }
+  if (!picture) return refused(502);
+  if (store) {
+    const keeping = store.put(cacheKey, pictureResponse(picture, 'public, max-age=86400')).catch(() => {});
+    if (ctx && ctx.waitUntil) ctx.waitUntil(keeping);
+  }
+  return pictureResponse(picture, 'private, max-age=86400');
+}

@@ -586,6 +586,12 @@ function fullDetails(student, choices, extra) {
   };
 }
 
+// Everyone who may be shown, by Discord id, as the byline on what they post: a name and subjects.
+export function listedMembers(doc, viewer) {
+  return new Map(prepare(doc, viewer).kept.map((student) => [student.id,
+    { name: String(student.name || ''), subjects: (student.subjects || []).map(String) }]));
+}
+
 // Resolve profiles against the same opt-out and privacy boundary as the directory.
 export function memberProfile(doc, viewer, memberId, choices, extra) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
@@ -595,7 +601,8 @@ export function memberProfile(doc, viewer, memberId, choices, extra) {
   return {
     ...summary(student, index, channelUrl, [], index === mine, addedBy(extra, linksOf(student)),
       Number(extra?.revision) || 0, hiddenFor(choices, student)),
-    ...fullDetails(student, choices, extra),
+    // Contact details are not part of a profile: they are given on the entry, when asked for.
+    intro: introOf(student, hiddenFor(choices, student)),
   };
 }
 

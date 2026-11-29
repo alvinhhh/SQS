@@ -5,82 +5,203 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Profile · SQS Catalog</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700'%3ESC%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
 <style>
-  :root { --paper: #fff; --ink: #0c0c0b; --quiet: #6e6a5e; --mark: #ffe500; --on-mark: #0c0c0b; color-scheme: light; }
-  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; } }
+  /* The same register as the directory: the narrow left column says what a row is, the wide
+     right column holds the member's own words. Ink on paper, heavy rules, one highlighter. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
   :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.55 "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-  .page { max-width: 1100px; margin: auto; padding: 32px 32px 80px; }
-  nav, .actions, .links { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
-  nav { margin-bottom: 56px; font-size: 14px; }
-  nav .brand { font-weight: 700; margin-right: auto; }
-  a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 3px; overflow-wrap: anywhere; }
-  button { border: 0; padding: 0; border-radius: 0; color: inherit; background: none; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-  button:disabled { cursor: wait; opacity: .55; }
-  a:hover, button:hover { background: var(--mark); color: var(--on-mark); }
-  :focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
-  .row { display: grid; grid-template-columns: minmax(180px, 26%) minmax(0, 1fr); gap: 40px; }
-  header { padding-bottom: 40px; }
-  h1 { margin: 0 0 12px; font-size: clamp(42px, 6vw, 64px); line-height: .98; letter-spacing: -.045em; overflow-wrap: anywhere; }
-  h2 { margin: 0; font-size: 24px; letter-spacing: -.025em; line-height: 1.2; }
-  h3 { margin: 0 0 14px; font-size: clamp(26px, 4vw, 36px); letter-spacing: -.035em; line-height: 1.15; overflow-wrap: anywhere; }
-  h4 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
-  p { margin: 0 0 16px; }
-  .quiet { color: var(--quiet); font-size: 14px; }
-  .tag, .badge { display: inline-block; margin: 0 8px 8px 0; font-size: 13px; padding: 2px 7px; border: 1px solid var(--ink); }
-  .badge { background: var(--mark); color: var(--on-mark); border-color: var(--mark); font-weight: 700; }
-  section { border-top: 2px solid var(--ink); padding: 24px 0 40px; }
-  #project-section { border-top-width: 5px; }
-  .copy { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 66ch; }
-  .links { font-size: 15px; margin: 18px 0; }
-  .eyebrow { margin: 0 0 10px; font-size: 12px; letter-spacing: .1em; font-weight: 700; text-transform: uppercase; }
-  .actions { margin: 14px 0; font-size: 14px; }
-  .primary { padding: 9px 16px; background: var(--ink); color: var(--paper); font-weight: 700; text-decoration: none; }
-  .empty { padding: 22px 0; }
-  .post { border-top: 1px solid var(--quiet); padding: 22px 0 12px; }
-  .post-meta { display: flex; gap: 12px; margin-bottom: 12px; color: var(--quiet); font-size: 13px; }
-  .post-meta strong { color: var(--ink); }
-  #feed-heading { margin-top: 40px; margin-bottom: 18px; display: flex; gap: 16px; justify-content: space-between; align-items: baseline; }
-  .notice { margin-bottom: 24px; padding: 8px 12px; background: var(--mark); color: var(--on-mark); }
-  form { margin: 20px 0; }
-  label { display: block; margin: 16px 0 6px; font-size: 14px; font-weight: 700; }
-  input, textarea { width: 100%; border: 1px solid var(--ink); border-radius: 0; padding: 10px 12px; color: inherit; background: var(--paper); font: inherit; }
-  textarea { resize: vertical; min-height: 125px; }
-  #project-links { min-height: 100px; font-size: 15px; }
-  .confirm { padding: 12px; border: 1px solid var(--ink); }
-  footer { border-top: 2px solid var(--ink); padding-top: 18px; margin-top: 12px; color: var(--quiet); font-size: 14px; }
-  footer p { max-width: 66ch; }
-  @media (max-width: 599px) { .page { padding: 24px 18px 60px; } nav { margin-bottom: 40px; gap: 12px; } .row { display: block; } header { padding-bottom: 24px; } .row > :first-child { margin-bottom: 22px; } section { padding-top: 20px; } h1 { font-size: 46px; } }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, .actions button, footer button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) { a:hover, button:hover { background: var(--mark); color: var(--on-mark); } }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- top: the site on the left, the person on the right ---------- */
+  .top { padding-bottom: 36px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; margin-top: 12px; font-size: 14px; color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.95; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .you { display: inline-block; margin: 0 0 10px; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  .facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 14px; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts .handle { color: var(--ink); }
+  .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
+  #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
+  /* Who can see the page: two words, the chosen one underlined, like the directory's ordering. */
+  .seen { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 14px; font-size: 14px; }
+  .seen span, .seen button { color: var(--quiet); }
+  .seen button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ---------- the sections ---------- */
+  section { border-top: 2px solid var(--ink); padding: 16px 0 44px; }
+  section.first { border-top-width: 5px; }
+  h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; }
+  .actions { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 8px; font-size: 14px; }
+  .side .actions { flex-direction: column; align-items: flex-start; }
+  .copy, .intro, .update { max-width: 66ch; margin: 2px 0 0; font-size: 17px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+  .main > ul { margin: 0; padding: 0; list-style: none; }
+  .main > ul > li + li { margin-top: 28px; }
+  .project h3, .launch h3 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .project .copy, .launch .copy { margin-top: 6px; }
+  .project .about { max-width: 66ch; margin: 8px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+  .launch .about { max-width: 66ch; margin: 4px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .launch .facts { margin-top: 6px; }
+  /* The introduction and what was added to it since: one piece of writing, a blank line between parts. */
+  #update-dates { margin-bottom: 1.55em; }
+  .main > ul.notes { margin-top: 1.55em; }
+  .main > ul.notes > li + li { margin-top: 1.55em; }
+  #update-editor form { margin: 1.55em 0 0; }
+  #intro-section .links { margin-top: 18px; }
+
+  /* ---------- writing: README, a project, an update ---------- */
+  form { max-width: 66ch; margin: 0 0 28px; font-size: 15px; }
+  form label { display: block; margin: 12px 0 4px; font-size: 14px; font-weight: 700; }
+  form label:first-child { margin-top: 0; }
+  form input, form select { width: 100%; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: inherit; outline: none; }
+  form select, form option { background-color: var(--paper); color: var(--ink); }
+  form input:focus, form select:focus { box-shadow: 0 2px 0 var(--ink); }
+  form textarea { display: block; width: 100%; min-height: 7em; resize: vertical; padding: 8px; border: 1px solid var(--ink); border-radius: 0; color: inherit; background: var(--paper); font: inherit; }
+  form textarea.source { min-height: 22em; font: 14px/1.5 var(--mono); tab-size: 2; }
+  form .note { margin: 8px 0 0; font-size: 14px; color: var(--quiet); }
+  form .actions { margin-top: 12px; font-size: 15px; }
+  form .actions button[type="submit"] { font-weight: 700; }
+  form .issue { margin: 10px 0 0; }
+  .preview { margin-top: 20px; }
+  /* Moving a section: quieter than the controls that change what is in it. */
+  .actions.move { margin-top: 2px; }
+  .actions.move button { color: var(--quiet); }
+  .actions.move:empty { display: none; }
+
+  /* ---------- a README, as written: a sheet of its own, set apart from the page around it ---------- */
+  .readme { max-width: 78ch; padding: 22px 26px 26px; border: 2px solid var(--ink); font-size: 17px; line-height: 1.55; overflow-wrap: anywhere; }
+  .readme::after { content: ""; display: block; clear: both; }
+  .readme > :first-child { margin-top: 0; }
+  .readme > :last-child { margin-bottom: 0; }
+  .readme h1, .readme h2, .readme h3, .readme h4, .readme h5, .readme h6 { margin: 28px 0 10px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; }
+  .readme h1 { font-size: 34px; letter-spacing: -0.04em; line-height: 1.02; }
+  .readme h2 { font-size: 24px; }
+  .readme h3 { font-size: 20px; }
+  .readme h4, .readme h5, .readme h6 { font-size: 17px; letter-spacing: 0; }
+  .readme p, .readme ul, .readme ol, .readme pre, .readme table, .readme blockquote, .readme details { margin: 0 0 16px; }
+  .readme ul, .readme ol { padding-left: 1.3em; }
+  .readme li > ul, .readme li > ol { margin: 0; }
+  .readme li.task { list-style: none; margin-left: -1.3em; }
+  .readme li.task input { margin: 0 6px 0 0; accent-color: var(--ink); }
+  .readme img { max-width: 100%; height: auto; vertical-align: middle; }
+  .readme img.left { float: left; margin: 4px 18px 10px 0; }
+  .readme img.right { float: right; margin: 4px 0 10px 18px; }
+  .readme .center { text-align: center; }
+  .readme .right { text-align: right; }
+  .readme .left { text-align: left; }
+  .readme blockquote { padding-left: 16px; border-left: 5px solid var(--ink); }
+  .readme blockquote > :last-child { margin-bottom: 0; }
+  .readme hr { height: 0; margin: 24px 0; border: 0; border-top: 2px solid var(--ink); }
+  .readme code, .readme kbd { font: 0.88em/1.4 var(--mono); }
+  .readme :not(pre) > code { padding: 1px 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .readme kbd { padding: 0 5px; border: 1px solid var(--ink); }
+  .readme pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--ink); font-size: 16px; white-space: pre; }
+  .readme table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 15px; }
+  .readme th, .readme td { padding: 6px 18px 6px 0; border-top: 1px solid var(--ink); text-align: left; vertical-align: top; }
+  .readme thead th { border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+  .readme summary { cursor: pointer; font-weight: 700; }
+  .readme details[open] > summary { margin-bottom: 10px; }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 28px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; margin-bottom: 26px; }
+    .tools { margin-top: 0; }
+    h1 { font-size: 44px; }
+    section { padding-bottom: 32px; }
+    section .side { margin-bottom: 14px; }
+    .side .actions { flex-direction: row; }
+    .readme { padding: 16px 16px 18px; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
 </style>
-<script>try { var theme = localStorage.getItem('sqs-theme'); if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme; } catch (e) {}</script>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
 </head>
 <body>
-<main class="page">
-  <nav aria-label="Main navigation"><a class="brand" href="/">SQS Catalog</a><a href="/">← Back to catalog</a><button id="theme" type="button">Dark mode</button><button id="logout" type="button">Sign out</button></nav>
-  <p id="notice" class="notice" role="status" hidden></p>
-  <p id="loading" aria-live="polite">Loading profile…</p>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <div class="tools"><a href="/launches">Launches</a><button type="button" id="theme"></button></div>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <p id="loading" class="quiet" aria-live="polite">Loading</p>
+      <div id="who" hidden>
+        <span id="owner" class="you" hidden>You</span>
+        <h1 id="name"></h1>
+        <div id="facts" class="facts"></div>
+        <div id="subjects" class="facts"></div>
+        <div id="seen" class="seen" role="group" aria-label="Who can see this page" hidden></div>
+      </div>
+    </div>
+  </header>
+
   <div id="profile" hidden>
-    <header class="row"><div><span id="owner" class="badge" hidden>Your profile</span><h1 id="name"></h1><p id="handle" class="quiet"></p><p id="facts" class="quiet"></p></div><div><p class="eyebrow">The person behind the project</p><div id="subjects"></div><div id="contact" class="links"></div><p id="personal-edit" class="quiet" hidden>Edit your personal links and privacy choices <a href="/">in the catalog</a>.</p></div></header>
-    <section id="project-section" class="row"><div><h2>SQS project</h2><p class="quiet">Work in progress.<br>A place to keep it together.</p></div><div>
-      <div id="project-info"></div><div id="project-actions" class="actions"></div>
-      <form id="project-form" hidden>
-        <label for="project-title">Project title</label><input id="project-title" required maxlength="120" placeholder="What are you building?">
-        <label for="project-description">About the project <span class="quiet">(optional)</span></label><textarea id="project-description" maxlength="4000" placeholder="What’s the idea, and what are you working on now?"></textarea>
-        <label for="project-links">Project links <span class="quiet">(optional)</span></label><textarea id="project-links" placeholder="https://docs.google.com/…&#10;https://github.com/…"></textarea>
-        <p class="quiet">Up to six links, one per line. Linked files keep their own sharing permissions.</p>
-        <p id="project-error" role="alert" class="notice" hidden></p><div class="actions"><button class="primary" type="submit">Save project</button><button type="button" id="cancel-project">Cancel</button></div>
-      </form>
-      <div id="feed-heading"><h4>Project updates</h4><button id="add-update" type="button" hidden>+ Post update</button></div>
-      <form id="compose" hidden><label for="update-text">Share your progress</label><textarea id="update-text" required maxlength="4000" placeholder="What changed? What did you learn? Add a link to your latest work."></textarea><p class="quiet">Plain text and links · up to 4,000 characters · visible to SQS members</p><p id="compose-error" role="alert" class="notice" hidden></p><div class="actions"><button class="primary" type="submit">Post update</button><button id="cancel-update" type="button">Cancel</button></div></form>
-      <p id="feed-empty" class="quiet empty" hidden></p><div id="feed" aria-live="polite"></div><button id="load-more" type="button" hidden>Load older updates</button>
-    </div></section>
-    <section class="row"><div><h2>About</h2><p class="quiet">The original introduction.</p></div><div><p id="intro" class="copy"></p><div id="about-links" class="links"></div><div id="legacy"></div></div></section>
+    <section id="readme-section" class="row" data-section="readme">
+      <div class="side"><h2>README</h2><div id="readme-tools" class="actions"></div><div class="actions move"></div></div>
+      <div class="main"><div id="readme-editor"></div><div id="readme" class="readme"></div><p id="readme-empty" class="quiet" hidden>Nothing here yet. This is yours to fill in: who you are, what you are making, pictures, tables, whatever you like.</p></div>
+    </section>
+    <section id="projects-section" class="row" data-section="projects">
+      <div class="side"><h2>Projects</h2><div id="projects-tools" class="actions"></div><div class="actions move"></div></div>
+      <div class="main"><div id="project-editor"></div><ul id="projects"></ul><p id="projects-empty" class="quiet" hidden>List what you are working on. When one is ready to show, write a launch about it.</p></div>
+    </section>
+    <section id="launches-section" class="row" data-section="launches">
+      <div class="side"><h2>Launches</h2><div id="launches-tools" class="actions"></div><div class="actions move"></div></div>
+      <div class="main"><ul id="launches"></ul><p id="launches-empty" class="quiet" hidden>A launch is a post with a title: something you made, shown properly, with pictures and links. It also appears on the Launches page for every member to read.</p></div>
+    </section>
+    <section id="intro-section" class="row" data-section="intro">
+      <div class="side"><h2>Introduction</h2><div id="intro-tools" class="actions"></div><div class="actions move"></div></div>
+      <div class="main">
+        <p id="update-dates" class="intro" hidden></p>
+        <p id="intro" class="intro"></p>
+        <ul id="updates" class="notes" aria-live="polite" hidden></ul>
+        <div id="update-editor"></div>
+        <div id="links" class="links"></div>
+      </div>
+    </section>
   </div>
-  <footer class="row"><a href="/privacy">How your data is handled</a><p>A shared notebook for what SQS members are building. Profiles and updates are visible to signed-in members.</p></footer>
-</main>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">Pages and launches are for signed-in SQS members. Pictures in a README are fetched by this site, so wherever they are kept never learns who looked.</p>
+  </footer>
+</div>
 <script type="module" src="/profile.js"></script>
 </body>
 </html>

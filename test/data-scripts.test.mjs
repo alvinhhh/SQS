@@ -45,7 +45,7 @@ if (args[1] === 'd1') {
   const sql = args[args.indexOf('--command') + 1] || '';
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_projects'},{name:'profile_updates'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'member_launches'},{name:'profile_updates'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -143,7 +143,8 @@ test('pull, push and the removals command delete what a member removed, from eve
     const pushed = box.run(DATA, ['push'], { REMOVALS });
     assert.equal(pushed.status, 0, pushed.stderr);
     const after = kv();
-    assert.doesNotMatch(JSON.stringify(after), /17/);
+    // The stored copies, not their names: a backup is named for the time it was made, which can hold a 17.
+    assert.doesNotMatch(JSON.stringify(Object.values(after)), /17/);
     assert.equal(Object.keys(after).filter((key) => key.startsWith('backup:')).length, 1);
     assert.doesNotMatch(local(), /17/);
     const stored = JSON.parse(after.directory).students.find((student) => student.id === '42');
@@ -179,6 +180,11 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM member_projects WHERE member_id = '1'/);
     assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_projects/);
     assert.match(queries, /DELETE FROM profile_updates WHERE member_id = '1'/);
-    assert.match(result.stdout, /SQS projects.*removed from D1/);
+    assert.match(queries, /DELETE FROM member_launches WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_launches/);
+    assert.match(queries, /DELETE FROM launch_votes WHERE launch_id IN \(SELECT id FROM member_launches WHERE member_id = '1'\)/);
+    assert.match(queries, /DELETE FROM launch_votes WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM launch_updates WHERE member_id = '1'/);
+    assert.match(result.stdout, /projects, launches with their updates and upvotes, the page and its README.*removed from D1/);
   } finally { box.cleanup(); }
 });

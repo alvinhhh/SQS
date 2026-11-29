@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Launches · SQS Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<style>
+  /* The same register as the directory and a member's page: the narrow left column says whose
+     it is and when, the wide right column holds the words. Ink on paper, heavy rules, one highlighter. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, .actions button, footer button, #more { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) { a:hover, button:hover { background: var(--mark); color: var(--on-mark); } }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- top: the site on the left, what this page is on the right ---------- */
+  .top { padding-bottom: 36px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; margin-top: 12px; font-size: 14px; }
+  .tools button { color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.98; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .lede { max-width: 40ch; margin: 14px 0 0; font-size: 22px; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .you { display: inline-block; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
+  .actions { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 8px; font-size: 14px; }
+  .side .actions { flex-direction: column; align-items: flex-start; }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+
+  /* ---------- the list: one launch to a row ---------- */
+  /* One heavy rule at the top; below it, launches are set apart by space alone. */
+  #list-view, .body, #loading { margin: 0; border-top: 5px solid var(--ink); padding: 24px 0; }
+  #list { margin: 0; padding: 0; list-style: none; }
+  .entry + .entry { margin-top: 44px; }
+  .who { font-size: 17px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .facts { display: flex; flex-direction: column; align-items: flex-start; margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts .you { margin-top: 4px; }
+  .entry h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+  .tagline { max-width: 66ch; margin: 6px 0 0; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+  /* An upvote, as on Launch YC: an up-caret over the count, leading the row. Grey until pressed;
+     pressed, the caret alone takes the highlighter. */
+  .vote { display: inline-flex; flex-direction: column; align-items: center; min-width: 40px; color: var(--quiet);
+    font-size: 20px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .vote .caret { display: flex; align-items: flex-end; justify-content: center; width: 40px; height: 24px; margin-bottom: 4px; }
+  .vote .caret::before { content: ""; width: 11px; height: 11px; margin-bottom: 1px; border-top: 3px solid currentColor; border-left: 3px solid currentColor; transform: rotate(45deg); }
+  .vote[aria-pressed="true"] { color: var(--ink); }
+  .vote[aria-pressed="true"] .caret { background: var(--mark); color: var(--on-mark); }
+  @media (hover: hover) {
+    /* Pointing at it marks the caret too, never the whole control. */
+    .vote:hover { background: none; color: var(--ink); }
+    .vote:hover .caret { background: var(--mark); color: var(--on-mark); }
+    .vote:disabled:hover { color: var(--quiet); }
+    .vote:disabled:hover .caret { background: none; color: inherit; }
+  }
+  .body #post-votes { margin-bottom: 14px; }
+  /* Right after a title: the project it is about. Then, under the tagline: when, the author's
+     subjects, and on a line of its own, who. */
+  .about { max-width: 66ch; margin: 4px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .top .about { margin-top: 12px; font-size: 15px; }
+  .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin: 2px 0 0; }
+  .by .who { font-size: 15px; }
+  .body .by { margin-top: 10px; }
+  .body .facts { margin-top: 0; }
+  .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; max-width: 66ch; margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: var(--quiet); overflow-wrap: anywhere; }
+  .links { display: flex; flex-direction: column; align-items: flex-start; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
+  .back { margin: 44px 0 0; font-size: 15px; }
+  #q { width: 100%; max-width: 66ch; margin-top: 22px; padding: 4px 0 10px; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit;
+    font: inherit; font-size: 22px; letter-spacing: -0.01em; outline: none; -webkit-appearance: none; appearance: none; }
+  #q::placeholder { color: var(--quiet); opacity: 1; }
+  #q:focus { box-shadow: 0 2px 0 var(--ink); }
+  /* The order of the list: two words, the chosen one underlined, as in the directory. */
+  .sort { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 14px; }
+  .sort button { color: var(--quiet); }
+  .sort button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  /* Updates added to a launch: below it, a rule between, a blank line between each. */
+  .notes { margin: 44px 0 0; padding: 0; list-style: none; }
+  .notes > li + li { margin-top: 1.55em; }
+  .update { margin: 0; font-size: 18px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #post-update-editor form { margin-top: 28px; }
+  #post-update-editor textarea, .notes textarea { min-height: 7em; font: inherit; }
+  #more { display: block; margin-top: 20px; font-size: 14px; }
+  #empty { margin: 0; }
+  #empty .quiet, #loading .quiet { display: block; margin: 0; }
+
+  /* ---------- writing a launch ---------- */
+  form { max-width: 78ch; margin: 0; font-size: 15px; }
+  form label { display: block; margin: 16px 0 4px; font-size: 14px; font-weight: 700; }
+  form label:first-child { margin-top: 0; }
+  form input, form select { width: 100%; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: inherit; outline: none; }
+  form input.title { font-size: 24px; font-weight: 700; letter-spacing: -0.025em; }
+  form select, form option { background-color: var(--paper); color: var(--ink); }
+  form input:focus, form select:focus { box-shadow: 0 2px 0 var(--ink); }
+  form textarea { display: block; width: 100%; min-height: 26em; resize: vertical; padding: 8px; border: 1px solid var(--ink); border-radius: 0; color: inherit; background: var(--paper); font: 14px/1.5 var(--mono); tab-size: 2; }
+  form .note { margin: 8px 0 0; font-size: 14px; color: var(--quiet); }
+  form .actions { margin-top: 12px; font-size: 15px; }
+  form .actions button[type="submit"] { font-weight: 700; }
+  form .issue { margin: 10px 0 0; }
+  .preview { margin-top: 28px; padding-top: 16px; border-top: 2px solid var(--ink); }
+
+  /* ---------- the body of a launch: the same markdown a README is written in ---------- */
+  .post { max-width: 72ch; font-size: 18px; line-height: 1.6; overflow-wrap: anywhere; }
+  .post::after { content: ""; display: block; clear: both; }
+  .post > :first-child { margin-top: 0; }
+  .post > :last-child { margin-bottom: 0; }
+  .post h1, .post h2, .post h3, .post h4, .post h5, .post h6 { margin: 32px 0 10px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; }
+  .post h1 { font-size: 32px; letter-spacing: -0.04em; line-height: 1.02; }
+  .post h2 { font-size: 24px; }
+  .post h3 { font-size: 20px; }
+  .post h4, .post h5, .post h6 { font-size: 18px; letter-spacing: 0; }
+  .post p, .post ul, .post ol, .post pre, .post table, .post blockquote, .post details { margin: 0 0 18px; }
+  .post ul, .post ol { padding-left: 1.3em; }
+  .post li > ul, .post li > ol { margin: 0; }
+  .post li.task { list-style: none; margin-left: -1.3em; }
+  .post li.task input { margin: 0 6px 0 0; accent-color: var(--ink); }
+  .post img { max-width: 100%; height: auto; vertical-align: middle; }
+  .post img.left { float: left; margin: 4px 18px 10px 0; }
+  .post img.right { float: right; margin: 4px 0 10px 18px; }
+  .post .center { text-align: center; }
+  .post .right { text-align: right; }
+  .post .left { text-align: left; }
+  .post blockquote { padding-left: 16px; border-left: 5px solid var(--ink); }
+  .post blockquote > :last-child { margin-bottom: 0; }
+  .post hr { height: 0; margin: 28px 0; border: 0; border-top: 2px solid var(--ink); }
+  .post code, .post kbd { font: 0.88em/1.4 var(--mono); }
+  .post :not(pre) > code { padding: 1px 4px; background: color-mix(in srgb, var(--ink) 9%, transparent); }
+  .post kbd { padding: 0 5px; border: 1px solid var(--ink); }
+  .post pre { overflow-x: auto; padding: 12px 14px; border: 1px solid var(--ink); font-size: 16px; white-space: pre; }
+  .post table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 15px; }
+  .post th, .post td { padding: 6px 18px 6px 0; border-top: 1px solid var(--ink); text-align: left; vertical-align: top; }
+  .post thead th { border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+  /* A video: a still and a button until the reader chooses to play it. */
+  .post .video { margin: 0 0 18px; }
+  .post .frame { position: relative; aspect-ratio: 16 / 9; border: 2px solid var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+  .post .frame img, .post .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border: 0; object-fit: cover; }
+  .post .play { position: absolute; left: 0; bottom: 0; padding: 8px 14px; font-size: 16px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  .post .play::before { content: ""; position: absolute; left: 0; bottom: 0; width: 100vw; height: 100vh; }
+  .post .video figcaption { margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--quiet); }
+  .post summary { cursor: pointer; font-weight: 700; }
+  .post details[open] > summary { margin-bottom: 10px; }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 28px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; margin-bottom: 26px; }
+    .tools { flex-direction: row; gap: 14px; margin-top: 0; }
+    h1 { font-size: 40px; }
+    .lede { font-size: 20px; }
+    #list-view, .body, #loading { padding: 20px 0; }
+    .entry + .entry { margin-top: 36px; }
+    .body .side { margin-bottom: 16px; }
+    /* On a phone the upvote keeps a narrow column of its own, left of the words. */
+    .entry.row { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; }
+    .entry .side { margin-bottom: 0; }
+    .body .facts { flex-direction: row; flex-wrap: wrap; gap: 0 12px; }
+    .links { flex-direction: row; flex-wrap: wrap; gap: 2px 16px; }
+    .update { font-size: 17px; }
+    .side .actions { flex-direction: row; }
+    .post { font-size: 17px; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <div class="tools"><a href="/launches" id="all">All launches</a><a href="#new" id="write" hidden>Write a launch</a><button type="button" id="theme"></button></div>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <h1 id="heading">Launches</h1>
+      <p id="about" class="about" hidden></p>
+      <p id="lede" class="lede" hidden></p>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Search launches" aria-label="Search launches" hidden>
+    </div>
+  </header>
+
+  <p id="loading" class="row" aria-live="polite"><span class="side"></span><span class="main quiet" id="loading-text">Loading</span></p>
+
+  <!-- everyone's launches, newest first -->
+  <div id="sort" class="sort" role="group" aria-label="Order" hidden>
+    <button type="button" data-sort="new">Newest</button>
+    <button type="button" data-sort="top">Most upvoted</button>
+  </div>
+  <div id="list-view" hidden>
+    <ol id="list"></ol>
+    <p id="empty" class="row" hidden><span class="side"></span><span class="main quiet" id="empty-text">Nobody has launched anything yet.</span></p>
+    <div class="row"><span class="side"></span><span class="main"><button type="button" id="more" hidden>Older launches</button></span></div>
+  </div>
+
+  <!-- one launch, in full -->
+  <article id="post-view" class="body row" hidden>
+    <div class="side">
+      <div id="post-votes"></div>
+      <div id="facts" class="facts"></div>
+      <p class="by"><span id="author"></span><span id="author-you" class="you" hidden>You</span></p>
+      <div id="post-links" class="links" hidden></div>
+      <div id="post-tools" class="actions"></div>
+    </div>
+    <div class="main">
+      <p id="only-you" class="issue" hidden>Only you can see this while your page is set to “Only you”.</p>
+      <div id="post" class="post"></div>
+      <ul id="post-updates" class="notes" aria-live="polite" hidden></ul>
+      <div id="post-update-editor"></div>
+      <p class="back"><a href="/launches">See all launches</a></p>
+    </div>
+  </article>
+
+  <!-- writing one -->
+  <div id="editor-view" class="body row" hidden>
+    <div class="side"><p class="quiet">A launch is a post with a title: something you made, shown properly.</p></div>
+    <div id="editor" class="main"></div>
+  </div>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">Launches are for signed-in SQS members. Pictures in a launch are fetched by this site, so wherever they are kept never learns who looked.</p>
+  </footer>
+</div>
+<script type="module" src="/launches.js"></script>
+</body>
+</html>

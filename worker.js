@@ -4,12 +4,15 @@
 // they are a member of the server. The directory itself lives in Workers KV, never
 // in this repository.
 
-import { HIDEABLE, cleanAdditions, cleanHide, detailView, listView, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
+import { HIDEABLE, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
-import { catalogSchema, includeMessages, updateDates, updatesFor } from './catalog-storage.js';
+import { ensureCatalog, includeMessages, updateDates, updatesFor } from './catalog-storage.js';
 import { discordCommand } from './discord-command.js';
-import { changeUpdate, postProjectUpdate, projectFeed, projectFor, projectPreviews, projectsAvailable, saveProject } from './projects.js';
+import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
+import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { profileIndex } from './profile-identity.js';
+import { proxiedImagePath, serveImage } from './image-proxy.js';
+import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 
 const SESSION_COOKIE = 'sqs_session';
 const STATE_COOKIE = 'sqs_oauth_state';
@@ -38,11 +41,15 @@ async function route(request, env, ctx) {
   }
   const url = new URL(request.url);
   // Everything is read-only except saving additions and deliberately ending a session.
-  const saving = request.method === 'POST' && ['/api/me', '/api/me/updates', '/api/me/project', '/api/me/project/updates'].includes(url.pathname);
-  const updating = ['PATCH', 'DELETE'].includes(request.method) && /^\/api\/me\/updates\/[1-9]\d*$/.test(url.pathname);
+  const saving = request.method === 'POST'
+    && ['/api/me', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches', '/api/me/readme-preview'].includes(url.pathname);
+  // One update, project, launch or update to a launch of the member's own, changed or deleted.
+  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  // Something done to one launch: an upvote given or taken back, or an update added to it.
+  const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
-  if (request.method !== 'GET' && !saving && !updating && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
+  if (request.method !== 'GET' && !saving && !updating && !acting && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
 
   // Discord accepts only the exact redirect address registered for the app, so every local
   // alias is sent to the one name that gets registered: localhost.
@@ -55,7 +62,9 @@ async function route(request, env, ctx) {
     url.protocol = 'https:';
     return redirect(url.toString(), [], 308);
   }
-  if (updating) return projectWrite(request, env, 'update', url.pathname.split('/').at(-1));
+  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update' }[updating[1]], updating[2]);
+  if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
+  if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
   switch (url.pathname) {
     case '/':
       return page(request, env, (await readSession(request, env)) ? '/index.html' : '/login.html');
@@ -68,23 +77,31 @@ async function route(request, env, ctx) {
       return entry(request, env);
     case '/profile':
       return page(request, env, (await readSession(request, env)) ? '/profile.html' : '/login.html');
+    case '/launches':
+      return page(request, env, (await readSession(request, env)) ? '/launches.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
+    case '/launches.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/api/profile':
       return profile(request, env);
-    case '/api/project-updates':
-      return profile(request, env, true);
-    case '/api/me/project':
-      return saving ? projectWrite(request, env, 'project') : new Response(null, { status: 405 });
-    case '/api/me/project/updates':
-      return saving ? projectWrite(request, env, 'post') : new Response(null, { status: 405 });
+    case '/api/launches':
+      return launches(request, env);
+    case '/api/launch':
+      return launch(request, env);
+    case '/api/me/launches':
+      return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
+    case '/api/me/page':
+      return saving ? profileWrite(request, env, 'page') : new Response(null, { status: 405 });
+    case '/api/me/readme-preview':
+      return saving ? profileWrite(request, env, 'preview') : new Response(null, { status: 405 });
+    case '/api/me/projects':
+      return saving ? profileWrite(request, env, 'new-project') : new Response(null, { status: 405 });
     case '/api/me':
       return saving ? saveMine(request, env) : new Response('Method not allowed.', { status: 405 });
     case '/api/me/updates':
-      if (!saving) return new Response(null, { status: 405 });
-      return retireUpdates(request, env);
+      return saving ? profileWrite(request, env, 'post') : new Response(null, { status: 405 });
     case '/discord/interactions':
       return interaction ? discordCommand(request, env, baseDirectory, database, limitedText, ctx) : new Response(null, { status: 405 });
     case '/privacy':
@@ -214,7 +231,7 @@ async function database(env) {
           if (!/duplicate column/i.test(String(error && error.message))) throw error;
         }
       }
-      for (const sql of catalogSchema) await env.DB.prepare(sql).run();
+      await ensureCatalog(env.DB);
       await env.DB.prepare('CREATE TABLE IF NOT EXISTS revoked_sessions (session_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)').run();
     })();
     readyDatabases.set(env.DB, ready);
@@ -267,6 +284,18 @@ async function hiddenChoices(env) {
   }
 }
 
+// Link names only after the member has saved a page for SQS readers.
+async function sharedProfileUrls(db, identities, memberIds) {
+  const urls = new Map();
+  if (!db || !memberIds.length) return urls;
+  const marks = memberIds.map(() => '?').join(',');
+  const { results } = await db.prepare(`SELECT p.member_id FROM member_pages p
+    WHERE p.visibility = 'sqs' AND p.member_id IN (${marks})
+    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)`).bind(...memberIds).all();
+  for (const row of results) urls.set(row.member_id, '/profile#' + identities.byMember.get(row.member_id));
+  return urls;
+}
+
 // One page of summaries: who matches the search, in the order asked for.
 async function directory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
@@ -281,16 +310,16 @@ async function directory(request, env) {
   }, await hiddenChoices(env));
   const additions = await additionsFor(env, list.memberIds);
   // A member can add to their entry only if they have one of their own and there is somewhere to keep it.
-  const canEdit = Boolean(env.DB && ownEntryId(doc, viewer));
+  const ownId = ownEntryId(doc, viewer);
+  const canEdit = Boolean(env.DB && ownId);
   const page = list.build(additions);
-  const available = await projectsAvailable(env.DB);
-  const previews = available ? await projectPreviews(env.DB, list.memberIds) : new Map();
   const identities = await profileIndex(doc);
+  const shared = await sharedProfileUrls(env.DB, identities, list.memberIds);
   page.entries.forEach((person, index) => {
-    person.catalogProfileUrl = '/profile#' + identities.byMember.get(list.memberIds[index]);
-    person.project = previews.get(list.memberIds[index]) || null;
+    const url = shared.get(list.memberIds[index]);
+    if (url) person.catalogProfileUrl = url;
   });
-  const dates = await updateDates(env.DB, list.memberIds).catch(() => {
+  const dates = await updateDates(env.DB, list.memberIds, ownId).catch(() => {
     console.error('Could not load progress update dates.');
     return null;
   });
@@ -299,7 +328,8 @@ async function directory(request, env) {
     const days = dates.get(list.memberIds[i]);
     if (days?.length) person.updateDates = days;
   });
-  return json({ version, canEdit, projectsAvailable: available, ...page });
+  const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
+  return json({ version, canEdit, editProfileUrl, ...page });
 }
 
 async function resolveProfile(doc, key) {
@@ -307,59 +337,171 @@ async function resolveProfile(doc, key) {
   return (await profileIndex(doc)).byKey.get(key) || null;
 }
 
-async function profile(request, env, feedOnly = false) {
+// A member's page: who they are, their README, their projects, their launches, and their
+// introduction with the updates they have added to it. The page has its own switch: set to
+// "only me", everything the member wrote on it is kept from other members, while their entry in
+// the directory stays as it was.
+async function profile(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
   if (refusal) return refusal;
+  const unavailable = () => json({ message: 'This profile is unavailable.' }, 404);
   const { doc } = await storedDirectory(request, env);
   const memberId = await resolveProfile(doc, asked.get('key'));
-  if (!memberId) return json({ message: 'This profile is unavailable.' }, 404);
-  const choices = await hiddenChoices(env);
+  if (!memberId) return unavailable();
   const additions = await additionsFor(env, [memberId]);
-  const person = memberProfile(doc, viewer, memberId, choices, additions.get(memberId));
-  if (!person) return json({ message: 'This profile is unavailable.' }, 404);
-  if (env.DB && await (await database(env)).prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) {
-    return json({ message: 'This profile is unavailable.' }, 404);
-  }
-  const available = await projectsAvailable(env.DB);
-  if (feedOnly) {
-    if (!available) return json({ message: 'Projects are not available yet.' }, 503);
-    const { status = 200, ...feed } = await projectFeed(env.DB, memberId, asked.get('before'));
-    return json(feed, status);
-  }
-  const feed = available ? await projectFeed(env.DB, memberId) : { updates: [], next: null };
-  return json({ person, legacyUpdates: await updatesFor(env.DB, memberId),
-    project: available ? await projectFor(env.DB, memberId) : null, ...feed,
-    projectsAvailable: available, canEdit: Boolean(available && !doc.demo && person.you) });
+  const person = memberProfile(doc, viewer, memberId, await hiddenChoices(env), additions.get(memberId));
+  if (!person) return unavailable();
+  if (!env.DB) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [] });
+  const db = await database(env);
+  if (await db.prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) return unavailable();
+
+  const own = Boolean(person.you);
+  const page = await pageFor(db, memberId);
+  const shown = own || page.visibility !== 'private';
+  const tree = shown ? await proxied(page.tree, env) : [];
+  return json({
+    person,
+    canEdit: own && !doc.demo,
+    // The markdown itself and the page's settings go only to the member whose page it is.
+    page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision } : { tree, layout: page.layout },
+    projects: shown ? await projectsFor(db, memberId) : [],
+    // Whose they are is already known from the page; the Discord id is not sent with each.
+    launches: shown ? (await launchesBy(db, memberId, ownEntryId(doc, viewer))).map(({ memberId: owner, ...line }) => line) : [],
+    // Oldest first, as the entry in the directory shows them.
+    updates: await updatesFor(db, memberId, own),
+  });
 }
 
-async function retireUpdates(request, env) {
-  const { refusal } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
-  return refusal || json({ error: 'reload_required', message: 'Updates now live in your SQS project. Reload and open your profile to post.' }, 409);
+// ---------- launches ----------
+
+// A launch as a list shows it: who wrote it (by name, subjects and page, never by Discord id) and,
+// for its own author, what they need to change it.
+function bylined({ memberId, revision, ...line }, members, shared, ownId) {
+  const { name, subjects } = members.get(memberId);
+  return { ...line, author: name, subjects: subjects.slice(0, 4), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    ...(memberId === ownId ? { you: true, revision } : {}) };
 }
 
-async function projectWrite(request, env, action, id) {
+// The same, with its body: the tree for everyone, the markdown only for its author.
+async function launchInFull({ body, tree, ...line }, env, members, identities, ownId) {
+  const own = line.memberId === ownId;
+  const shared = await sharedProfileUrls(env.DB, identities, [line.memberId]);
+  return { ...bylined(line, members, shared, ownId), tree: await proxied(tree, env), ...(own ? { body } : {}),
+    // Only its author can change an update, so only they are told which version each is.
+    updates: own ? line.updates : line.updates.map(({ revision, ...update }) => update) };
+}
+
+// Everyone's launches, newest or most upvoted first, a page at a time.
+async function launches(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ launches: [], next: null, mine: null });
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const db = await database(env);
+  const members = listedMembers(doc, viewer);
+  // A search also finds launches by the name of who wrote them.
+  const q = (asked.get('q') || '').trim().slice(0, MAX_SEARCH);
+  const authors = q ? [...members].filter(([, member]) => member.name.toLowerCase().includes(q.toLowerCase())).map(([id]) => id) : [];
+  const { status, message, launches: found, next } = await launchFeed(db, ownId, { sort: asked.get('sort'), next: asked.get('next'), q, authors });
+  if (status !== 200) return json({ message }, status);
+  const identities = await profileIndex(doc);
+  const shared = await sharedProfileUrls(db, identities, found.map(line => line.memberId));
+  return json({
+    // Only people who are in the directory now: a launch does not outlast its author's entry.
+    launches: found.filter((line) => members.has(line.memberId)).map((line) => bylined(line, members, shared, ownId)),
+    next,
+    // What a member needs in order to write one: their own page, and the projects it can be about.
+    mine: ownId ? { profileUrl: '/profile#' + identities.byMember.get(ownId),
+      projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })) } : null,
+  });
+}
+
+// One launch, in full.
+async function launch(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  const unavailable = () => json({ message: 'This launch is unavailable.' }, 404);
+  if (!env.DB) return unavailable();
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const members = listedMembers(doc, viewer);
+  const db = await database(env);
+  const found = await launchFor(db, asked.get('id'), ownId);
+  if (!found || !members.has(found.memberId)) return unavailable();
+  const shown = { launch: await launchInFull(found, env, members, await profileIndex(doc), ownId) };
+  // Upvotes come from members with an entry of their own, on launches that are not theirs.
+  if (found.memberId !== ownId) return json({ ...shown, canVote: Boolean(ownId) });
+  // For its author: the projects it can be about, and whether their page's switch is hiding it.
+  return json({ ...shown, projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })),
+    onlyYou: (await pageFor(db, ownId)).visibility === 'private' });
+}
+
+const proxied = (tree, env) => withProxiedImages(tree, (address) => proxiedImagePath(address, env.SESSION_SECRET));
+
+// Everything a member changes on their own page comes through here. Whose page it is comes from
+// their session, never from what was sent.
+async function profileWrite(request, env, action, id) {
   const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
   if (refusal) return refusal;
   if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     return json({ message: 'Send changes as JSON.' }, 415);
   }
-  if (!await projectsAvailable(env.DB)) return json({ message: 'Projects are not available yet. The owner must apply the project migration.' }, 503);
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
   const { doc } = await storedDirectory(request, env);
   const memberId = doc.demo ? null : ownEntryId(doc, viewer);
-  if (!memberId) return json({ message: 'You need your own catalog entry to make changes.' }, 403);
-  const raw = await limitedText(request, 24 * 1024);
+  if (!memberId) return json({ message: 'You need a catalog entry of your own to make changes.' }, 403);
+  const raw = await limitedText(request, 64 * 1024);
   if (raw === null) return json({ message: 'That is too much to save.' }, 413);
   let input;
   try { input = JSON.parse(raw); } catch { return json({ message: 'Could not read these changes.' }, 400); }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ message: 'Send a JSON object.' }, 400);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ message: 'Could not read these changes.' }, 400);
+
+  const db = await database(env);
+  const deleting = request.method === 'DELETE';
   let result;
   switch (action) {
-    case 'project': result = await saveProject(env.DB, memberId, input); break;
-    case 'post': result = await postProjectUpdate(env.DB, memberId, input); break;
-    case 'update': result = await changeUpdate(env.DB, memberId, id, input, request.method === 'DELETE'); break;
+    case 'preview':
+      // Shows a README (or the body of a launch, where videos play) as it would look, without saving it.
+      if (typeof input.readme !== 'string' || input.readme.length > MAX_README) return json({ message: 'That is too long to show.' }, 400);
+      return json({ tree: await proxied(renderReadme(input.readme, { videos: input.videos === true }).tree, env) });
+    case 'page':
+      result = await savePage(db, memberId, input);
+      if (result.page) result.page.tree = await proxied(result.page.tree, env);
+      break;
+    case 'new-project': result = await createProject(db, memberId, input); break;
+    case 'project': result = await changeProject(db, memberId, id, input, deleting); break;
+    case 'new-launch':
+    case 'launch':
+      result = action === 'new-launch' ? await createLaunch(db, memberId, input) : await changeLaunch(db, memberId, id, input, deleting);
+      if (result.launch) result.launch = await launchInFull(result.launch, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
+      break;
+    case 'vote': result = await voteOnLaunch(db, memberId, id, input); break;
+    case 'new-launch-update': result = await postLaunchUpdate(db, memberId, id, input); break;
+    case 'launch-update': result = await changeLaunchUpdate(db, memberId, id, input, deleting); break;
+    case 'post':
+    case 'update':
+      result = action === 'post' ? await postUpdate(db, memberId, input) : await changeUpdate(db, memberId, id, input, deleting);
+      // Updates are shown oldest first with the introduction, numbered by their place in the list.
+      if (result.status === 200) result.updates = await updatesFor(db, memberId, true);
+      break;
   }
   const { status, ...body } = result;
   return json(body, status);
+}
+
+// A picture from a member's README, fetched by this site on the reader's behalf. Members only,
+// like everything else. Whether the session was signed out since is not looked up here: a page
+// can hold forty pictures, and all any of them shows is a picture from the public web.
+async function image(request, env, ctx) {
+  if (request.method !== 'GET') return new Response(null, { status: 405 });
+  const session = await readSession(request, env, false);
+  if (!session) return new Response(null, { status: 401 });
+  const limiter = env.IMAGE_LIMITER;
+  return serveImage(request, env.SESSION_SECRET, {
+    ctx,
+    limit: limiter ? async () => (await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success : null,
+  });
 }
 
 // One person's full intro and contact details, on request and counted separately.
@@ -376,7 +518,7 @@ async function entry(request, env) {
   if (!detail) return json({ error: 'not_found' }, 404);
   const additions = await additionsFor(env, [detail.memberId]);
   const response = detail.build(additions.get(detail.memberId));
-  const updates = await updatesFor(env.DB, detail.memberId);
+  const updates = await updatesFor(env.DB, detail.memberId, detail.memberId === ownEntryId(doc, viewer));
   if (updates.length) response.updates = updates;
   return json(response);
 }
@@ -660,7 +802,8 @@ function fromBase64Url(text) {
 
 function withSecurityHeaders(response) {
   const out = new Response(response.body, response);
-  out.headers.set('Cache-Control', 'no-store');
+  // Nothing is kept by browsers or anything in between, except pictures, which say so themselves.
+  if (!out.headers.has('Cache-Control')) out.headers.set('Cache-Control', 'no-store');
   out.headers.set('X-Robots-Tag', 'noindex, nofollow');
   out.headers.set('X-Content-Type-Options', 'nosniff');
   out.headers.set('X-Frame-Options', 'DENY');
@@ -673,6 +816,8 @@ function withSecurityHeaders(response) {
 
 function contentSecurityPolicy(nonce) {
   const scripts = nonce ? "'self' 'nonce-" + nonce + "'" : "'self'";
-  return "default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; img-src data:; "
-    + "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  // The only frames are the two video players a launch can hold, and only once a reader presses play.
+  return "default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; img-src 'self' data:; "
+    + "connect-src 'self'; frame-src https://www.youtube-nocookie.com https://drive.google.com; "
+    + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 }

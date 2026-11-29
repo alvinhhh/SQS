@@ -6,7 +6,8 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.js';
-import { catalogSchema } from '../catalog-storage.js';
+import { ensureCatalog } from '../catalog-storage.js';
+import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
 import { d1Adapter } from './sqlite-adapter.mjs';
 import { previewBanner, previewRequestAllowed } from './preview-http.mjs';
@@ -14,11 +15,8 @@ import { previewBanner, previewRequestAllowed } from './preview-http.mjs';
 process.chdir(fileURLToPath(new URL('..', import.meta.url)));
 mkdirSync('private', { recursive: true });
 const sqlite = new DatabaseSync('private/preview.sqlite');
-for (const sql of catalogSchema) sqlite.exec(sql);
-if (!sqlite.prepare('PRAGMA table_info(profile_updates)').all().some(column => column.name === 'kind')) {
-  sqlite.exec(readFileSync('migrations/0001_member_projects.sql', 'utf8'));
-}
 const db = d1Adapter(sqlite);
+await ensureCatalog(db);
 
 const directory = JSON.parse(readFileSync('public/demo.json', 'utf8'));
 const identifiers = new Map(directory.students.map((person, index) => [person.id, String(900000000000000001n + BigInt(index))]));
@@ -28,18 +26,126 @@ directory.students.forEach(person => {
   person.matches = (person.matches || []).map(id => identifiers.get(id));
 });
 const first = directory.students[0], second = directory.students[1];
-const seed = sqlite.prepare('INSERT OR IGNORE INTO member_projects (member_id, title, description, links) VALUES (?, ?, ?, ?)');
-seed.run(first.id, 'Making neural networks a little less mysterious', 'I’m building a small, visual guide to what happens inside a neural network. The goal: help someone understand a feature before they have to read the paper.\n\nThis week I’m turning my interpretability experiments into a demo people can actually try.', JSON.stringify([{ label: 'Project notes', url: 'https://docs.google.com/' }, { label: 'Code & experiments', url: 'https://github.com/' }]));
-seed.run(second.id, 'A backyard window into space', 'A low-cost astrophotography setup, built and documented one clear night at a time.', JSON.stringify([{ label: 'Observation notebook', url: 'https://drive.google.com/' }]));
-const note = sqlite.prepare('INSERT OR IGNORE INTO profile_updates (member_id, request_id, day, body, kind) VALUES (?, ?, ?, ?, ?)');
-// A sentinel prevents sample posts from being restored after you delete them in the preview.
+// A sentinel prevents sample content from being restored after you delete it in the preview.
 sqlite.exec('CREATE TABLE IF NOT EXISTS preview_seed (version INTEGER PRIMARY KEY)');
-if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 1').get()) {
-  note.run(first.id, 'preview-legacy', '11/20/26', 'A small personal update: started a paper-reading group. Looking for people who like asking too many questions!', 'legacy');
-  note.run(first.id, 'preview-first', '11/25/26', 'First milestone: reproduced the toy-model experiment! I can now track a feature through the network instead of guessing what it means.\n\nKeeping my research notes here: https://docs.google.com/\n\nNext up: make the visual explanation work for someone seeing this for the first time.', 'project');
-  note.run(second.id, 'preview-space', '11/27/26', 'Finally got a clear night. The new mount is much steadier, and I’m putting together a side-by-side comparison for the notebook.', 'project');
-  note.run(first.id, 'preview-latest', '11/28/26', 'The first interactive prototype is ready for feedback. You can follow a single feature from input to output, step by step.\n\nI learned that the explanation needs to be simpler than the experiment. Trying a new diagram this weekend.\n\nDemo and code: https://github.com/', 'project');
-  sqlite.prepare('INSERT INTO preview_seed VALUES (1)').run();
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 2').get()) {
+  const readme = [
+    '<h1 align="center">Making neural networks a little less mysterious</h1>',
+    '<p align="center"><img src="https://img.shields.io/badge/status-building-ffe500" alt="status: building"> <img src="https://img.shields.io/badge/ask%20me-interpretability-0c0c0b" alt="ask me about interpretability"></p>',
+    '',
+    'I’m building a **small, visual guide** to what happens inside a neural network. The goal: help someone understand a feature *before* they have to read the paper.',
+    '',
+    '## Right now',
+    '',
+    '- [x] Reproduce the toy-model experiment',
+    '- [x] First interactive prototype',
+    '- [ ] A diagram a first-timer can follow',
+    '',
+    '| When | What |',
+    '| --- | --- |',
+    '| Mondays | Paper-reading group |',
+    '| Weekends | Diagrams, then more diagrams |',
+    '',
+    '> Ask me too many questions. I like them.',
+    '',
+    '```python',
+    'feature = trace(model, "curve detector")',
+    '```',
+  ].join('\n');
+  sqlite.prepare('INSERT OR REPLACE INTO member_pages (member_id, readme, tree, rendered, visibility) VALUES (?, ?, ?, ?, ?)')
+    .run(first.id, readme, JSON.stringify(renderReadme(readme).tree), README_VERSION, 'sqs');
+  const project = sqlite.prepare('INSERT OR IGNORE INTO member_projects (member_id, request_id, title, description, links) VALUES (?, ?, ?, ?, ?)');
+  const guide = project.run(first.id, 'preview-guide', 'A visual guide to features', 'Follow a single feature from input to output, step by step.', JSON.stringify([{ label: 'GitHub', url: 'https://github.com/' }, { label: 'Google Docs', url: 'https://docs.google.com/' }])).lastInsertRowid;
+  project.run(first.id, 'preview-group', 'Paper-reading group', 'One paper a week, and nobody has to pretend they understood it.', '[]');
+  const sky = project.run(second.id, 'preview-sky', 'A backyard window into space', 'A low-cost astrophotography setup, built and documented one clear night at a time.', JSON.stringify([{ label: 'Google Drive', url: 'https://drive.google.com/' }])).lastInsertRowid;
+  const note = sqlite.prepare('INSERT OR IGNORE INTO profile_updates (member_id, request_id, day, body) VALUES (?, ?, ?, ?)');
+  note.run(first.id, 'preview-group-note', '11/20/26', 'Started a paper-reading group. Looking for people who like asking too many questions!');
+  note.run(first.id, 'preview-first', '11/25/26', 'First milestone: reproduced the toy-model experiment! I can now track a feature through the network instead of guessing what it means.\n\nNotes: https://docs.google.com/');
+  note.run(second.id, 'preview-space', '11/27/26', 'Finally got a clear night. The new mount is much steadier.');
+  note.run(first.id, 'preview-latest', '11/28/26', 'The first interactive prototype is ready for feedback. Demo and code: https://github.com/');
+  sqlite.prepare('INSERT INTO preview_seed VALUES (2)').run();
+}
+// Launches came later than the rest of the sample content, so they are seeded on their own.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 3').get()) {
+  const projectId = (member, requestId) => sqlite.prepare('SELECT id FROM member_projects WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id ?? null;
+  const launch = sqlite.prepare('INSERT OR IGNORE INTO member_launches (member_id, request_id, day, title, tagline, body, tree, rendered, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const post = (member, requestId, day, title, tagline, lines, project) => {
+    const body = lines.join('\n');
+    launch.run(member, requestId, day, title, tagline, body, JSON.stringify(renderReadme(body).tree), README_VERSION, project);
+  };
+  post(second.id, 'preview-launch-sky', '11/27/26', 'Backyard Window: deep-sky photos for under $300',
+    'A parts list, a build log and the first clear-night results.', [
+      'I wanted to photograph a galaxy without a telescope that costs more than a car. This is what it took.',
+      '',
+      '## What it is',
+      '',
+      'A used DSLR, a 3D-printed tracking mount and a lot of patience. Everything is documented so you can build one too.',
+      '',
+      '| Part | Cost |',
+      '| --- | --- |',
+      '| Used camera body | $140 |',
+      '| Lens | $90 |',
+      '| Mount, printed | $35 |',
+      '',
+      '## What I need',
+      '',
+      '- Someone who knows stepper motors',
+      '- Dark-sky spots within an hour of the city',
+    ], projectId(second.id, 'preview-sky'));
+  post(first.id, 'preview-launch-guide', '11/28/26', 'Feature Tracer: watch one idea move through a neural network',
+    'An interactive guide for people who have not read the paper yet.', [
+      '<p align="center"><img src="https://img.shields.io/badge/prototype-live-ffe500" alt="prototype: live"></p>',
+      '',
+      'Most explanations of what happens inside a neural network start with the maths. This one starts with **one feature** and follows it from the input to the answer.',
+      '',
+      '## What you can do with it',
+      '',
+      '1. Pick a feature, such as a curve detector.',
+      '2. Step through the layers and see what changes.',
+      '3. Break it on purpose and watch what the model gets wrong.',
+      '',
+      '```python',
+      'feature = trace(model, "curve detector")',
+      'feature.step()',
+      '```',
+      '',
+      '## The ask',
+      '',
+      'Try it and tell me where you got lost. [Code and demo](https://github.com/). I am also looking for one person to help with the diagrams.',
+    ], projectId(first.id, 'preview-guide'));
+  sqlite.prepare('INSERT INTO preview_seed VALUES (3)').run();
+}
+
+// And later still: a launch with a video in it, an update to a launch, and some upvotes.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 4').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const body = [
+    'My robots fall over. This one fell over slightly later than the others, so I am calling it a launch.',
+    '',
+    'https://www.youtube.com/watch?v=jNQXAC9IVRw',
+    '',
+    '## What changed',
+    '',
+    '- A lower centre of mass',
+    '- Embedded Rust instead of the Arduino sketch',
+    '- Feet that are, technically, feet',
+    '',
+    'If you know anything about gait control, I would like to ask you too many questions.',
+  ].join('\n');
+  sqlite.prepare('INSERT OR IGNORE INTO member_launches (member_id, request_id, day, title, tagline, body, tree, rendered) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(fourth.id, 'preview-launch-walker', '11/29/26', 'Walker Mk IV: it takes six steps now', 'A small walking robot, and a video of it not falling over.',
+      body, JSON.stringify(renderReadme(body, { videos: true }).tree), README_VERSION);
+  const launchId = (member, requestId) => sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id;
+  const sky = launchId(second.id, 'preview-launch-sky'), guide = launchId(first.id, 'preview-launch-guide'), walker = launchId(fourth.id, 'preview-launch-walker');
+  if (sky) {
+    sqlite.prepare('INSERT OR IGNORE INTO launch_updates (launch_id, member_id, request_id, day, body) VALUES (?, ?, ?, ?, ?)')
+      .run(sky, second.id, 'preview-launch-sky-note', '11/29/26', 'Two people asked for the mount files, so they are up now: https://drive.google.com/');
+  }
+  const vote = sqlite.prepare('INSERT OR IGNORE INTO launch_votes (launch_id, member_id) VALUES (?, ?)');
+  for (const [launch, voters] of [[sky, [first, third, fourth]], [guide, [second, third]], [walker, [second]]]) {
+    if (launch) for (const voter of voters) vote.run(launch, voter.id);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (4)').run();
 }
 
 const secret = randomBytes(32).toString('hex');
@@ -49,7 +155,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/catalog-client.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/catalog-client.js', '/launches.html', '/launches.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -76,7 +182,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/profile#[0-9a-f]{64}$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);
@@ -98,6 +204,6 @@ const server = createServer(async (incoming, outgoing) => {
 });
 server.listen(port, '127.0.0.1', async () => {
   console.log('Fictional local preview: ' + origin);
-  console.log('Maya’s project: ' + origin + '/profile#' + await profileKey(first.id));
+  console.log('A filled-in page: ' + origin + '/profile#' + await profileKey(first.id));
   console.log('Local edits persist in private/preview.sqlite. No Discord or Cloudflare connection is used.');
 });

@@ -25,9 +25,11 @@ intro in full, searchable by subject, with their links and any contact details t
 | `worker.js` | Discord sign-in, the membership check, and the gate in front of everything else. |
 | `public-view.js` | Decides what may leave the server: a page of summaries, or one person's details. |
 | `public/index.html` | The directory page. |
-| `public/profile.html`, `public/profile.js` | Member profiles, project setup and the project feed. |
-| `public/catalog-client.js` | Shared safe DOM rendering, API requests and post editing controls. |
-| `projects.js` | Project storage, validation, pagination and owner-only update writes. |
+| `public/profile.html`, `public/profile.js` | A member's page: README, projects and updates, with the editors for each. |
+| `public/catalog-client.js` | Builds a README from the tree the server sends; API requests. Member content never enters the page as HTML. |
+| `profiles.js` | Storage and checks for pages, projects and updates. Every write belongs to the signed-in member. |
+| `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
+| `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -145,24 +147,61 @@ treatment and no additional copy of the extracted personal fields is stored. Cur
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
 declined. Peer rankings are calculated separately by the bulk matching process.
 
-## Member profiles and SQS projects
+## Member pages
 
-Each directory entry links to a member profile. The profile keeps their introduction and earlier
-personal updates in About, alongside a separate SQS project and project update feed. Each member
-can set up one project with a required title, optional description, and up to six resource links.
-Google Drive, GitHub, and demo links open externally; their sharing settings still apply.
+When a member saves a page for SQS members, their name in the directory and on launches opens it.
+Members can set up and manage their own page from **Edit my profile** in the directory. The page
+includes a GitHub-style profile README, projects, launches, and the introduction with its updates.
 
-Members can post, edit, and delete their own updates. Project updates show newest first, load 20
-at a time, and keep their original Pacific posting date when edited. Earlier personal updates stay
-with introductions and can also be edited or deleted. Edits check revisions to avoid overwriting
-changes from another tab. Posting retries do not create duplicates. Deleting an update erases its
-body and retains a content-free retry marker; full account erasure removes that marker too.
+- **README.** Markdown, with the small set of HTML a GitHub README leans on (`align`, picture
+  sizes, `<details>`, `<kbd>`). `readme.js` parses it when it is saved, keeps only the tags and
+  attributes on its list, and stores the result as a tree of plain data. The page builds its own
+  elements from that tree, so nothing a member types reaches a browser as HTML. Up to 10,000
+  characters and 40 pictures.
+- **Pictures go through the Worker.** A README's pictures are served from `/img/...` on this site.
+  The Worker fetches the real address with no cookies, referrer or reader details, accepts only
+  picture types up to 5 MB, follows at most three redirects (each held to the same rules: public
+  https hosts only), and serves SVGs sandboxed. Addresses are signed with `SESSION_SECRET` and
+  expire within two weeks, so the route cannot be used as a general proxy. Cloudflare's edge keeps
+  a copy for a day. `IMAGE_LIMITER` rations how many a member can have fetched per minute.
+- **Projects.** Up to twelve, each with a title, a description and up to six links.
+- **Updates.** Short notes that belong to the introduction, shown the same way on the page and in
+  the member's directory entry: an italic `updates: 10/1/26, 11/1/26` line above the introduction,
+  then `update #1 (10/1/26) - text` below it, oldest first. Plain text with links, numbered and
+  dated (Pacific time) by the site. Deleting one blanks its text, keeps an empty row so a retried
+  post cannot restore it, and renumbers the rest.
+- **Launches.** Longer posts, in the manner of Launch YC: a title, a one-line tagline and a body
+  written in the same Markdown as a README (same renderer, same picture rules), optionally about
+  one of the member's projects. A member's launches are listed on their page and under the
+  project they are about; everyone's are listed together, newest first, at `/launches`, and each
+  opens in full at `/launches#<id>`, with the links of the project it is about beside it. Up to
+  50 a member. Editing keeps the posting date. The page can be searched: by words in a title,
+  tagline or body, by project name, and by author's name. Each row leads with its upvote control (an
+  up-caret over the count, as on Launch YC) in the narrow column, and carries the project it is
+  about, the date, its author's subjects and its author's name.
+- **Updates to a launch.** Its author can add dated updates below it afterwards, in the same
+  `update #1 (10/1/26) - text` form as on an introduction. A launch with updates shows the latest
+  beside its own date: `11/27/26 (updated 11/29/26)`.
+- **Upvotes.** A member with an entry can upvote any launch but their own, once, and take it back.
+  Only the count is shown, never who. The Launches page can be ordered newest first or most
+  upvoted first.
+- **Videos.** In a launch, the address of a YouTube video or a Google Drive file on a line of its
+  own becomes a player. Only the video's id is stored; the page builds the player's address
+  itself. Nothing loads from YouTube or Google until the reader presses play: before that it is a
+  still (YouTube's, fetched through the Worker like any picture) and a button. The page's CSP
+  allows frames from `www.youtube-nocookie.com` and `drive.google.com` and nowhere else.
+- **Order.** The member arranges the four sections (README, projects, launches, introduction) with
+  Move up and Move down; every reader sees the page in that order.
+- **Who can see it.** Each page has a switch: SQS members, or only its owner. "Only you" hides the
+  README, projects, launches and updates everywhere, including the Launches page and the update
+  dates in the directory. Nothing is readable without signing in, and every response is marked
+  `noindex`.
 
-Projects and both types of updates live in D1 and survive bulk directory imports. Project content
-is not included in directory search or sent for peer matching. The directory displays only the
-project title and latest project post date. All profile pages, browser modules and project data require Discord
-membership, and edits belong to the account in the signed session. Profile links use a stable
-hashed member key in a URL fragment so profile selections do not enter page request addresses.
+Pages, projects, launches (with their updates and upvotes) and updates live in D1 and survive bulk imports. They are not searched by the
+directory or sent for matching. The tables and columns they need are created on first use
+(`ensureCatalog` in `catalog-storage.js`); nothing has to be run by hand, and nothing existing is
+changed. Page addresses use a hashed member key after the `#`, so which page someone opens is not
+in any address the server receives.
 
 ### Local preview without account access
 
@@ -173,37 +212,13 @@ npm run dev:preview
 
 Open <http://localhost:8787>. This preview requires Node 24+ for built-in SQLite.
 It runs the actual Worker and frontend through a local-only Node adapter, using fictional demo
-members and sample project updates. The yellow banner lets you switch members to try owner and
+members with a sample README, projects and updates. The yellow banner lets you switch members to try owner and
 reader views. Sample resource links point to the service homepages, not actual shared documents.
 Edits persist in git-ignored `private/preview.sqlite`; remove that disposable file while the server
 is stopped to reset it. This command never reads Cloudflare credentials, contacts Discord, or writes
 to a cloud database. It rejects foreign Host/Origin headers and cross-site requests. The adapter binds to the loopback interface and is not part of the deployed Worker.
 
 `npm run dev` still starts Wrangler with real Discord sign-in and local Cloudflare emulators.
-
-### Owner deployment: explicit database migration
-
-The project feature does **not** apply its schema automatically. The PR includes
-`migrations/0001_member_projects.sql`; only the project owner should apply it to production.
-Until it is applied, introductions and earlier updates remain readable, while project controls are
-unavailable. The former generic Add update endpoint asks older tabs to reload instead of posting
-new updates into introductions.
-
-1. Review the SQL, back up D1 using the owner's normal backup process, and test the migration
-   against a local copy first. It preserves existing update bodies, dates and IDs as `legacy` posts.
-2. Apply the migration to the local emulator when testing through Wrangler:
-   `npx wrangler d1 migrations apply DB --local`.
-3. As the owner, during a maintenance window, apply the migration to production with
-   `npx wrangler d1 migrations apply DB --remote`, then deploy the reviewed Worker. The Cloudflare
-   migration ledger records the migration; do not execute the SQL repeatedly by hand.
-4. Check sign-in, a profile, project setup, posting, and a second member's read-only view. Existing
-   updates should still appear in introductions. No production data or migration is needed to
-   review the PR using the fictional local preview.
-
-Use a maintenance window because the old Worker does not distinguish project and legacy posts.
-After project posts exist, do not roll back to an old Worker that displays every update inside the
-introduction; retain the new filtering when preparing a rollback. The deletion command includes
-projects and verifies their removal along with all member updates.
 
 ## Updating the directory
 

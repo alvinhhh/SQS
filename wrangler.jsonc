@@ -38,7 +38,9 @@
   // full intros and contact details are fetched one person at a time.
   "ratelimits": [
     { "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 90, "period": 60 } },
-    { "name": "DETAIL_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } }
+    { "name": "DETAIL_LIMITER", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
+    // Pictures in members' READMEs that had to be fetched afresh for this reader. A page can hold forty.
+    { "name": "IMAGE_LIMITER", "namespace_id": "1003", "simple": { "limit": 240, "period": 60 } }
   ],
 
   // Keeps only the lines the Worker writes itself (the sign-in redirect address, rate limit hits).

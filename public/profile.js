@@ -1,280 +1,364 @@
-import { button, element, externalLink, requestJSON, setBusy, showMessage, updateCard } from './catalog-client.js';
+import { button, confirming as confirmingWhile, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending as sendingWhile,
+  setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
-const byId = id => document.getElementById(id);
-let profile;
-let key;
-let loadingController;
-let draftId;
-let projectRevision;
+const byId = (id) => document.getElementById(id);
+const MAX_PROJECTS = 12;
+let profile = null;   // what the server last sent for the page being shown
+let key = '';         // whose page: the part of the address after the #
+let loading = null;
 
-function profileRequest(path, query = {}, signal) {
-  return requestJSON(path, { query: { key, ...query }, signal });
-}
+const notice = (message) => showMessage(byId('notice'), message);
+const ask = (path, query = {}, signal) => requestJSON(path, { query: { key, ...query }, signal });
 
-function showNotice(message) {
-  showMessage(byId('notice'), message);
-}
-
-function card(update, legacy) {
+// A save or a delete counts only while the page still shows what it was started from.
+function sending(form, issue, work) {
   const current = profile;
-  const field = legacy ? 'legacyUpdates' : 'updates';
-  return updateCard(update, {
-    editable: current.canEdit,
-    label: legacy ? 'Earlier update' : 'Progress note',
-    onChange(replacement) {
-      if (profile !== current) return;
-      current[field] = replacement
-        ? current[field].map(item => item.id === update.id ? replacement : item)
-        : current[field].filter(item => item.id !== update.id);
-      showFeedEmptyState();
-      showNotice(replacement ? 'Update saved.' : 'Update deleted.');
-    },
-  });
+  return sendingWhile(form, issue, work, () => profile === current);
+}
+function confirming(actions, question, label, work, restore) {
+  const current = profile;
+  confirmingWhile(actions, question, label, work, restore, () => profile === current);
 }
 
-function showFeedEmptyState() {
-  byId('feed-empty').hidden = profile.updates.length > 0;
-  byId('feed-empty').textContent = profile.project
-    ? 'No updates yet. Every project starts somewhere.'
-    : 'Project updates will appear here.';
-}
+// ---------- who they are ----------
 
-function renderFeeds() {
-  byId('feed').replaceChildren(...profile.updates.map(update => card(update, false)));
-  byId('legacy').replaceChildren(...profile.legacyUpdates.map(update => card(update, true)));
-  byId('load-more').hidden = !profile.next;
-  showFeedEmptyState();
-}
-
-function renderProject() {
-  const info = byId('project-info');
-  const actions = byId('project-actions');
-  info.replaceChildren();
-  actions.replaceChildren();
-  actions.hidden = false;
-
-  if (!profile.projectsAvailable) {
-    info.append(element('p', 'quiet empty', 'Project sections are not available yet.'));
-  } else if (!profile.project) {
-    info.append(element('p', 'quiet empty', profile.canEdit
-      ? 'What are you working on? Give your SQS project a home.'
-      : 'This member hasn’t added their SQS project yet.'));
-  } else {
-    const project = profile.project;
-    info.append(element('p', 'eyebrow', 'Currently building'), element('h3', '', project.title));
-    if (project.description) info.append(element('p', 'copy', project.description));
-    const links = element('div', 'links');
-    for (const link of project.links) links.append(externalLink(link.label, link.url));
-    info.append(links);
-  }
-
-  if (profile.canEdit) {
-    actions.append(button(profile.project ? 'Edit project' : 'Set up your project', openProject,
-      profile.project ? '' : 'primary'));
-  }
-  byId('add-update').hidden = !(profile.canEdit && profile.project) || !byId('compose').hidden;
-  showFeedEmptyState();
-}
-
-function renderProfile() {
+function paintWho() {
   const person = profile.person;
   document.title = person.name + ' · SQS Catalog';
-  byId('name').textContent = person.name;
-  byId('handle').textContent = person.discord ? '@' + person.discord : '';
-  byId('facts').textContent = [person.age ? person.age + ' years old' : '', person.grade, person.location]
-    .filter(Boolean).join(' · ');
   byId('owner').hidden = !person.you;
-  byId('personal-edit').hidden = !person.you;
-  byId('subjects').replaceChildren(...person.subjects.map(subject => element('span', 'tag', subject)));
-  byId('contact').replaceChildren(...person.contact.map(item =>
-    element('span', '', (item.label ? item.label + ': ' : '') + item.value)));
-  byId('intro').textContent = person.intro;
-  const links = byId('about-links');
-  links.replaceChildren(...person.links.map(link => externalLink(link.label, link.url)));
-  if (person.profileUrl) links.append(externalLink('Add friend on Discord', person.profileUrl));
-  if (person.introUrl) links.append(externalLink('Original introduction', person.introUrl));
-  renderProject();
-  renderFeeds();
-  byId('profile').hidden = false;
-  byId('loading').hidden = true;
+  byId('name').textContent = person.name;
+  const facts = byId('facts');
+  facts.replaceChildren();
+  if (person.discord) facts.append(element('span', 'handle', '@' + person.discord));
+  for (const fact of [person.age ? person.age + ' years old' : '', person.grade, person.location]) {
+    if (fact) facts.append(element('span', '', fact));
+  }
+  byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
+  paintSeen();
+  byId('who').hidden = false;
 }
 
-async function loadProfile() {
-  loadingController?.abort();
-  loadingController = new AbortController();
-  const { signal } = loadingController;
+// The page's own switch. Shown only to the member whose page it is.
+function paintSeen() {
+  const seen = byId('seen');
+  seen.hidden = !profile.canEdit;
+  if (seen.hidden) return;
+  const choice = (value, text) => {
+    const control = button(text, async () => {
+      if (profile.page.revision && profile.page.visibility === value) return;
+      const current = profile;
+      seen.querySelectorAll('button').forEach((each) => { each.disabled = true; });
+      try {
+        const { page } = await requestJSON('/api/me/page', {
+          method: 'POST', body: { readme: current.page.readme, visibility: value, layout: current.page.layout, revision: current.page.revision },
+        });
+        if (profile !== current) return;
+        current.page = page;
+        notice(value === 'private' ? 'Only you can see your page now.' : 'SQS members can see your page now.');
+      } catch (error) {
+        if (profile === current) notice(error.message);
+      }
+      if (profile === current) paintSeen();
+    });
+    control.setAttribute('aria-pressed', String(Boolean(profile.page.revision) && profile.page.visibility === value));
+    return control;
+  };
+  seen.replaceChildren(element('span', '', profile.page.revision ? 'Your page is seen by' : 'Choose who can see your profile'),
+    choice('sqs', 'SQS members'), choice('private', 'Only you'));
+}
+
+// ---------- the order of the page ----------
+
+// Puts the sections in the order the page's owner chose, and gives the owner the means to change it.
+function paintLayout(focus) {
+  const host = byId('profile');
+  const order = profile.page.layout;
+  const sections = new Map([...host.querySelectorAll(':scope > section')].map((section) => [section.dataset.section, section]));
+  order.forEach((name) => host.append(sections.get(name)));
+  // The first section shown gets the heavy rule, as the first entry in the directory does.
+  let first = true;
+  order.forEach((name, place) => {
+    const section = sections.get(name);
+    section.classList.toggle('first', first && !section.hidden);
+    if (!section.hidden) first = false;
+    const controls = section.querySelector('.move');
+    controls.replaceChildren();
+    if (!profile.canEdit) return;
+    if (place > 0) controls.append(button('Move up', () => move(name, -1)));
+    if (place < order.length - 1) controls.append(button('Move down', () => move(name, 1)));
+  });
+  if (!focus) return;
+  const again = [...sections.get(focus.name).querySelectorAll('.move button')];
+  (again.find((control) => control.textContent === focus.label) || again[0])?.focus({ preventScroll: true });
+}
+
+async function move(name, by) {
+  const current = profile;
+  const page = current.page;
+  const layout = [...page.layout];
+  const from = layout.indexOf(name);
+  layout.splice(from + by, 0, layout.splice(from, 1)[0]);
+  document.querySelectorAll('.move button').forEach((control) => { control.disabled = true; });
+  try {
+    const saved = await requestJSON('/api/me/page', {
+      method: 'POST', body: { readme: page.readme, visibility: page.visibility, layout, revision: page.revision },
+    });
+    if (profile !== current) return;
+    current.page = saved.page;
+    notice('');
+  } catch (error) {
+    if (profile === current) notice(error.message);
+  }
+  if (profile !== current) return;
+  paintLayout({ name, label: by < 0 ? 'Move up' : 'Move down' });
+  document.querySelector('[data-section="' + name + '"]').scrollIntoView({ block: 'nearest' });
+}
+
+// ---------- README ----------
+
+function paintReadme() {
+  const empty = !profile.page.tree.length;
+  byId('readme-section').hidden = empty && !profile.canEdit;
+  byId('readme-editor').replaceChildren();
+  byId('readme').hidden = empty;
+  byId('readme').replaceChildren(renderTree(profile.page.tree));
+  byId('readme-empty').hidden = !(empty && profile.canEdit);
+  byId('readme-tools').replaceChildren();
+  if (profile.canEdit) byId('readme-tools').append(button(empty ? 'Write a README' : 'Edit README', editReadme));
+}
+
+function editReadme() {
+  const form = element('form');
+  const source = field(form, 'README', element('textarea', 'source'));
+  source.value = profile.page.readme;
+  source.maxLength = 10000;
+  source.spellcheck = false;
+  const issue = issueLine();
+  const preview = element('div', 'readme preview');
+  preview.hidden = true;
+  const actions = element('div', 'actions');
+  actions.append(submitButton('Save README'), button('Preview', async () => {
+    const shown = await sending(form, issue, () => requestJSON('/api/me/readme-preview', { method: 'POST', body: { readme: source.value } }));
+    if (!shown) return;
+    setBusy(form, false);
+    preview.replaceChildren(renderTree(shown.tree));
+    preview.hidden = false;
+  }), button('Cancel', paintReadme));
+  form.append(
+    element('p', 'note', 'Markdown, written the way a GitHub profile README is: headings, lists, tables, code, links, and pictures by their https address. Up to 10,000 characters.'),
+    issue, actions, preview);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const page = profile.page;
+    const saved = await sending(form, issue, () => requestJSON('/api/me/page', {
+      method: 'POST', body: { readme: source.value, visibility: page.visibility, layout: page.layout, revision: page.revision },
+    }));
+    if (!saved) return;
+    profile.page = saved.page;
+    paintReadme();
+    paintSeen();
+    notice('README saved.');
+  });
+  byId('readme-editor').replaceChildren(form);
+  byId('readme').hidden = true;
+  byId('readme-empty').hidden = true;
+  byId('readme-tools').replaceChildren();
+  source.focus();
+}
+
+// ---------- projects ----------
+
+function paintProjects() {
+  const projects = profile.projects;
+  byId('projects-section').hidden = !projects.length && !profile.canEdit;
+  byId('project-editor').replaceChildren();
+  byId('projects').replaceChildren(...projects.map(projectItem));
+  byId('projects-empty').hidden = !(profile.canEdit && !projects.length);
+  byId('projects-tools').replaceChildren();
+  if (profile.canEdit && projects.length < MAX_PROJECTS) {
+    byId('projects-tools').append(button('Add project', () => {
+      byId('project-editor').replaceChildren(projectForm(null, paintProjects));
+      byId('project-editor').querySelector('input').focus();
+    }));
+  }
+}
+
+function projectForm(project, close) {
+  const form = element('form');
+  const requestId = crypto.randomUUID();
+  const title = field(form, 'Project', element('input'));
+  title.required = true;
+  title.maxLength = 120;
+  title.value = project ? project.title : '';
+  const description = field(form, 'What it is', element('textarea'));
+  description.maxLength = 2000;
+  description.value = project ? project.description : '';
+  const links = field(form, 'Links, one on each line', element('textarea'));
+  links.value = project ? project.links.map((link) => link.url).join('\n') : '';
+  links.spellcheck = false;
+  const issue = issueLine();
+  const actions = element('div', 'actions');
+  actions.append(submitButton(project ? 'Save project' : 'Add project'), button('Cancel', close));
+  form.append(element('p', 'note', 'Up to six links. A linked file keeps whatever sharing it already has.'), issue, actions);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const body = {
+      title: title.value, description: description.value,
+      links: links.value.split('\n').map((line) => line.trim()).filter(Boolean),
+    };
+    const saved = await sending(form, issue, () => (project
+      ? requestJSON('/api/me/projects/' + project.id, { method: 'PATCH', body: { ...body, revision: project.revision } })
+      : requestJSON('/api/me/projects', { method: 'POST', body: { ...body, requestId } })));
+    if (!saved) return;
+    profile.projects = saved.projects;
+    paintProjects();
+    notice(project ? 'Project saved.' : 'Project added.');
+    // Launches about it carry the project's name.
+    if (project) {
+      const title = saved.projects.find((each) => each.id === project.id)?.title;
+      for (const launch of profile.launches) if (launch.projectId === project.id && title) launch.project = title;
+      paintLaunches();
+    }
+  });
+  return form;
+}
+
+function projectItem(project) {
+  const item = element('li', 'project');
+  function show() {
+    item.replaceChildren(element('h3', '', project.title));
+    if (project.description) item.append(element('p', 'copy', project.description));
+    if (project.links.length) {
+      const links = element('div', 'links');
+      for (const link of project.links) links.append(externalLink(link.label, link.url));
+      item.append(links);
+    }
+    const about = profile.launches.filter((launch) => launch.projectId === project.id);
+    if (about.length) {
+      const line = element('p', 'about', 'Launches: ');
+      about.forEach((launch, place) => line.append(place ? ', ' : '', pageLink(launch.title, '/launches#' + launch.id), ' (' + launch.day + ')'));
+      item.append(line);
+    }
+    if (!profile.canEdit) return;
+    const actions = element('div', 'actions');
+    actions.append(
+      pageLink('Write a launch', '/launches#new-' + project.id),
+      button('Edit', () => { item.replaceChildren(projectForm(project, show)); item.querySelector('input').focus(); }),
+      button('Delete', () => confirming(actions, 'Delete this project? Launches about it stay on your page.', 'Delete project', async () => {
+        const saved = await requestJSON('/api/me/projects/' + project.id, { method: 'DELETE', body: { revision: project.revision } });
+        profile.projects = saved.projects;
+        for (const launch of profile.launches) if (launch.projectId === project.id) { delete launch.projectId; delete launch.project; }
+        paintProjects();
+        paintLaunches();
+        notice('Project deleted.');
+      }, show)));
+    item.append(actions);
+  }
+  show();
+  return item;
+}
+
+// ---------- launches ----------
+
+function paintLaunches() {
+  const launches = profile.launches;
+  byId('launches-section').hidden = !launches.length && !profile.canEdit;
+  byId('launches').replaceChildren(...launches.map((launch) => {
+    const item = element('li', 'launch');
+    const title = element('h3');
+    title.append(pageLink(launch.title, '/launches#' + launch.id));
+    item.append(title);
+    if (launch.project) item.append(element('p', 'about', 'Project: ' + launch.project));
+    if (launch.tagline) item.append(element('p', 'copy', launch.tagline));
+    const facts = element('div', 'facts');
+    facts.append(element('span', '', launch.day + (launch.updateDays ? ' (updated ' + launch.updateDays.at(-1) + ')' : '')));
+    if (launch.votes) facts.append(element('span', '', launch.votes === 1 ? '1 upvote' : launch.votes + ' upvotes'));
+    item.append(facts);
+    return item;
+  }));
+  byId('launches-empty').hidden = !(profile.canEdit && !launches.length);
+  byId('launches-tools').replaceChildren();
+  if (profile.canEdit) byId('launches-tools').append(pageLink('Write a launch', '/launches#new'));
+}
+
+// ---------- the introduction they posted in Discord, and the updates added to it since ----------
+//
+// As in the directory: the dates of the updates in italics above the introduction, then each
+// update below it, "update #3 (12/1/26)" in italics, a plain dash, and the words.
+
+function paintIntro() {
+  const person = profile.person;
+  const updates = profile.updates;
+  byId('update-dates').hidden = !updates.length;
+  byId('update-dates').replaceChildren(element('em', '', 'updates: ' + updates.map((update) => update.day).join(', ')));
+  byId('intro').textContent = person.intro;
+  byId('updates').hidden = !updates.length;
+  const at = updatesAt();
+  byId('updates').replaceChildren(...updates.map((update, place) => updateItem(update, place, at)));
+  byId('update-editor').replaceChildren();
+  byId('intro-tools').replaceChildren();
+  if (profile.canEdit) byId('intro-tools').append(button('Add update', composeUpdate));
+  const links = byId('links');
+  links.replaceChildren(...(person.links || []).map((link) => externalLink(link.label, link.url)));
+  if (/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(person.introUrl || '')) links.append(externalLink('Introduction', person.introUrl));
+  if (/^https:\/\/discord\.com\/users\/\d+$/.test(person.profileUrl || '')) links.append(externalLink('Add friend on Discord', person.profileUrl));
+  links.hidden = !links.childNodes.length;
+}
+
+// Where a page's updates are kept, and what happens when they change.
+function updatesAt() {
+  const current = profile;
+  return {
+    canEdit: profile.canEdit,
+    path: '/api/me/updates',
+    current: () => profile === current,
+    changed(updates, message) { profile.updates = updates; paintIntro(); notice(message); },
+  };
+}
+
+function composeUpdate() {
+  const form = updateComposer(profile.updates.length + 1, '/api/me/updates', 'It shows with your introduction, here and in the directory.', paintIntro, updatesAt());
+  byId('update-editor').replaceChildren(form);
+  byId('intro-tools').replaceChildren();
+  form.scrollIntoView({ block: 'nearest' });
+  form.querySelector('textarea').focus();
+}
+
+// ---------- loading ----------
+
+async function load() {
+  loading?.abort();
+  loading = new AbortController();
+  const { signal } = loading;
   key = location.hash.slice(1);
   profile = null;
   byId('profile').hidden = true;
-  byId('project-form').hidden = true;
-  byId('compose').hidden = true;
-  byId('update-text').value = '';
+  byId('who').hidden = true;
   byId('loading').hidden = false;
-  byId('loading').textContent = 'Loading profile…';
-  showNotice('');
+  byId('loading').textContent = 'Loading';
+  notice('');
   if (!/^[0-9a-f]{64}$/.test(key)) {
-    byId('loading').textContent = 'This profile is unavailable. Choose a member from the catalog.';
+    byId('loading').textContent = 'This profile is unavailable. Choose someone from the catalog.';
     return;
   }
   try {
-    const result = await profileRequest('/api/profile', {}, signal);
+    const result = await ask('/api/profile', {}, signal);
     if (signal.aborted) return;
     profile = result;
-    renderProfile();
+    paintWho();
+    paintReadme();
+    paintProjects();
+    paintLaunches();
+    paintIntro();
+    paintLayout();
+    byId('profile').hidden = false;
+    byId('loading').hidden = true;
   } catch (error) {
     if (!signal.aborted) byId('loading').textContent = error.message;
   }
 }
 
-function openProject() {
-  const project = profile.project;
-  projectRevision = project?.revision || 0;
-  byId('project-title').value = project?.title || '';
-  byId('project-description').value = project?.description || '';
-  byId('project-links').value = project?.links.map(link => link.url).join('\n') || '';
-  showMessage(byId('project-error'));
-  byId('project-form').hidden = false;
-  byId('project-actions').hidden = true;
-  byId('project-title').focus();
-}
+wireChrome(byId('theme'), byId('logout'), notice);
 
-function closeProject() {
-  byId('project-form').hidden = true;
-  byId('project-actions').hidden = false;
-  byId('project-actions').querySelector('button')?.focus();
-}
-
-async function saveProject(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const current = profile;
-  setBusy(form, true);
-  showMessage(byId('project-error'));
-  try {
-    const result = await requestJSON('/api/me/project', {
-      method: 'POST',
-      body: {
-        title: byId('project-title').value,
-        description: byId('project-description').value,
-        links: byId('project-links').value.split('\n').map(line => line.trim()).filter(Boolean),
-        revision: projectRevision,
-      },
-    });
-    if (profile !== current) return;
-    current.project = result.project;
-    byId('project-form').hidden = true;
-    renderProject();
-    closeProject();
-    showNotice('Project saved.');
-  } catch (error) {
-    if (profile === current) showMessage(byId('project-error'), error.message);
-  } finally {
-    setBusy(form, false);
-  }
-}
-
-function openComposer() {
-  draftId = crypto.randomUUID();
-  byId('compose').hidden = false;
-  byId('add-update').hidden = true;
-  showMessage(byId('compose-error'));
-  byId('update-text').focus();
-}
-
-function closeComposer() {
-  byId('compose').hidden = true;
-  byId('add-update').hidden = false;
-  byId('update-text').value = '';
-  showMessage(byId('compose-error'));
-  byId('add-update').focus();
-}
-
-async function postUpdate(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const current = profile;
-  if (!byId('update-text').value.trim()) return;
-  setBusy(form, true);
-  showMessage(byId('compose-error'));
-  try {
-    const { update } = await requestJSON('/api/me/project/updates', {
-      method: 'POST', body: { text: byId('update-text').value, requestId: draftId },
-    });
-    if (profile !== current) return;
-    if (!current.updates.some(item => item.id === update.id)) {
-      current.updates.push(update);
-      current.updates.sort((a, b) => b.id - a.id);
-      // Insert only this post, leaving other open update editors intact.
-      const following = current.updates[current.updates.indexOf(update) + 1];
-      const nextCard = following ? byId('feed').querySelector('[data-update-id="' + following.id + '"]') : null;
-      const node = card(update, false);
-      byId('feed').insertBefore(node, nextCard);
-    }
-    showFeedEmptyState();
-    closeComposer();
-    showNotice('Project update posted.');
-  } catch (error) {
-    if (profile === current) showMessage(byId('compose-error'), error.message);
-  } finally {
-    setBusy(form, false);
-  }
-}
-
-async function loadOlderUpdates(event) {
-  const control = event.currentTarget;
-  const current = profile;
-  control.disabled = true;
-  try {
-    const feed = await profileRequest('/api/project-updates', { before: current.next });
-    if (profile !== current) return;
-    for (const update of feed.updates) {
-      if (current.updates.some(item => item.id === update.id)) continue;
-      current.updates.push(update);
-      byId('feed').append(card(update, false));
-    }
-    current.next = feed.next;
-    control.hidden = !feed.next;
-    showFeedEmptyState();
-  } catch (error) {
-    if (profile === current) showNotice(error.message);
-  } finally {
-    control.disabled = false;
-  }
-}
-
-const systemDark = matchMedia('(prefers-color-scheme: dark)');
-function currentTheme() {
-  return document.documentElement.dataset.theme || (systemDark.matches ? 'dark' : 'light');
-}
-function labelTheme() {
-  byId('theme').textContent = currentTheme() === 'dark' ? 'Light mode' : 'Dark mode';
-}
-byId('theme').addEventListener('click', () => {
-  const theme = currentTheme() === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = theme;
-  try { localStorage.setItem('sqs-theme', theme); } catch { /* Storage is optional. */ }
-  labelTheme();
-});
-systemDark.addEventListener('change', labelTheme);
-labelTheme();
-
-byId('logout').addEventListener('click', async event => {
-  const control = event.currentTarget;
-  control.disabled = true;
-  try {
-    await requestJSON('/auth/logout', { method: 'POST', body: {} });
-    location.href = '/';
-  } catch (error) {
-    showNotice(error.message);
-    control.disabled = false;
-  }
-});
-byId('project-form').addEventListener('submit', saveProject);
-byId('cancel-project').addEventListener('click', closeProject);
-byId('add-update').addEventListener('click', openComposer);
-byId('cancel-update').addEventListener('click', closeComposer);
-byId('update-text').addEventListener('input', () => { draftId = crypto.randomUUID(); });
-byId('compose').addEventListener('submit', postUpdate);
-byId('load-more').addEventListener('click', loadOlderUpdates);
-window.addEventListener('hashchange', loadProfile);
-loadProfile();
+window.addEventListener('hashchange', load);
+load();

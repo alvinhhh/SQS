@@ -57,11 +57,12 @@
     letter-spacing: -0.045em;
   }
   .status { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 16px 0 0; font-size: 14px; }
-  .sort { display: flex; gap: 12px; margin-top: 2px; font-size: 14px; }
+  .sort { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 14px; }
   .sort button { color: var(--quiet); }
   .sort button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
   #clear { text-decoration: underline; text-underline-offset: 3px; }
   .theme { display: block; margin-top: 2px; font-size: 14px; color: var(--quiet); }
+  .theme.go { width: max-content; color: var(--ink); }
 
   #q {
     width: 100%;
@@ -119,20 +120,6 @@
   .more { font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 14px; font-size: 15px; overflow-wrap: anywhere; }
 
-  .project-preview { border-left: 4px solid var(--mark); padding: 0 0 0 12px; margin-bottom: 22px; display: flex; flex-direction: column; align-items: flex-start; }
-  .project-label { font-size: 11px; letter-spacing: .09em; font-weight: 700; color: var(--quiet); }
-  .project-preview a { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
-  .project-date { font-size: 13px; color: var(--quiet); margin-top: 4px; }
-  .intro .post { border-top: 1px solid var(--quiet); padding-top: 16px; margin-top: 20px; white-space: normal; }
-  .post-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--quiet); }
-  .post .copy { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .post .actions { display: flex; gap: 14px; font-size: 14px; margin: 10px 0; }
-  .post .actions button { text-decoration: underline; }
-  .post label { display: block; font-size: 14px; }
-  .post textarea { display: block; width: 100%; min-height: 100px; font: inherit; padding: 8px; color: inherit; background: var(--paper); }
-  .post .notice { padding: 4px 8px; background: var(--mark); color: var(--on-mark); }
-
-
   /* Your own entry leads the register. A badge is a label given to an entry, such as staff. */
   .you, .badge { display: inline-block; margin: 0 6px 6px 0; padding: 1px 6px; font-size: 13px; font-weight: 700; }
   .you { background: var(--mark); color: var(--on-mark); }
@@ -145,7 +132,7 @@
 
   /* Adding links and contact details to your own entry. */
   .mine { max-width: 66ch; margin-top: 16px; font-size: 15px; }
-  .mine.closed { display: inline-block; margin-right: 20px; }
+  .add-choices { display: flex; flex-wrap: wrap; gap: 6px 20px; }
   .mine button { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .mine-note { margin: 10px 0 8px; font-size: 14px; color: var(--quiet); }
   .mine ul { margin: 0 0 6px; padding: 0; list-style: none; }
@@ -184,7 +171,6 @@
     h1 { flex: 1 0 100%; font-size: 44px; }
     #q { font-size: 20px; }
     .status { margin-top: 12px; }
-    .sort { margin: 12px 0 0 auto; }
     .tools { flex: 1 0 100%; margin-top: 10px; }
     .entry, #empty { padding-bottom: 32px; }
     .facts, .tags { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
@@ -210,12 +196,9 @@
         <span id="count" aria-live="polite">Loading</span>
         <button type="button" id="clear" hidden>Clear</button>
       </p>
-      <div class="sort" role="group" aria-label="Order">
-        <button type="button" data-sort="you" hidden>For you</button>
-        <button type="button" data-sort="new">Newest</button>
-        <button type="button" data-sort="az">A–Z</button>
-      </div>
       <div class="tools">
+        <a href="/launches" class="theme go">Launches</a>
+        <a id="edit-profile" class="theme go" hidden>Edit my profile</a>
         <button type="button" id="theme" class="theme"></button>
         <button type="button" id="shot" class="theme" hidden>Screenshot top 5 matches</button>
       </div>
@@ -227,6 +210,11 @@
     </div>
   </header>
 
+  <div class="sort" role="group" aria-label="Order">
+    <button type="button" data-sort="you" hidden>For you</button>
+    <button type="button" data-sort="new">Newest</button>
+    <button type="button" data-sort="az">A–Z</button>
+  </div>
   <ol id="list"></ol>
   <p id="empty" class="row" hidden>
     <span class="side"></span>
@@ -244,11 +232,15 @@
   </footer>
 </div>
 
-<script type="module">
-import { updateCard } from "/catalog-client.js";
+<script>
 (function () {
-  try { var returnTo = sessionStorage.getItem('sqs-return'); if (/^\/profile#[0-9a-f]{64}$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; } } catch (e) {}
   var $ = function (id) { return document.getElementById(id); };
+
+  // Someone who followed a link to a profile or a launch and had to sign in first is taken on to it.
+  try {
+    var returnTo = sessionStorage.getItem('sqs-return');
+    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}|new(?:-\d{1,16})?))?)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
+  } catch (e) {}
 
   // What the reader has asked for. An empty sort lets the server choose: "For you" when the
   // reader has a ranking of their own, otherwise newest first.
@@ -259,7 +251,8 @@ import { updateCard } from "/catalog-client.js";
   var details = new Map();   // full intro and contact details, fetched one person at a time
   var open = new Set();      // intros currently shown in full
   var latest = 0;            // only the newest request is allowed to draw
-  var editing = false;       // whether the form for adding to your own entry is open
+  var draftUpdate = null;
+  var addMode = '';          // closed, choosing an action, writing an update, or editing links
   var editNotice = '';       // explains a rejected edit after the latest entry is reloaded
   var loadingMore = false;   // a further page of the list is on its way
   var CONTACT_KINDS = ['Email', 'Instagram', 'X', 'Telegram', 'Phone', 'Other'];
@@ -409,6 +402,18 @@ import { updateCard } from "/catalog-client.js";
     return a;
   }
 
+  function updateText(update) {
+    if (!update.links || !update.links.length) return update.body;
+    var text = document.createDocumentFragment();
+    var cursor = 0;
+    update.links.forEach(function (link) {
+      text.append(update.body.slice(cursor, link.start), outsideLink(update.body.slice(link.start, link.end), link.href));
+      cursor = link.end;
+    });
+    text.append(update.body.slice(cursor));
+    return text;
+  }
+
   function entry(person, terms) {
     var li = el('li', 'entry row');
 
@@ -417,8 +422,15 @@ import { updateCard } from "/catalog-client.js";
     if (person.you) side.append(el('span', 'you', 'You'));
     if (person.badge) side.append(el('span', 'badge', person.badge));
     var name = el('h2');
-    var profileLink = el('a'); profileLink.href = person.catalogProfileUrl || '/';
-    profileLink.append(highlight(person.name, terms)); name.append(profileLink);
+    var nameText = highlight(person.name, terms);
+    if (person.catalogProfileUrl) {
+      var link = el('a');
+      link.href = person.catalogProfileUrl;
+      link.append(nameText);
+      name.append(link);
+    } else {
+      name.append(nameText);
+    }
     side.append(name);
 
     var facts = el('div', 'facts');
@@ -451,12 +463,12 @@ import { updateCard } from "/catalog-client.js";
         return response.json().catch(function () { return {}; }).then(function (reply) {
           editNotice = response.status === 429 ? 'Too many changes in a short time. Try again in a minute.'
             : reply.message || 'That could not be saved. Try again.';
-          editing = true;   // the notice is shown with the rest of what can be changed
+          addMode = 'links';   // show the notice with the fields it refers to
           load(true);
         });
       }).catch(function () {
         editNotice = 'That could not be saved. Check your connection and try again.';
-        editing = true;
+        addMode = 'links';
         load(true);
       });
     }
@@ -557,38 +569,68 @@ import { updateCard } from "/catalog-client.js";
     // Right: their words, then where to find them. The opening of the intro comes with the list;
     // the rest of it, and any contact details, are fetched when the reader asks.
     var main = el('div', 'main');
-    var intro = el('div', 'intro');
+    var intro = el('p', 'intro');
     var links = el('div', 'links');
     var mine = el('div', 'mine');
     var composer = el('div', 'mine');
-    if (person.project) {
-      var preview = el('div', 'project-preview');
-      preview.append(el('span', 'project-label', 'SQS PROJECT'));
-      var projectLink = el('a', '', person.project.title); projectLink.href = person.catalogProfileUrl; preview.append(projectLink);
-      if (person.project.latest) preview.append(el('span', 'project-date', 'Updated ' + person.project.latest));
-      main.append(preview);
-    }
-    main.append(intro, links, composer, mine);
+    main.append(intro, links);
     li.append(side, main);
+
+    var addButton, panel, choices;
+    function showAdd(mode) {
+      addMode = mode;
+      panel.hidden = !mode;
+      choices.hidden = mode !== 'choose';
+      composer.hidden = mode !== 'update';
+      mine.hidden = mode !== 'links';
+      addButton.setAttribute('aria-expanded', String(Boolean(mode)));
+    }
+    if (person.you && view.canEdit) {
+      addButton = el('button', '', 'Add');
+      addButton.type = 'button';
+      panel = el('div');
+      panel.id = 'entry-add-panel';
+      addButton.setAttribute('aria-controls', panel.id);
+      choices = el('div', 'mine add-choices');
+      var write = el('button', '', 'Update');
+      var manage = el('button', '', 'Links or contact details');
+      write.type = manage.type = 'button';
+      choices.append(write, manage);
+      panel.append(choices, composer, mine);
+      main.append(panel);
+      addButton.addEventListener('click', function () {
+        showAdd(panel.hidden ? 'choose' : '');
+      });
+      panel.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && addMode === 'choose') {
+          showAdd('');
+          addButton.focus();
+        }
+      });
+      write.addEventListener('click', function () {
+        need(person, write, function () {
+          write.disabled = false;
+          write.textContent = 'Update';
+          if (!li.isConnected || addMode !== 'choose') return;
+          open.add(detailKey(person));
+          if (!draftUpdate) draftUpdate = { text: '', requestId: crypto.randomUUID() };
+          showAdd('update');
+          paint();
+          composer.querySelector('textarea').focus();
+        });
+      });
+      manage.addEventListener('click', function () {
+        showAdd('links');
+        if (!mine.childElementCount) paintMine();
+        mine.querySelector('select').focus();
+      });
+    }
 
     // On your own entry only: add or remove links and contact details beyond what your intro had.
     function paintMine(message) {
+      if (!addButton || addMode !== 'links') return;
       mine.textContent = '';
-      mine.hidden = !(person.you && view.canEdit);
-      if (mine.hidden) return;
       var added = person.added || { links: [], contact: [] };
-
-      var toggle = el('button', 'mine-toggle', editing ? 'Done' : 'Add links or contact details');
-      toggle.type = 'button';
-      toggle.setAttribute('aria-expanded', String(editing));
-      toggle.addEventListener('click', function () {
-        editing = !editing;
-        paintMine();
-        mine.querySelector('.mine-toggle').focus({ preventScroll: true });
-      });
-      mine.append(toggle);
-      mine.classList.toggle('closed', !editing);
-      if (!editing) return;
 
       var room = person.linkRoom || 0;
       mine.append(el('p', 'mine-note', 'What you add here is shown to other members with your entry, and you can remove it at any time. '
@@ -596,6 +638,7 @@ import { updateCard } from "/catalog-client.js";
         + (room ? 'yours has room for ' + room + ' more.' : 'yours is full, so only contact details can be added.')));
 
       function save(next) {
+        addButton.disabled = true;
         mine.querySelectorAll('button, input, select').forEach(function (control) { control.disabled = true; });
         next.revision = person.editRevision;
         next.hide = person.hide || [];
@@ -628,7 +671,8 @@ import { updateCard } from "/catalog-client.js";
             var field = mine.querySelector('input');
             if (field) field.focus({ preventScroll: true });
           });
-        }).catch(function () { paintMine('That could not be saved. Check your connection and try again.'); });
+        }).catch(function () { paintMine('That could not be saved. Check your connection and try again.'); })
+          .finally(function () { addButton.disabled = false; });
       }
 
       var list = el('ul');
@@ -675,9 +719,16 @@ import { updateCard } from "/catalog-client.js";
       }
       kind.addEventListener('change', hint);
       hint();
-      var add = el('button', '', 'Add');
-      add.type = 'submit';
-      form.append(kind, value, add);
+      var submit = el('button', '', 'Save');
+      submit.type = 'submit';
+      var done = el('button', '', 'Done');
+      done.type = 'button';
+      done.addEventListener('click', function () {
+        mine.replaceChildren();
+        showAdd('');
+        addButton.focus({ preventScroll: true });
+      });
+      form.append(kind, value, submit, done);
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         var text = value.value.trim();
@@ -698,12 +749,68 @@ import { updateCard } from "/catalog-client.js";
 
     function paintComposer() {
       composer.replaceChildren();
-      composer.hidden = !person.you;
-      if (person.catalogProfileUrl) {
-        var link = el('a', '', person.project ? 'Post a project update →' : 'Set up your SQS project →');
-        link.href = person.catalogProfileUrl;
-        composer.append(link);
+      if (!addButton || addMode !== 'update' || !draftUpdate) return;
+      var draft = draftUpdate;
+      addButton.disabled = Boolean(draft.sending);
+      var form = el('form');
+      var input = el('textarea');
+      input.setAttribute('aria-label', 'Progress update');
+      input.maxLength = 4000;
+      input.required = true;
+      input.value = draft.text;
+      input.disabled = Boolean(draft.sending);
+      input.addEventListener('input', function () {
+        if (draft.text !== input.value) draft.requestId = crypto.randomUUID();
+        draft.text = input.value;
+      });
+      var post = el('button', '', draft.sending ? 'Posting…' : 'Post update');
+      post.type = 'submit';
+      var cancel = el('button', '', 'Cancel');
+      cancel.type = 'button';
+      post.disabled = cancel.disabled = Boolean(draft.sending);
+      cancel.addEventListener('click', function () {
+        draftUpdate = null;
+        showAdd('');
+        composer.replaceChildren();
+        addButton.focus({ preventScroll: true });
+      });
+      form.append(input, post, cancel);
+      composer.append(form);
+      if (draft.error) {
+        var error = el('p', 'mine-error', draft.error);
+        error.setAttribute('role', 'alert');
+        composer.append(error);
       }
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (draft.sending || !draft.text.trim()) return;
+        draft.sending = true;
+        draft.error = '';
+        paintComposer();
+        try {
+          var response = await send('/api/me/updates', { text: draft.text, requestId: draft.requestId });
+          if (response.status === 401) throw new Error('Sign in again to post your update.');
+          if (response.status === 429) throw new Error('Wait a minute and try again.');
+          var result = await response.json();
+          if (!response.ok) throw new Error(result.message || 'Could not post the update.');
+          draftUpdate = null;
+          addMode = '';
+          var current = view.entries.find(function (p) { return p.you; });
+          if (current) {
+            current.updateDates = result.updates.map(function (u) { return u.day; });
+            var key = detailKey(current);
+            var cached = details.get(key);
+            if (cached) {
+              cached.updates = result.updates;
+              open.add(key);
+            }
+          }
+        } catch (error) {
+          draft.sending = false;
+          draft.error = error.message || 'Could not post. Try again.';
+        }
+        render();
+      });
     }
 
     function paint(focus) {
@@ -717,18 +824,8 @@ import { updateCard } from "/catalog-client.js";
       intro.append(removable.length
         ? withMarks(full ? detail.intro : person.excerpt, full ? person.marks : person.excerptMarks)
         : highlight(full ? detail.intro : person.excerpt, terms));
-      if (full) (detail.updates || []).forEach(function (update, index) {
-        intro.append(updateCard(update, {
-          editable: Boolean(person.you && update.id),
-          label: 'Earlier update #' + (index + 1),
-          onChange: function (replacement) {
-            detail.updates = replacement
-              ? detail.updates.map(function (item) { return item.id === update.id ? replacement : item; })
-              : detail.updates.filter(function (item) { return item.id !== update.id; });
-            person.updateDates = detail.updates.map(function (item) { return item.day; });
-            paint();
-          }
-        }));
+      if (full) (detail.updates || []).forEach(function (u, i) {
+        intro.append('\n\n', el('em', '', 'update #' + (i + 1) + ' (' + u.day + ')'), ' - ', updateText(u));
       });
       if (person.more || dates.length) {
         // The highlighter on "Read more" means what was searched for is in the part not shown yet.
@@ -750,7 +847,6 @@ import { updateCard } from "/catalog-client.js";
       }
 
       links.textContent = '';
-      if (person.catalogProfileUrl) { var profileLink = el('a', '', 'View profile →'); profileLink.href = person.catalogProfileUrl; links.append(profileLink); }
       person.links.forEach(function (link) { links.append(outsideLink(link.label, link.url)); });
       if (/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(person.introUrl || '')) {
         var jump = outsideLink('Introduction', person.introUrl);
@@ -778,6 +874,10 @@ import { updateCard } from "/catalog-client.js";
         contact.type = 'button';
         contact.addEventListener('click', function () { need(person, contact, function () { paint('links'); }); });
         links.append(contact);
+      }
+      if (addButton) {
+        links.append(addButton);
+        showAdd(addMode);
       }
       links.hidden = !links.childNodes.length;
 
@@ -830,6 +930,9 @@ import { updateCard } from "/catalog-client.js";
       button.setAttribute('aria-pressed', String(button.dataset.sort === view.sort));
     });
     $('shot').hidden = !(view.top5 && view.top5.peers && view.top5.peers.length);
+    $('edit-profile').hidden = !view.editProfileUrl;
+    if (view.editProfileUrl) $('edit-profile').href = view.editProfileUrl;
+    else $('edit-profile').removeAttribute('href');
     if ($('q').value !== state.q) $('q').value = state.q;
     // A short list, or a tall screen, may already show the end of what is loaded.
     setTimeout(loadMoreIfNear, 0);
