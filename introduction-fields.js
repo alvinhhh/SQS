@@ -50,6 +50,8 @@ const topics = {
   'Social Impact': /\b(?:social impact|nonprofit|non-profit|social enterprise)\b/i,
 };
 
+export const MAX_SUBJECTS = 4;
+
 const knownTopics = Object.entries(topics).map(([name, words]) => ({
   name, words, literal: new RegExp('\\b' + name + '\\b', 'i'),
 }));
@@ -182,9 +184,16 @@ export function introductionFields(intro) {
     const cue = /\b(?:interested in|interests? (?:include|are)|passionate about|I (?:study|enjoy|love|like)|I['’]?m into)\s+(.+)/i.exec(s);
     return cue ? [cue[1]] : [];
   });
-  const subjects = knownTopics.filter(({name, words, literal}) =>
-    explicit.includes(name.toLowerCase()) || statements.some(s => words.test(s)) || interests.some(s => literal.test(s))
-  ).map(topic => topic.name);
+  // A reviewed entry carries at most four tags. Keep the topics the person names outright or
+  // mentions most, listed in the order they bring them up, so what they lead with comes first
+  // and fills any free places when merged into a reviewed entry.
+  const firstAt = (pattern) => { const at = prose.search(pattern); return at < 0 ? Infinity : at; };
+  const subjects = knownTopics.map(({name, words, literal}) => ({ name,
+    weight: (explicit.includes(name.toLowerCase()) ? 100 : 0) + (interests.some(s => literal.test(s)) ? 10 : 0) +
+      statements.filter(s => words.test(s)).length,
+    at: Math.min(firstAt(words), firstAt(literal)) }))
+    .filter(topic => topic.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, MAX_SUBJECTS)
+    .sort((a, b) => a.at - b.at).map(topic => topic.name);
   return {
     name, age: ageOf(prose, name), grade: gradeOf(prose), location: locationOf(prose, name),
     subjects, links: linksIn(text), contact: contactsIn(text.replace(urlPattern, ' ')),

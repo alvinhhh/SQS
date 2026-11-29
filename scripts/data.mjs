@@ -66,6 +66,8 @@ function problemsIn(directory) {
     }
     if (!Array.isArray(student.subjects) || student.subjects.some((subject) => typeof subject !== 'string')) {
       problems.push(`${who}: "subjects" must be a list of strings`);
+    } else if (!directory.demo && (student.subjects.length < 3 || student.subjects.length > 4)) {
+      problems.push(`${who}: give 3 or 4 subject tags (has ${student.subjects.length})`);
     }
     for (const link of student.links || []) {
       if (!link || !/^https?:\/\//i.test(link.url || '')) problems.push(`${who}: every link needs an http(s) "url"`);

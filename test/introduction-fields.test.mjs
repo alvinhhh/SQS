@@ -37,6 +37,15 @@ test('leaves school years, other people and incidental numbers out of personal f
   assert.equal(introductionFields("I'm from a family of engineers.").location,null);
 });
 
+test('keeps at most four subjects, preferring the ones a person says most', () => {
+  const intro = "I'm Sam. I love robotics. Robots are my main thing. I'm into startups. " +
+    'I build hardware. My PCBs are messy. I play piano. I play guitar too. I do math competitions. I enjoy coding.';
+  assert.deepEqual(introductionFields(intro).subjects, ['Robotics','Startups','Hardware','Music']);
+  const rows = [{member_id:'7',message_id:'71',username:'sam',name:'Sam',posted:'2026-01-01',intro}];
+  const reviewed = {students:[{id:'7',name:'Sam',subjects:['Film','Writing','Art'],intro:'x',messageIds:[]}]};
+  assert.deepEqual(includeMessages(reviewed,rows).students[0].subjects, ['Film','Writing','Art','Robotics']);
+});
+
 test('old and split saved messages are filed without overwriting reviewed profiles', () => {
   const rows = [
     {member_id:'10',message_id:'51',username:'demo',name:'Screen Name',posted:'2026-01-01',intro:"Hello, I'm Rémy, 17, from Lyon."},
