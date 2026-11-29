@@ -155,7 +155,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/catalog-client.js', '/launches.html', '/launches.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -182,7 +182,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

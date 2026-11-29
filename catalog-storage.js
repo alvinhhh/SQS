@@ -1,5 +1,6 @@
 import { introductionFields, MAX_SUBJECTS } from './introduction-fields.js';
 import { linkedUpdate } from './profiles.js';
+import { commentCount } from './comments.js';
 
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
@@ -23,6 +24,19 @@ export const catalogSchema = [
   // The dated notes an author adds to a launch after posting it.
   'CREATE TABLE IF NOT EXISTS launch_updates (id INTEGER PRIMARY KEY AUTOINCREMENT, launch_id INTEGER NOT NULL, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, UNIQUE(member_id, request_id))',
   'CREATE INDEX IF NOT EXISTS launch_update_launch ON launch_updates(launch_id, id)',
+  `CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    username TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+    launch_id INTEGER REFERENCES member_launches(id) ON DELETE CASCADE,
+    launch_update_id INTEGER REFERENCES launch_updates(id) ON DELETE CASCADE,
+    profile_update_id INTEGER REFERENCES profile_updates(seq) ON DELETE CASCADE,
+    CHECK ((launch_id IS NULL) <> (profile_update_id IS NULL)),
+    CHECK (launch_update_id IS NULL OR launch_id IS NOT NULL), UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS comment_launch ON comments(launch_id, launch_update_id, id)',
+  'CREATE INDEX IF NOT EXISTS comment_launch_update ON comments(launch_update_id, id)',
+  'CREATE INDEX IF NOT EXISTS comment_profile_update ON comments(profile_update_id, id)',
+  `CREATE TRIGGER IF NOT EXISTS erase_profile_update_comments AFTER UPDATE OF deleted ON profile_updates
+    WHEN NEW.deleted = 1 BEGIN DELETE FROM comments WHERE profile_update_id = NEW.seq; END`,
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text
@@ -114,7 +128,7 @@ export async function updateDates(db, memberIds, ownId = null) {
 // One member's updates, oldest first, as their entry in the directory shows them.
 export async function updatesFor(db, memberId, own = false) {
   if (!db) return [];
-  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
+  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision, ${commentCount('update', 'profile_updates.seq')} AS commentCount FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
     .bind(memberId, own ? memberId : '').all();
   return results.map(linkedUpdate);
 }

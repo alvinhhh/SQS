@@ -6,6 +6,7 @@
 // The body goes through readme.js exactly as a README does: parsed once when it is saved, kept as
 // a tree of plain data, never sent to a browser as HTML.
 
+import { commentCount } from './comments.js';
 import { linkedUpdate } from './profiles.js';
 import { MAX_README, README_VERSION, renderReadme } from './readme.js';
 
@@ -29,6 +30,7 @@ const treeOf = (body) => renderReadme(body, { videos: true }).tree;
 // of SELECTED), once to decide whether they may see it (the ? of SHOWN). A page set to "only me"
 // keeps its launches from everyone but its owner.
 const select = (more = '') => `SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline, l.revision,${more} l.project_id AS projectId, p.title AS project,
+  ${commentCount('launch', 'l.id')} AS commentCount,
   (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes,
   EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted
   FROM member_launches l LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id`;
@@ -195,7 +197,7 @@ export async function voteOnLaunch(db, memberId, id, input) {
 // plain text with links, numbered oldest first by whoever shows them.
 
 export async function launchUpdates(db, launchId) {
-  const { results } = await db.prepare('SELECT id, day, body, revision FROM launch_updates WHERE launch_id = ? ORDER BY id').bind(launchId).all();
+  const { results } = await db.prepare(`SELECT id, day, body, revision, ${commentCount('launch-update', 'launch_updates.id')} AS commentCount FROM launch_updates WHERE launch_id = ? ORDER BY id`).bind(launchId).all();
   return results.map(({ revision, ...update }) => linkedUpdate({ ...update, revision: Number(revision) }));
 }
 

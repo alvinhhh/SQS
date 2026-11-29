@@ -11,6 +11,7 @@ import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { profileIndex } from './profile-identity.js';
+import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
 import { proxiedImagePath, serveImage } from './image-proxy.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
@@ -71,9 +72,10 @@ async function route(request, env, ctx) {
   const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
   const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
+  const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
-  if (request.method !== 'GET' && !saving && !updating && !acting && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
+  if (request.method !== 'GET' && !saving && !updating && !acting && !writingComment && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
   if (url.pathname !== '/robots.txt' && isCrawler(request.headers.get('User-Agent') || '')) {
     return new Response('Not found.', { status: 404 });
   }
@@ -89,6 +91,7 @@ async function route(request, env, ctx) {
     url.protocol = 'https:';
     return redirect(url.toString(), [], 308);
   }
+  if (writingComment) return profileWrite(request, env, 'comment');
   if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update' }[updating[1]], updating[2]);
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
@@ -111,6 +114,13 @@ async function route(request, env, ctx) {
     case '/launches.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
+    case '/comments.css': {
+      if (!await readSession(request, env)) return new Response(null, { status: 401 });
+      const asset = await env.ASSETS.fetch(new URL('/comments.css', request.url));
+      return new Response(asset.body, { status: asset.status, headers: { 'Content-Type': 'text/css; charset=utf-8' } });
+    }
+    case '/api/comments':
+      return readComments(request, env);
     case '/api/profile':
       return profile(request, env);
     case '/api/launches':
@@ -404,6 +414,16 @@ async function profile(request, env) {
   });
 }
 
+async function readComments(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'This discussion is unavailable.' }, 404);
+  const { doc } = await storedDirectory(request, env);
+  const { status, ...result } = await commentsFor(await database(env), listedMembers(doc, viewer),
+    doc.demo ? null : ownEntryId(doc, viewer), viewer.username, 'GET', Object.fromEntries(asked));
+  return json(result, status);
+}
+
 // ---------- launches ----------
 
 // A launch as a list shows it: who wrote it (by name, subjects and page, never by Discord id) and,
@@ -493,6 +513,9 @@ async function profileWrite(request, env, action, id) {
   const deleting = request.method === 'DELETE';
   let result;
   switch (action) {
+    case 'comment':
+      result = await commentsFor(db, listedMembers(doc, viewer), memberId, viewer.username, request.method, input);
+      break;
     case 'preview':
       // Shows a README (or the body of a launch, where videos play) as it would look, without saving it.
       if (typeof input.readme !== 'string' || input.readme.length > MAX_README) return json({ message: 'That is too long to show.' }, 400);
@@ -852,7 +875,7 @@ function withSecurityHeaders(response) {
 function contentSecurityPolicy(nonce) {
   const scripts = nonce ? "'self' 'nonce-" + nonce + "'" : "'self'";
   // The only frames are the two video players a launch can hold, and only once a reader presses play.
-  return "default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; img-src 'self' data:; "
+  return "default-src 'none'; script-src " + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     + "connect-src 'self'; frame-src https://www.youtube-nocookie.com https://drive.google.com; "
     + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 }

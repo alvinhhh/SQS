@@ -1,4 +1,4 @@
-import { button, confirming, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending, setBusy, showMessage,
+import { button, commentLabel, commentThread, confirming, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending, setBusy, showMessage,
   submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
@@ -113,6 +113,7 @@ function listItem(launch) {
   const by = element('p', 'by');
   by.append(authorName(launch));
   if (launch.you) by.append(element('span', 'you', 'You'));
+  meta.append(pageLink(commentLabel(launch.commentCount), '#' + launch.id + '-comments'));
   main.append(meta, by);
   item.append(side, main);
   return item;
@@ -220,6 +221,7 @@ function paintOne(launch, projects, onlyYou, canVote) {
   byId('post-votes').replaceChildren(voteControl(launch, canVote));
   byId('only-you').hidden = !onlyYou;
   byId('post').replaceChildren(renderTree(launch.tree));
+  byId('launch-discussion').replaceChildren(commentThread('launch', launch, true));
   const restore = () => paintOne(launch, projects, onlyYou, canVote);
   const at = paintUpdates(launch);
 
@@ -336,7 +338,10 @@ async function route() {
   flash = '';
   try {
     if (!hash) await showList(current, signal);
-    else if (/^\d{1,16}$/.test(hash)) await showOne(hash, current, signal);
+    else if (/^\d{1,16}(?:-comments)?$/.test(hash)) {
+      await showOne(hash.split('-')[0], current, signal);
+      if (shown === current && hash.endsWith('-comments')) byId('launch-discussion').querySelector('summary')?.focus();
+    }
     else if (/^new(?:-\d{1,16})?$/.test(hash)) await showNew(Number(hash.slice(4)) || null, current, signal);
     else throw new Error('This launch is unavailable.');
   } catch (error) {

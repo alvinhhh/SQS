@@ -1,0 +1,81 @@
+// The launch ID on a launch-update comment also ties its lifetime to the whole launch.
+const targets = {
+  launch: {
+    column: 'launch_id',
+    source: 'SELECT member_id AS owner, id AS launchId FROM member_launches WHERE id = ?',
+  },
+  'launch-update': {
+    column: 'launch_update_id',
+    source: `SELECT l.member_id AS owner, l.id AS launchId FROM launch_updates u
+      JOIN member_launches l ON l.id = u.launch_id AND l.member_id = u.member_id WHERE u.id = ?`,
+  },
+  update: {
+    column: 'profile_update_id',
+    source: 'SELECT member_id AS owner, NULL AS launchId FROM profile_updates WHERE seq = ? AND deleted = 0',
+  },
+};
+const visibleAuthor = `c.body <> '' AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = c.member_id)`;
+const missing = { status: 404, message: 'This discussion is unavailable.' };
+const validId = n => Number.isSafeInteger(n) && n > 0;
+const pageSize = 30;
+
+function match(kind, id) {
+  return 'c.' + targets[kind].column + ' = ' + id + (kind === 'launch' ? ' AND c.launch_update_id IS NULL' : '');
+}
+
+export function commentCount(kind, id) {
+  return `(SELECT COUNT(*) FROM comments c WHERE ${match(kind, id)} AND ${visibleAuthor})`;
+}
+
+// A second check in each mutation makes a privacy change or erasure effective even for an
+// already-open composer. The parent owner and the comment byline both come from the server.
+export async function commentsFor(db, members, reader, username, method, params) {
+  const { kind } = params;
+  const id = Number(params.id);
+  if (typeof kind !== 'string' || !Object.hasOwn(targets, kind) || !validId(id)) return missing;
+  const before = method === 'GET' && params.before != null ? Number(params.before) : null;
+  if (before !== null && !validId(before)) return missing;
+  const source = targets[kind].source;
+  const visible = `SELECT * FROM (${source}) t WHERE NOT EXISTS
+    (SELECT 1 FROM catalog_omissions o WHERE o.member_id = t.owner)
+    AND (t.owner = ? OR NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = t.owner AND p.visibility = 'private'))`;
+  const who = reader || '';
+  const parent = await db.prepare(visible).bind(id, who).first();
+  if (!parent || !members.has(parent.owner)) return missing;
+  const allowed = visible + ' AND t.owner = ?';
+  const scope = [id, who, parent.owner];
+  const thread = match(kind, '?');
+  if (method !== 'GET') {
+    if (!reader || !username) return { status: 403, message: 'A catalog entry is required to comment.' };
+    const permitted = allowed + ' AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
+    if (method === 'POST') {
+      const body = typeof params.text === 'string' ? params.text.trim() : '';
+      if (!body || body.length > 1000) return { status: 400, message: 'Write a comment of up to 1,000 characters.' };
+      if (typeof params.requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(params.requestId)) return { status: 400, message: 'Reload and try again.' };
+      await db.prepare(`INSERT INTO comments (member_id, request_id, username, body, created, launch_id, launch_update_id, profile_update_id)
+        SELECT ?, ?, ?, ?, ?, launchId, ?, ? FROM (${permitted}) WHERE 1
+        ON CONFLICT(member_id, request_id) DO NOTHING`)
+        .bind(reader, params.requestId, username, body, Date.now(), kind === 'launch-update' ? id : null,
+          kind === 'update' ? id : null, ...scope, reader).run();
+      const saved = await db.prepare(`SELECT c.id FROM comments c WHERE ${thread} AND c.member_id = ? AND c.request_id = ? AND c.body = ?`)
+        .bind(id, reader, params.requestId, body).first();
+      if (!saved) return { status: 409, message: 'This discussion changed. Reload before posting.' };
+    } else {
+      if (!validId(params.commentId)) return missing;
+      const removed = await db.prepare(`UPDATE comments AS c SET body = '', username = '' WHERE c.id = ? AND ${thread}
+        AND c.body <> '' AND EXISTS (${permitted} AND (t.owner = ? OR c.member_id = ?))`)
+        .bind(params.commentId, id, ...scope, reader, reader, reader).run();
+      if (!removed.meta.changes) return missing;
+    }
+  }
+  const { results } = await db.prepare(`SELECT c.id, c.username, c.body, c.created, c.member_id = ? AS mine
+    FROM comments c WHERE ${thread} AND ${visibleAuthor} AND EXISTS (${allowed})
+    ${before ? 'AND c.id < ?' : ''} ORDER BY c.id DESC LIMIT ${pageSize + 1}`)
+    .bind(who, id, ...scope, ...(before ? [before] : [])).all();
+  const count = await db.prepare(`SELECT ${commentCount(kind, '?')} AS n FROM (${allowed})`).bind(id, ...scope).first();
+  if (!count) return missing;
+  const comments = results.slice(0, pageSize).reverse().map(({ mine, ...row }) =>
+    ({ ...row, mine: Boolean(mine), canDelete: Boolean(mine) || reader === parent.owner }));
+  return { status: 200, comments, count: count.n, canPost: Boolean(reader && username),
+    before: results.length > pageSize ? comments[0].id : null };
+}

@@ -723,3 +723,74 @@ test('fetching pictures is rationed per member', async (t) => {
   assert.equal((await f.raw(src, { member: '44' })).status, 429);
   assert.deepEqual(keys, ['image:44', 'image:44']);
 });
+
+test('comment threads use signed Discord usernames, stay flat and follow their parent’s audience', async t => {
+  const f = await fixture(t);
+  const { launch } = (await f.launch()).body;
+  const update = (await f.note(launch.id)).body.updates[0];
+  const parents = [{ kind: 'launch', id: launch.id }, { kind: 'launch-update', id: update.id }, { kind: 'update', id: 1 }];
+  const write = (body, member = '44', method = 'POST') => f.request('/api/me/comments', { method, member, body });
+  const read = (query, member = '44') => f.request('/api/comments', { member, query });
+  const posts = [];
+  for (const parent of parents) {
+    const payload = { ...parent, text: 'First ' + parent.kind, requestId: randomUUID(), username: 'imposter', memberId: '42' };
+    assert.equal((await write(payload, '99')).status, 403);
+    assert.equal((await read(parent, null)).status, 401);
+    const response = await write(payload);
+    assert.equal(response.status, 200);
+    const [comment] = response.body.comments;
+    assert.equal(comment.username, 'two');
+    assert.equal(comment.mine, true);
+    assert.ok(!('member_id' in comment));
+    assert.equal((await write(payload)).body.count, 1);
+    assert.equal((await write({ ...payload, text: 'other' })).status, 409);
+    const second = await write({ ...parent, text: '@two Reply', requestId: randomUUID() }, '42');
+    assert.deepEqual(second.body.comments.map(c => [c.body, c.username]), [[payload.text, 'two'], ['@two Reply', 'one']]);
+    assert.equal(second.body.comments[0].canDelete, true);
+    const stranger = await read(parent, '99');
+    assert.equal(stranger.body.comments[0].canDelete, false);
+    assert.equal(stranger.body.canPost, false);
+    posts.push({ parent, commentId: second.body.comments[1].id, payload, first: comment.id });
+  }
+  assert.equal((await f.feed()).body.launches[0].commentCount, 2);
+  assert.equal((await f.one(launch.id)).body.launch.updates[0].commentCount, 2);
+  assert.equal((await f.profile()).body.updates[0].commentCount, 2);
+  assert.equal((await write({ ...parents[0], commentId: posts[0].commentId }, '44', 'DELETE')).status, 404);
+  assert.equal((await write({ ...parents[0], commentId: posts[2].first }, '42', 'DELETE')).status, 404);
+  for (const { parent, payload, first } of posts) {
+    const removed = await write({ ...parent, commentId: first }, '42', 'DELETE');
+    assert.equal(removed.body.count, 1);
+    assert.equal((await write(payload)).status, 409);
+    assert.equal(f.sqlite.prepare('SELECT username || body AS content FROM comments WHERE id = ?').get(first).content, '');
+  }
+  await f.page({ visibility: 'private' });
+  for (const parent of parents) {
+    assert.equal((await read(parent)).status, 404);
+    assert.equal((await write({ ...parent, text: 'Closed', requestId: randomUUID() })).status, 404);
+    assert.equal((await read(parent, '42')).body.count, 1);
+  }
+  const profileId = parents[2].id;
+  assert.equal((await f.request('/api/me/updates/' + profileId, { method: 'DELETE', body: { revision: 1 } })).status, 200);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM comments WHERE profile_update_id = ?').get(profileId).n, 0);
+  assert.equal((await f.request('/api/me/launches/' + launch.id, { method: 'DELETE', body: { revision: 1 } })).status, 200);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM comments').get().n, 0);
+});
+
+test('comments paginate in posting order and a removed commenter disappears from counts and threads', async t => {
+  const f = await fixture(t);
+  const { launch } = (await f.launch()).body;
+  const target = { kind: 'launch', id: launch.id };
+  const read = query => f.request('/api/comments', { query });
+  const insert = f.sqlite.prepare('INSERT INTO comments (member_id, request_id, username, body, created, launch_id) VALUES (?,?,?,?,?,?)');
+  for (let i = 1; i <= 35; i++) insert.run('44', String(i), 'two', String(i), Date.now(), launch.id);
+  const newest = (await read(target)).body;
+  assert.equal(newest.count, 35);
+  assert.deepEqual(newest.comments.map(c => c.body), Array.from({ length: 30 }, (_, i) => String(i + 6)));
+  const older = (await read({ ...target, before: newest.before })).body;
+  assert.deepEqual(older.comments.map(c => c.body), ['1', '2', '3', '4', '5']);
+  assert.equal(older.before, null);
+  f.sqlite.prepare('INSERT INTO catalog_omissions VALUES (?)').run('44');
+  assert.equal((await read(target)).body.count, 0);
+  assert.equal((await f.feed()).body.launches[0].commentCount, 0);
+  assert.equal((await f.request('/api/me/comments', { member: '44', method: 'POST', body: { ...target, text: 'Hello', requestId: randomUUID() } })).status, 403);
+});

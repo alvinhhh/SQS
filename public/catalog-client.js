@@ -43,7 +43,7 @@ export function setBusy(form, busy) {
 }
 
 // The pages someone can be taken back to after signing in again: a member's page, or launches.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}|new(?:-\d{1,16})?))?)$/;
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -135,7 +135,7 @@ export function updateItem(update, place, at) {
   function show() {
     const line = element('p', 'update');
     line.append(element('em', '', 'update #' + number + ' (' + update.day + ')'), ' - ', linkedText(update));
-    item.replaceChildren(line);
+    item.replaceChildren(line, commentThread(at.path.endsWith('/launch-updates') ? 'launch-update' : 'update', update));
     if (!at.canEdit) return;
     const actions = element('div', 'actions');
     actions.append(button('Edit', edit), button('Delete', () => confirming(actions, 'Delete this update? Later updates are renumbered.', 'Delete update', async () => {
@@ -342,4 +342,129 @@ export function renderTree(tree) {
   const out = document.createDocumentFragment();
   for (const item of Array.isArray(tree) ? tree : []) out.append(treeNode(item));
   return out;
+}
+
+export const commentLabel = count => count === 1 ? '1 comment' : (count || 0) + ' comments';
+const commentTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// Each disclosure owns its draft and loads only when opened. The same update in the
+// directory and on the profile uses the same kind and ID to reach its discussion.
+export function commentThread(kind, parent, expanded = false) {
+  const root = element('details', 'discussion');
+  const summary = element('summary', '', commentLabel(parent.commentCount));
+  const panel = element('div');
+  const list = element('ol', 'comment-list');
+  const issue = issueLine();
+  const earlier = button('Show earlier comments', () => load(true));
+  const retry = button('Try again', () => load(false));
+  const add = button('Add a comment', () => compose());
+  const form = element('form');
+  const input = element('textarea');
+  input.required = true;
+  input.maxLength = 1000;
+  input.rows = 2;
+  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : 'Comment on update');
+  const post = submitButton('Post');
+  const cancel = button('Cancel', () => closeEditor(true));
+  form.append(input, post, cancel);
+  panel.append(earlier, list, issue, retry, add, form);
+  root.append(summary, panel);
+  earlier.hidden = add.hidden = retry.hidden = form.hidden = true;
+  let canPost = false;
+  let busy = false;
+  let loaded = false;
+  let comments = [];
+  let before = null;
+  let prefix = '';
+  let requestId;
+  const target = { kind, id: parent.id };
+
+  function closeEditor(focus) {
+    input.value = '';
+    prefix = '';
+    form.hidden = true;
+    add.hidden = !canPost;
+    if (focus && canPost) add.focus();
+  }
+  function compose(username) {
+    if (busy) return;
+    const draft = prefix && input.value.startsWith(prefix + ' ') ? input.value.slice(prefix.length + 1) : input.value;
+    prefix = username ? '@' + username : '';
+    input.value = (prefix ? prefix + ' ' : '') + draft;
+    requestId = crypto.randomUUID();
+    form.hidden = false;
+    add.hidden = true;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+  function row(comment) {
+    const item = element('li');
+    const by = element('div', 'byline');
+    const time = element('time', '', commentTime.format(comment.created));
+    time.dateTime = new Date(comment.created).toISOString();
+    by.append(element('strong', '', '@' + comment.username), time);
+    if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
+    if (comment.canDelete) {
+      by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          const result = await requestJSON('/api/me/comments', { method: 'DELETE', body: { ...target, commentId: comment.id } });
+          accept(result, false);
+          summary.focus();
+        } finally { busy = false; }
+      }, () => { item.replaceWith(row(comment)); }, () => root.isConnected)));
+    }
+    item.append(element('p', 'comment-text', comment.body), by);
+    return item;
+  }
+  function accept(result, prepend) {
+    loaded = true;
+    canPost = result.canPost;
+    comments = prepend ? [...result.comments, ...comments] : result.comments;
+    before = result.before;
+    parent.commentCount = result.count;
+    summary.textContent = commentLabel(result.count);
+    list.replaceChildren(...comments.map(row));
+    earlier.hidden = !before;
+    add.hidden = !canPost || !form.hidden;
+    retry.hidden = true;
+    showMessage(issue);
+  }
+  async function load(older) {
+    if (busy) return;
+    busy = true;
+    earlier.disabled = retry.disabled = true;
+    if (!loaded) summary.textContent = 'Loading comments…';
+    try {
+      const query = older ? { ...target, before } : target;
+      accept(await requestJSON('/api/comments', { query }), older);
+    } catch (error) {
+      summary.textContent = commentLabel(parent.commentCount);
+      showMessage(issue, error.message);
+      retry.hidden = loaded;
+    } finally {
+      busy = false;
+      earlier.disabled = retry.disabled = false;
+    }
+  }
+  input.addEventListener('input', () => { requestId = crypto.randomUUID(); });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (busy || !text || text === prefix) return;
+    busy = true;
+    const result = await sending(form, issue, () => requestJSON('/api/me/comments', {
+      method: 'POST', body: { ...target, text, requestId },
+    }));
+    busy = false;
+    if (result) {
+      accept(result, false);
+      setBusy(form, false);
+      closeEditor(true);
+    }
+  });
+  root.addEventListener('toggle', () => { if (root.open && !loaded) load(false); });
+  root.open = expanded;
+  return root;
 }
