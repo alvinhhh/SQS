@@ -599,7 +599,7 @@ test('pages get a fresh script nonce and allow pictures only from this site', as
   assert.match(await first.text(), new RegExp('<script nonce="' + /'nonce-([^']+)'/.exec(scripts)[1] + '"'));
   assert.notEqual(policy, second.headers.get('Content-Security-Policy'));
   assert.match(policy, /img-src 'self' data:;/);
-  assert.equal(first.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  assert.equal(first.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate');
   assert.equal(first.headers.get('Cache-Control'), 'no-store');
 });
 
@@ -642,7 +642,7 @@ test('a picture is fetched by the site with nothing about the reader attached', 
   assert.match(response.headers.get('Content-Security-Policy'), /sandbox/);
   assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(response.headers.get('Cache-Control'), 'private, max-age=86400');
-  assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow');
+  assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate');
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://pics.example/cat.png?size=2');

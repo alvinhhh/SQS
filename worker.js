@@ -21,6 +21,29 @@ const SESSION_SECONDS = 24 * 60 * 60; // Membership and role are re-checked when
 const DISCORD_API = 'https://discord.com/api/v10';
 const REQUIRED = ['DISCORD_CLIENT_ID', 'DISCORD_CLIENT_SECRET', 'DISCORD_GUILD_ID', 'SESSION_SECRET'];
 
+// Sent with every response, and repeated in each page's robots tag.
+const ROBOTS = 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate';
+
+// Search engines, web archives and AI crawlers that say who they are get "Not found." for every
+// address but robots.txt, so there is nothing to list, cache or archive even for the ones that
+// ignore robots.txt and noindex. The second pattern catches the long tail ("Kagibot/1.0") and is
+// case-sensitive so a phone model such as CUBOT is not mistaken for one. Discord's link-preview
+// fetcher is let through so a pasted link still shows its card (it only sees the sign-in page).
+// Archives that pose as an ordinary browser (archive.today does) cannot be told apart here; like
+// anyone signed out, they only ever get the sign-in page.
+const NAMED_CRAWLER = new RegExp([
+  'googlebot', 'google-inspectiontool', 'googleother', 'storebot-google', 'adsbot-google', 'mediapartners-google',
+  'bingbot', 'bingpreview', 'msnbot', 'adidxbot', 'slurp', 'duckduckbot', 'duckassistbot', 'baiduspider',
+  'yandex\\.com/bots', 'sogou.*spider', 'applebot', 'petalbot', 'seznambot', 'qwantbot', 'qwantify', 'mojeekbot',
+  'yeti/', 'coccocbot', 'teoma', 'ask jeeves', 'exabot', 'archive\\.org', 'ia_archiver', 'wayback', 'heritrix',
+  'arquivo', 'archive\\.(?:today|is|ph|li|vn|fo|md)', 'ccbot', 'gptbot', 'chatgpt-user', 'oai-searchbot',
+  'claudebot', 'claude-user', 'claude-searchbot', 'anthropic-ai', 'perplexitybot', 'perplexity-user', 'bytespider',
+  'amazonbot', 'diffbot', 'youbot', 'cohere-ai', 'meta-external', 'facebookbot', 'imagesiftbot', 'timpibot',
+  'semrushbot', 'ahrefsbot', 'mj12bot', 'dotbot', 'dataforseobot', 'blexbot',
+].join('|'), 'i');
+const SOME_CRAWLER = /[a-z](?:bot|crawler|spider)\/|\b(?:crawler|spider)\b/;
+const isCrawler = (agent) => !/discordbot/i.test(agent) && (NAMED_CRAWLER.test(agent) || SOME_CRAWLER.test(agent));
+
 export default {
   async fetch(request, env, ctx) {
     let response;
@@ -51,6 +74,9 @@ async function route(request, env, ctx) {
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
   if (request.method !== 'GET' && !saving && !updating && !acting && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
+  if (url.pathname !== '/robots.txt' && isCrawler(request.headers.get('User-Agent') || '')) {
+    return new Response('Not found.', { status: 404 });
+  }
 
   // Discord accepts only the exact redirect address registered for the app, so every local
   // alias is sent to the one name that gets registered: localhost.
@@ -117,8 +143,11 @@ async function route(request, env, ctx) {
     case '/robots.txt':
       // Crawlers cannot get past sign-in anyway; this tells the polite ones not to try. Discord's
       // link-preview fetcher is let in so a pasted link can show its card (it only ever sees the
-      // sign-in page).
-      return new Response('User-agent: Discordbot\nAllow: /\n\nUser-agent: *\nDisallow: /\n', {
+      // sign-in page). The big search engines are let in on purpose: one kept out by robots.txt
+      // can still list the bare address if it is linked somewhere public, while one let in gets
+      // "Not found." and noindex everywhere, so it drops the address altogether.
+      return new Response('User-agent: Discordbot\nUser-agent: Googlebot\nUser-agent: Bingbot\nUser-agent: DuckDuckBot\n' +
+        'User-agent: Applebot\nUser-agent: YandexBot\nAllow: /\n\nUser-agent: *\nDisallow: /\n', {
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       });
     default:
@@ -810,7 +839,7 @@ function withSecurityHeaders(response) {
   const out = new Response(response.body, response);
   // Nothing is kept by browsers or anything in between, except pictures, which say so themselves.
   if (!out.headers.has('Cache-Control')) out.headers.set('Cache-Control', 'no-store');
-  out.headers.set('X-Robots-Tag', 'noindex, nofollow');
+  out.headers.set('X-Robots-Tag', ROBOTS);
   out.headers.set('X-Content-Type-Options', 'nosniff');
   out.headers.set('X-Frame-Options', 'DENY');
   out.headers.set('Referrer-Policy', 'no-referrer');
