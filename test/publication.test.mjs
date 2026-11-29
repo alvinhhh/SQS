@@ -34,6 +34,16 @@ test('publication checks use the staged configuration, public assets and demo pr
   stage('public/demo.json', JSON.stringify(demo));
   assert.equal(run().status, 0);
 
+  const sentence = 'This fictional fixture is long enough to test the publication filter.';
+  mkdirSync(join(cwd, 'private'));
+  writeFileSync(join(cwd, 'private/directory.json'), JSON.stringify({students: [{intro: sentence}]}));
+  stage('fixture.js', JSON.stringify(sentence));
+  const matchesPrivate = run();
+  assert.equal(matchesPrivate.status, 1);
+  assert.ok(matchesPrivate.stderr.includes('fixture.js'));
+  assert.ok(!matchesPrivate.stderr.includes(sentence));
+  stage('fixture.js', 'export default [];');
+
   demo.students[0].intro = 'Changed profile text for this test';
   stage('public/demo.json', JSON.stringify(demo));
   writeFileSync(join(cwd, 'public/demo.json'), fixture);

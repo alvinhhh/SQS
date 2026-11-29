@@ -41,18 +41,22 @@ if (args[1] === 'kv') {
   process.exit(0);
 }
 if (args[1] === 'd1') {
-  if (process.env.FAIL_D1) { console.error('D1 unavailable error'); process.exit(1); }
   const sql = args[args.indexOf('--command') + 1] || '';
+  const reply = rows => { process.stdout.write(JSON.stringify([{ results: rows, success: true }])); process.exit(0); };
+  if (sql.includes('CREATE TABLE IF NOT EXISTS catalog_maintenance') || sql.startsWith('DELETE FROM catalog_maintenance')) reply([]);
+  if (sql.startsWith('INSERT INTO catalog_maintenance')) reply(process.env.BUSY ? [] : [{token:sql.split("'")[1]}]);
+  if (sql.startsWith('SELECT member_id FROM catalog_omissions')) reply(JSON.parse(process.env.OMITTED || '[]').map(member_id => ({member_id})));
+  if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
     if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'member_launches'},{name:'profile_updates'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
-  if (/^SELECT COUNT/.test(sql)) process.stdout.write(JSON.stringify([{ results: [{ count: 0 }] }]));
+  if (/^SELECT COUNT/.test(sql)) reply([{ count: 0 }]);
   // What members have removed from their entries, when a test supplies it.
-  if (/FROM additions WHERE hide/.test(sql) && process.env.REMOVALS) process.stdout.write(process.env.REMOVALS);
-  process.exit(0);
+  if (/FROM additions WHERE hide/.test(sql) && process.env.REMOVALS) { process.stdout.write(process.env.REMOVALS); process.exit(0); }
+  reply([]);
 }
 process.exit(2);
 `);
@@ -76,6 +80,27 @@ test('a push aborts instead of replacing corrupt stored JSON', () => {
     assert.equal(JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8')).directory, '{broken');
     assert.equal(existsSync(join(box.root, 'private/.maintenance.lock')), false);
   } finally { box.cleanup(); }
+});
+
+test('a busy store blocks publication, and omitted members stay out of stale snapshots and backups', t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const path = join(box.root, 'private/directory.json');
+  const old = JSON.stringify(DIRECTORY);
+  writeFileSync(path, old);
+  box.state({ directory: old });
+  const busy = box.run(DATA, ['push'], { BUSY: '1' });
+  assert.notEqual(busy.status, 0);
+  assert.match(busy.stderr, /holds the D1 lock/);
+  assert.equal(readFileSync(path, 'utf8'), old);
+  const saved = box.run(DATA, ['push'], { OMITTED: '["1"]' });
+  assert.equal(saved.status, 0, saved.stderr);
+  const stores = JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8'));
+  assert.ok(Object.keys(stores).some(key => key.startsWith('backup:')));
+  for (const snapshot of [...Object.values(stores), readFileSync(path, 'utf8')]) {
+    assert.deepEqual(JSON.parse(snapshot).students, []);
+    assert.deepEqual(JSON.parse(snapshot).optOut, ['1']);
+  }
 });
 
 test('a push refuses real entries with fewer than three or more than four subject tags', () => {

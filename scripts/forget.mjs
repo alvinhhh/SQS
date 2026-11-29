@@ -27,7 +27,7 @@ if (!named) {
 }
 const handle = /^\d+$/.test(named) || named.startsWith('u:') ? null : named.replace(/^@/, '').toLowerCase();
 const ids = new Set(handle ? [] : [named]);
-acquireMaintenanceLock(`forget ${named} ${where.slice(2)}`);
+acquireMaintenanceLock('forget', where);
 
 function kv(...parts) {
   return execFileSync('npx', ['wrangler', 'kv', 'key', ...parts, '--binding', 'DIRECTORY', where], {
@@ -126,6 +126,9 @@ if (live === undefined) {
   console.error('The live directory in KV is not readable as JSON, so nothing was changed. Fix that first.');
   process.exit(1);
 }
+for (const id of ids) {
+  d1('INSERT OR IGNORE INTO catalog_omissions(member_id) VALUES (' + sqlText(id) + ')');
+}
 const liveDoc = live || { updated: null, source: { channelUrl: null, lastMessageId: null }, optOut: [], students: [] };
 const hadEntry = (liveDoc.students || []).some((student) => student && ids.has(student.id));
 if (scrub(liveDoc)) write('directory', liveDoc);
@@ -150,7 +153,6 @@ try {
   d1(catalogSchema.join('; '));
   for (const id of ids) {
     const value = sqlText(id);
-    d1('INSERT OR IGNORE INTO catalog_omissions(member_id) VALUES (' + value + ')');
     // Upvotes other members gave to this member's launches go with the launches.
     d1('DELETE FROM launch_votes WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ' + value + ')');
     const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages')");

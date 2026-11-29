@@ -15,7 +15,9 @@
 // pay for pairs where somebody is new or has changed their intro.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, resolve } from 'node:path';
+import { acquireMaintenanceLock, readOmissions } from './maintenance-lock.mjs';
+import { withoutOmissions } from '../omissions.js';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { matchScore } from './match-score.mjs';
 
@@ -90,8 +92,10 @@ if (existsSync('.env')) {
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const file = args.find((arg) => !arg.startsWith('--')) || 'private/directory.json';
+const realDirectory = resolve(file) === resolve('private/directory.json');
+if (realDirectory && !dryRun) acquireMaintenanceLock('matching', '--remote');
 // Answers are kept per ranked file, so ranking the demo data never discards the real ones.
-const CACHE_FILE = file === 'private/directory.json' ? 'private/mesh-scores.json' : `private/mesh-scores.${basename(file, '.json')}.json`;
+const CACHE_FILE = realDirectory ? 'private/mesh-scores.json' : `private/mesh-scores.${basename(file, '.json')}.json`;
 
 let directory;
 try {
@@ -102,10 +106,12 @@ try {
 }
 // Nothing a member has removed from their entry is sent for scoring: it is deleted from the
 // working copy first. (Only for the real directory; other files have no members behind them.)
-if (file === 'private/directory.json' && !dryRun) {
+if (realDirectory && !dryRun) {
   let rewritten = 0;
   try {
-    rewritten = applyRemovals(directory, readRemovals('--remote'));
+    const original = directory;
+    directory = withoutOmissions(original, readOmissions('--remote'));
+    rewritten = applyRemovals(directory, readRemovals('--remote')) || Number(directory !== original);
   } catch (error) {
     console.error(error.message);
     process.exit(1);
@@ -239,7 +245,7 @@ if (failure) {
 // Drop saved answers for pairs that no longer exist, then give each person their ranking.
 const current = new Set(pairs.map((pair) => pair.key));
 for (const key of Object.keys(cache)) if (!current.has(key)) delete cache[key];
-if (pairs.length) saveCache();
+saveCache();
 
 // How much "me" is likely to want to meet "other". The saved answer calls the smaller id "first".
 function pull(me, other) {

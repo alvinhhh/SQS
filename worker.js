@@ -11,6 +11,7 @@ import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { profileIndex } from './profile-identity.js';
+import { withoutOmissions } from './omissions.js';
 import { proxiedImagePath, serveImage } from './image-proxy.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 
@@ -195,14 +196,16 @@ async function baseDirectory(request, env) {
 let selectedDirectory;
 async function storedDirectory(request, env) {
   const base = await baseDirectory(request, env);
-  if (!env.DB || base.doc.demo) return base;
+  if (base.doc.demo) return base;
   const db = await database(env);
   const { results } = await db.prepare(`SELECT m.*, a.hide AS removed FROM catalog_messages AS m
     LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`).all();
-  if (!results.length) { selectedDirectory = undefined; return base; }
-  const records = JSON.stringify(results);
+  const omissions = await db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id').all();
+  if (!results.length && !omissions.results.length) { selectedDirectory = undefined; return base; }
+  const ids = omissions.results.map(row => row.member_id);
+  const records = JSON.stringify([results, ids]);
   if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
-  const value = { version: base.version + '-' + versionOf(records), doc: includeMessages(base.doc, results) };
+  const value = { version: base.version + '-' + versionOf(records), doc: includeMessages(withoutOmissions(base.doc, ids), results) };
   selectedDirectory = { base, records, value };
   return value;
 }
@@ -567,12 +570,15 @@ async function saveMine(request, env) {
   let nextRevision = 0;
   if (links.length || contact.length || hide.length) {
     if (revision === 0) {
-      result = await db.prepare('INSERT INTO additions (member_id, links, contact, hide, revision) VALUES (?, ?, ?, ?, 1) ON CONFLICT(member_id) DO NOTHING')
-        .bind(memberId, JSON.stringify(links), JSON.stringify(contact), JSON.stringify(hide)).run();
+      result = await db.prepare(`INSERT INTO additions (member_id, links, contact, hide, revision)
+        SELECT ?, ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)
+        ON CONFLICT(member_id) DO NOTHING`)
+        .bind(memberId, JSON.stringify(links), JSON.stringify(contact), JSON.stringify(hide), memberId).run();
       nextRevision = 1;
     } else {
-      result = await db.prepare('UPDATE additions SET links = ?, contact = ?, hide = ?, revision = revision + 1 WHERE member_id = ? AND revision = ?')
-        .bind(JSON.stringify(links), JSON.stringify(contact), JSON.stringify(hide), memberId, revision).run();
+      result = await db.prepare(`UPDATE additions SET links = ?, contact = ?, hide = ?, revision = revision + 1 WHERE member_id = ? AND revision = ?
+        AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)`)
+        .bind(JSON.stringify(links), JSON.stringify(contact), JSON.stringify(hide), memberId, revision, memberId).run();
       nextRevision = revision + 1;
     }
   } else if (revision > 0) {

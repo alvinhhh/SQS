@@ -34,6 +34,7 @@ function makeEnv(overrides = {}) {
     DISCORD_CLIENT_SECRET: 'client-secret',
     DISCORD_GUILD_ID: GUILD,
     SESSION_SECRET: 's'.repeat(40),
+    DB: fakeDb(),
     ASSETS: {
       fetch: async (url) => {
         const body = assets[new URL(url).pathname];
@@ -976,10 +977,10 @@ test('saving is refused for anyone who is not a signed-in member using the page'
 
 test('additions need somewhere to be kept, a real entry, and survive bad stored rows', async (t) => {
   fakeDiscord(t);
-  // No store configured: the catalog works, and adding is simply not offered.
-  const plain = makeEnv({ DIRECTORY: { get: async () => TWO_PEOPLE } });
+  // A real directory must be able to read its authoritative erasure records.
+  const plain = makeEnv({ DB: null, DIRECTORY: { get: async () => TWO_PEOPLE } });
   const first = await signIn(plain, 'member');
-  assert.equal((await (await get(plain, '/api/directory', first.cookies)).json()).canEdit, false);
+  assert.equal((await get(plain, '/api/directory', first.cookies)).status, 500);
   assert.equal((await post(plain, '/api/me', { links: ['example.com'] }, first.cookies)).status, 501);
 
   // Demo data: the first entry only stands in for the viewer, so it cannot be added to.
@@ -1000,7 +1001,7 @@ test('additions need somewhere to be kept, a real entry, and survive bad stored 
   const failing = withDb();
   const prepare = failing.DB.prepare.bind(failing.DB);
   failing.DB.prepare = (sql) => {
-    if (sql.startsWith('SELECT member_id')) throw new Error('additions are down');
+    if (sql.startsWith('SELECT member_id, links')) throw new Error('additions are down');
     return prepare(sql);
   };
   t.mock.method(console, 'error', () => {});
@@ -1025,6 +1026,30 @@ function memoryDatabase(t) {
     };
   } };
 }
+
+test('erasure takes precedence over an outstanding additions save and a stale directory', { skip: !sqlite }, async t => {
+  fakeDiscord(t);
+  const db = memoryDatabase(t);
+  const env = makeEnv({ DB: db, DIRECTORY: { get: async () => TWO_PEOPLE } });
+  const { cookies } = await signIn(env, 'member');
+  const before = await (await get(env, '/api/directory', cookies)).json();
+  assert.equal(before.canEdit, true);
+  const prepare = db.prepare.bind(db);
+  db.prepare = sql => {
+    if (sql.startsWith('INSERT INTO additions')) {
+      prepare('INSERT INTO catalog_omissions(member_id) VALUES (?)').bind('42').run();
+    }
+    return prepare(sql);
+  };
+  assert.equal((await post(env, '/api/me', { links: ['https://example.org'], revision: 0 }, cookies)).status, 409);
+  assert.equal((await prepare('SELECT COUNT(*) AS n FROM additions').first()).n, 0);
+  const after = await (await get(env, '/api/directory', cookies)).json();
+  assert.equal(after.canEdit, false);
+  assert.equal(after.entries.length, before.entries.length - 1);
+  assert.notEqual(after.version, before.version);
+  assert.equal((await get(env, '/api/entry?key=0&v=' + before.version, cookies)).status, 409);
+  assert.equal((await post(env, '/api/me', { links: ['https://example.org'] }, cookies)).status, 403);
+});
 
 test('progress updates retain posting order and survive retries and directory refreshes', { skip: !sqlite }, async t => {
   fakeDiscord(t);

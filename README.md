@@ -89,6 +89,14 @@ cannot be verified. It cannot
 reach their Discord messages, anything TypeSafe AI kept from scoring requests, or D1's own recoverable
 history (7 days on the free plan, 30 on paid).
 
+Run catalog maintenance from an up-to-date checkout. Pulls, pushes, erasures, removal sweeps
+and matching on the real directory share a lock in Git’s common directory and a single lock
+row in the destination D1 database. An interrupted command can leave a lock behind. Confirm
+the owner has stopped on all maintenance hosts before clearing its lock. For D1, inspect
+`SELECT token, started FROM catalog_maintenance` and delete only the row with the inspected
+token. For the local lock, check the PID in the lock file named in the error. Rerun the
+interrupted operation. D1’s do-not-list records also apply to reads, working copies and backups.
+
 ## Setup
 
 You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and Node 20+.
