@@ -157,7 +157,7 @@ a first name. Topic names and related terms in the introduction feed the same su
 the bulk directory. The Worker reads the saved text locally, so older selections get the same
 treatment and no additional copy of the extracted personal fields is stored. Curated identity fields
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
-declined. Peer rankings are calculated separately by the bulk matching process.
+declined. The matching job includes members added through this command using their subject tags. Their saved messages stay out of scoring requests.
 
 ## Member pages
 
@@ -237,7 +237,7 @@ to a cloud database. It rejects foreign Host/Origin headers and cross-site reque
 ```sh
 npm run data:pull     # KV -> private/directory.json
 # edit private/directory.json
-npm run data:mesh     # optional: rank who meshes with whom (needs TYPESAFE_API_KEY in .env)
+npm run data:mesh -- --retag  # review up to four subject tags and refresh peer rankings (needs TYPESAFE_API_KEY in .env)
 npm run data:push     # checks the file, backs up the previous version in KV, uploads
 ```
 
@@ -287,7 +287,7 @@ person's ranking weights what they asked for and the specific overlap most. A pa
 8 points on a 100-point scale when one person can help the other across different topics.
 When both entries have the Academy Staff badge, their final score is halved so organizers see
 more people outside their team. The badge is used locally. The scoring request
-sends the pair's subject tags and intro text to TypeSafe AI and nothing else. Each pair is scored
+sends the pair's subject tags and bulk-imported intro text to TypeSafe AI. Members added only through the Discord command participate with tags alone. Each pair is scored
 once, so a first run on N people makes N×(N−1)/2 requests and later runs only cover new or edited
 entries. Without it the site works the same, just without the "For you" order.
 

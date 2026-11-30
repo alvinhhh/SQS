@@ -15,6 +15,7 @@
 // Anthropic) kept while it was processing their intro. It says so when it finishes.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { withoutOmissions } from '../omissions.js';
 import { catalogSchema } from '../catalog-storage.js';
 import { acquireMaintenanceLock } from './maintenance-lock.mjs';
 
@@ -65,13 +66,10 @@ const matchesHandle = (student) => handle && String(student.discord || '').toLow
 // Takes the person out of one copy of the directory. Returns true if anything changed.
 function scrub(doc) {
   if (!doc || !Array.isArray(doc.students)) return false;
-  const before = JSON.stringify(doc);
-  doc.students = doc.students.filter((student) => student && !ids.has(student.id));
-  for (const student of doc.students) {
-    if (Array.isArray(student.matches)) student.matches = student.matches.filter((id) => !ids.has(id));
-  }
-  doc.optOut = [...new Set([...(doc.optOut || []), ...ids])];
-  return JSON.stringify(doc) !== before;
+  const clean = withoutOmissions(doc, ids);
+  if (clean === doc) return false;
+  Object.assign(doc, clean);
+  return true;
 }
 
 // ---------- find every copy ----------

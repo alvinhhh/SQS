@@ -88,7 +88,7 @@ export function includeMessages(base, messages) {
     const fields = privateSelection ? {} : introductionFields(text);
     const student = existing || { id, discord: first.username, name: fields.name || first.name,
       age: fields.age ?? null, grade: fields.grade || null, location: fields.location || null,
-      posted: first.posted, intro: '' };
+      posted: first.posted, intro: '', matches: base.messageMatches?.[id] || [] };
     const links = [...(student.links || [])];
     for (const link of fields.links || []) {
       if (!links.some(item => item.url.replace(/\/$/, '') === link.url.replace(/\/$/, ''))) links.push(link);

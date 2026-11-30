@@ -3,7 +3,7 @@ import { labelFor } from './public-view.js';
 // These are the directory's subject labels. Aliases let someone describe the work in
 // their own words (for example, building a quadcopter) without naming the subject.
 const topics = {
-  AI: /\b(?:AI|artificial intelligence|machine learning|deep learning|LLMs?|neural networks?|computer vision|reinforcement learning)\b/i,
+  AI: /\b(?:AI|artificial intelligence|machine learning|deep learning|LLMs?|neural networks?|computer vision|reinforcement learning|coding agents?|agentic (?:AI|systems?|workflows?)|agents?\b[^.!?\n]{0,100}\b(?:retrained|fine[- ]tuned)|retrain(?:ing|ed)? (?:an? |the )?(?:model|agent)s?)\b/i,
   Startups: /\b(?:start-?ups?|entrepreneur\w*|co-?found(?:ed|er)|founder)\b/i,
   Robotics: /\b(?:robot(?:s|ic\w*)?|mechatronics|drones?|quadcopters?)\b/i,
   Education: /\b(?:education(?:al)?|edtech|tutor(?:s|ing)?|teaching)\b/i,
@@ -14,7 +14,7 @@ const topics = {
   'Content Creation': /\b(?:content creat\w+|youtuber\w*|creat(?:e|ing) videos|video editing)\b/i,
   Philosophy: /\bphilosoph\w*\b/i,
   Mathematics: /\b(?:math(?:s|ematics)?|algebra|calculus|number theory)\b/i,
-  Gaming: /\b(?:gaming|video games?|esports|game dev\w*)\b/i,
+  Gaming: /\b(?:gaming|video games?|esports|game dev\w*|(?:build(?:ing)?|making|developing) (?:a |an |my |the )?(?:video )?game|game (?:that )?I(?:['’]ve| am|['’]m) (?:been )?working on)\b/i,
   Music: /\b(?:music(?:al|ian)?|piano|guitar|violin|songwriting)\b/i,
   Engineering: /\b(?:(?:mechanical|civil|chemical|electrical|biomedical) engineering|engineering club)\b/i,
   Marketing: /\b(?:marketing|advertising|brand strategy)\b/i,
@@ -26,8 +26,9 @@ const topics = {
   Writing: /\b(?:creative writing|poetry|journalism|fiction writing|short stories)\b/i,
   Film: /\b(?:film(?:making|s)?|cinema\w*)\b/i,
   Design: /\b(?:(?:graphic|industrial|product|user experience|visual|UX|UI) design|designer|Figma)\b/i,
-  Apps: /\b(?:(?:mobile|web|iOS|Android) apps?|app develop\w*|(?:build|building|develop|developing) (?:an? |some )?apps?|mobile development|iOS development|Android development)\b/i,
+  Apps: /\b(?:(?:mobile|web|iOS|Android) apps?|app develop\w*|(?:build|building|develop|developing) (?:an? |some )?apps?|mobile development|iOS development|Android development|app challenge)\b/i,
   Physics: /\b(?:physics|astrophysics|thermodynamics)\b/i,
+  Databases: /\b(?:databases?|database engines?|SQL|PostgreSQL|SQLite)\b/i,
   'Data Science': /\b(?:data science|data analysis|data analytics|data scientist)\b/i,
   Art: /\b(?:drawing|painting|illustration|visual arts?|digital art|sculpt(?:ure|ing))\b/i,
   'Software Engineering': /\b(?:software(?: engineering| engineer| development| developer)?|programming|coding|computer science|open.source (?:project|development))\b/i,
@@ -173,10 +174,7 @@ function contactsIn(text) {
   return contacts;
 }
 
-export function introductionFields(intro) {
-  const text = intro.replace(/\*\*|__/g, '');
-  const prose = text.replace(emailPattern, ' ').replace(urlPattern, ' ');
-  const name = firstName(prose);
+function subjectsIn(prose, reviewed = []) {
   const statements = prose.split(/[.!?;\n]|\bbut\b/i)
     .map(s => s.replace(/\b(?:not (?:into|interested in)|no interest in|don['’]?t (?:like|work (?:on|in)))\b.*$/i, ''));
   const explicit = (factsLabel(prose,'subjects?|interests?|topics?') || '').split(/[,;|]/).map(x => x.trim().toLowerCase());
@@ -184,16 +182,35 @@ export function introductionFields(intro) {
     const cue = /\b(?:interested in|interests? (?:include|are)|passionate about|I (?:study|enjoy|love|like)|I['’]?m into)\s+(.+)/i.exec(s);
     return cue ? [cue[1]] : [];
   });
-  // A reviewed entry carries at most four tags. Keep the topics the person names outright or
-  // mentions most, listed in the order they bring them up, so what they lead with comes first
-  // and fills any free places when merged into a reviewed entry.
-  const firstAt = (pattern) => { const at = prose.search(pattern); return at < 0 ? Infinity : at; };
-  const subjects = knownTopics.map(({name, words, literal}) => ({ name,
-    weight: (explicit.includes(name.toLowerCase()) ? 100 : 0) + (interests.some(s => literal.test(s)) ? 10 : 0) +
-      statements.filter(s => words.test(s)).length,
-    at: Math.min(firstAt(words), firstAt(literal)) }))
-    .filter(topic => topic.weight > 0).sort((a, b) => b.weight - a.weight).slice(0, MAX_SUBJECTS)
-    .sort((a, b) => a.at - b.at).map(topic => topic.name);
+  const firstAt = pattern => { const at = prose.search(pattern); return at < 0 ? Infinity : at; };
+  const topics = knownTopics.map(({ name, words, literal }) => ({
+    name,
+    weight: (explicit.includes(name.toLowerCase()) ? 100 : 0) +
+      (interests.some(s => literal.test(s)) ? 10 : 0) + statements.filter(s => words.test(s)).length,
+    at: Math.min(firstAt(words), firstAt(literal)),
+  }));
+  // Reviewed labels capture projects described without a textbook subject name. Keep those
+  // labels on ties, while explicit interests and repeated evidence can displace weaker ones.
+  const scores = new Map(topics.map(topic => [topic.name, topic]));
+  const labels = [...new Set([...reviewed, ...topics.map(topic => topic.name)])];
+  const weight = name => (scores.get(name)?.weight || 0) + (reviewed.includes(name) ? 1 : 0);
+  const selected = labels.filter(name => weight(name) > 0)
+    .sort((a, b) => weight(b) - weight(a)).slice(0, MAX_SUBJECTS);
+  const order = name => reviewed.includes(name) ? reviewed.indexOf(name) : reviewed.length + scores.get(name).at;
+  return selected.sort((a, b) => order(a) - order(b));
+}
+
+const topicProse = text => text.replace(emailPattern, ' ').replace(urlPattern, ' ');
+
+export function reviewedSubjects(intro, reviewed) {
+  return subjectsIn(topicProse(intro.replace(/\*\*|__/g, '')), reviewed);
+}
+
+export function introductionFields(intro) {
+  const text = intro.replace(/\*\*|__/g, '');
+  const prose = topicProse(text);
+  const name = firstName(prose);
+  const subjects = subjectsIn(prose);
   return {
     name, age: ageOf(prose, name), grade: gradeOf(prose), location: locationOf(prose, name),
     subjects, links: linksIn(text), contact: contactsIn(text.replace(urlPattern, ' ')),

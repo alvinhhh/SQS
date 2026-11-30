@@ -103,7 +103,7 @@ test('a busy store blocks publication, and omitted members stay out of stale sna
   }
 });
 
-test('a push refuses real entries with fewer than three or more than four subject tags', () => {
+test('a push accepts fewer tags and refuses more than four', () => {
   const box = sandbox();
   try {
     const students = [{ ...DIRECTORY.students[0], subjects: ['Art', 'Music'] },
@@ -112,8 +112,8 @@ test('a push refuses real entries with fewer than three or more than four subjec
     box.state({ directory: JSON.stringify(DIRECTORY) });
     const result = box.run(DATA, ['push']);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /One\): give 3 or 4 subject tags \(has 2\)/);
-    assert.match(result.stderr, /Two\): give 3 or 4 subject tags \(has 5\)/);
+    assert.doesNotMatch(result.stderr, /One\):/);
+    assert.match(result.stderr, /Two\): give up to 4 subject tags \(has 5\)/);
     assert.equal(JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8')).directory, JSON.stringify(DIRECTORY));
   } finally { box.cleanup(); }
 });

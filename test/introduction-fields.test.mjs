@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { introductionFields } from '../introduction-fields.js';
+import { introductionFields, reviewedSubjects } from '../introduction-fields.js';
 import { includeMessages } from '../catalog-storage.js';
+import { withoutOmissions } from '../omissions.js';
 import { listView, detailView } from '../public-view.js';
 
 test('files a self-introduction under the catalog subjects with stated facts and contacts', () => {
@@ -67,4 +68,30 @@ test('old and split saved messages are filed without overwriting reviewed profil
   const withheld = includeMessages(base,rows.map(r=>({...r,removed:'["age"]'})));
   assert.equal(withheld.students[0].age,null);
   assert.equal(includeMessages({students:[],optOut:['10']},rows).students.length,0);
+});
+
+test('re-tagging keeps supported reviewed labels and gives explicit interests priority', () => {
+  const earlier = ['Music', 'Design', 'Art', 'Writing'];
+  const next = reviewedSubjects('I love robotics. I build robots. I play guitar.', earlier);
+  assert.equal(next.length, 4);
+  assert.ok(next.includes('Robotics') && next.includes('Music'));
+  assert.deepEqual(reviewedSubjects('I love robotics. I build robots. I play guitar.', next), next);
+  assert.deepEqual(reviewedSubjects('I am learning SQL.', []), ['Databases']);
+  assert.deepEqual(reviewedSubjects('Hello there.', []), []);
+});
+
+test('saved-message members receive their own rankings without copying their text into the bulk import', () => {
+  const bulk = { students: [{ id: '1', subjects: ['Robotics'], intro: 'I build robots.', matches: ['2'] }],
+    messageMatches: { '2': ['1', '3'], '3': ['2'] } };
+  const rows = ['2','3'].map(id => ({ member_id: id, message_id: '1' + id, intro: 'I build coding agents.', posted: '2026-01-01' }));
+  const roster = includeMessages(bulk, rows);
+  assert.deepEqual(roster.students[1].matches, ['1','3']);
+  assert.deepEqual(roster.students[1].subjects, ['AI','Software Engineering']);
+  assert.equal(roster.students[1].intro, '');
+  assert.ok(listView(roster, { id: '2' }).build().canRank);
+  assert.equal(bulk.students.length, 1);
+  const clean = withoutOmissions(bulk, ['2']);
+  assert.deepEqual(clean.students[0].matches, []);
+  assert.deepEqual(clean.messageMatches, { '3': [] });
+  assert.equal(includeMessages(clean, rows).students.length, 2);
 });

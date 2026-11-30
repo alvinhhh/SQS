@@ -54,6 +54,13 @@ function problemsIn(directory) {
   }
   const seen = new Set();
   const everyId = new Set(directory.students.map((student) => student && student.id));
+  for (const id of Object.keys(directory.messageMatches || {})) {
+    if (!/^\d+$/.test(id) || everyId.has(id)) problems.push('Invalid saved-message ranking owner');
+    everyId.add(id);
+  }
+  for (const [id, matches] of Object.entries(directory.messageMatches || {})) {
+    if (!Array.isArray(matches) || matches.some(peer => !everyId.has(peer) || peer === id)) problems.push('Invalid saved-message ranking');
+  }
   directory.students.forEach((student, index) => {
     const who = `students[${index}]${student && student.name ? ` (${student.name})` : ''}`;
     if (!student || typeof student !== 'object') return problems.push(`${who}: not an object`);
@@ -67,8 +74,8 @@ function problemsIn(directory) {
     }
     if (!Array.isArray(student.subjects) || student.subjects.some((subject) => typeof subject !== 'string')) {
       problems.push(`${who}: "subjects" must be a list of strings`);
-    } else if (!directory.demo && (student.subjects.length < 3 || student.subjects.length > 4)) {
-      problems.push(`${who}: give 3 or 4 subject tags (has ${student.subjects.length})`);
+    } else if (!directory.demo && student.subjects.length > 4) {
+      problems.push(`${who}: give up to 4 subject tags (has ${student.subjects.length})`);
     }
     for (const link of student.links || []) {
       if (!link || !/^https?:\/\//i.test(link.url || '')) problems.push(`${who}: every link needs an http(s) "url"`);

@@ -20,5 +20,11 @@ export function withoutOmissions(doc, ids) {
       students.push(member);
     }
   }
-  return changed ? { ...doc, students, optOut: [...excluded] } : doc;
+  const messageMatches = {};
+  for (const [id, matches] of Object.entries(doc.messageMatches || {})) {
+    if (excluded.has(id)) { changed = true; continue; }
+    messageMatches[id] = matches.filter(peer => !excluded.has(peer));
+    if (messageMatches[id].length !== matches.length) changed = true;
+  }
+  return changed ? { ...doc, students, optOut: [...excluded], ...(doc.messageMatches ? { messageMatches } : {}) } : doc;
 }

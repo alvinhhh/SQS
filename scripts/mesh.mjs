@@ -3,11 +3,12 @@
 //
 //   npm run data:mesh                       ranks private/directory.json
 //   npm run data:mesh -- public/demo.json   ranks any other file with the same shape
+//   npm run data:mesh -- --retag            also reviews bulk subject tags
 //   npm run data:mesh -- --dry-run          only says how many pairs it would score
 //
 // Needs TYPESAFE_API_KEY, in the environment or in a .env file next to package.json.
 //
-// What is sent to Jev: for each pair of people, their subject tags and intro text, labelled only
+// Jev receives the subject tags and bulk-imported intro text for each pair, labelled only
 // "first" and "second". Names, handles, ages, locations, links and contact details are not sent
 // as fields (an intro can of course mention them).
 //
@@ -16,9 +17,11 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { acquireMaintenanceLock, readOmissions } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, maintenanceQuery, readOmissions } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
 import { applyRemovals, readRemovals } from './removals.mjs';
+import { includeMessages } from '../catalog-storage.js';
+import { reviewedSubjects } from '../introduction-fields.js';
 import { matchScore } from './match-score.mjs';
 
 const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
@@ -106,7 +109,7 @@ try {
 }
 // Nothing a member has removed from their entry is sent for scoring: it is deleted from the
 // working copy first. (Only for the real directory; other files have no members behind them.)
-if (realDirectory && !dryRun) {
+if (realDirectory) {
   let rewritten = 0;
   try {
     const original = directory;
@@ -116,13 +119,25 @@ if (realDirectory && !dryRun) {
     console.error(error.message);
     process.exit(1);
   }
-  if (rewritten) {
+  if (rewritten && !dryRun) {
     writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
     console.log(`Deleted what ${rewritten} member${rewritten === 1 ? '' : 's'} removed from their entr${rewritten === 1 ? 'y' : 'ies'} before scoring.`);
   }
 }
+if (args.includes('--retag')) {
+  let changed = 0;
+  for (const member of directory.students) {
+    const next = reviewedSubjects(member.intro, member.subjects || []);
+    if (JSON.stringify(next) !== JSON.stringify(member.subjects)) changed++;
+    member.subjects = next;
+  }
+  console.log(`Reviewed ${directory.students.length} bulk introductions. ${changed} tag sets changed.`);
+}
+const messages = realDirectory ? maintenanceQuery('--remote', `SELECT m.*, a.hide AS removed FROM catalog_messages m
+  LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`) : [];
+const roster = includeMessages(directory, messages);
 const optOut = new Set(directory.optOut || []);
-const people = (directory.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
+const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 
 let cache = {};
 try {
@@ -253,6 +268,8 @@ function pull(me, other) {
   return matchScore(me, other, cache[key]);
 }
 
+const bulk = new Map(directory.students.map(person => [person.id, person]));
+const messageMatches = {};
 let withMatches = 0;
 for (const person of people) {
   const scored = people.filter((other) => other !== person).map((other) => ({ other, value: pull(person, other) }));
@@ -261,7 +278,11 @@ for (const person of people) {
     .sort((x, y) => y.value - x.value || (x.other.id < y.other.id ? -1 : 1))
     .slice(0, KEEP)
     .map((entry) => entry.other.id);
+  if (bulk.has(person.id)) bulk.get(person.id).matches = person.matches;
+  else messageMatches[person.id] = person.matches;
   if (person.matches.length) withMatches++;
 }
+if (Object.keys(messageMatches).length) directory.messageMatches = messageMatches;
+else delete directory.messageMatches;
 writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
 console.log(`Scored ${done} pairs${tokens ? ` using ${tokens.toLocaleString('en-US')} input tokens` : ''}. ${withMatches} of ${people.length} people now have a ranking, written to ${file}.`);
