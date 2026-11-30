@@ -52,6 +52,7 @@ const topics = {
 };
 
 export const MAX_SUBJECTS = 4;
+export const subjectNames = Object.keys(topics);
 
 const knownTopics = Object.entries(topics).map(([name, words]) => ({
   name, words, literal: new RegExp('\\b' + name + '\\b', 'i'),

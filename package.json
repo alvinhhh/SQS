@@ -7,6 +7,7 @@
     "dev:preview": "node --watch scripts/dev-preview.mjs",
     "deploy": "wrangler deploy",
     "test": "node --test",
+    "data:tags": "node scripts/subject-review.mjs",
     "data:pull": "node scripts/data.mjs pull",
     "data:push": "node scripts/data.mjs push",
     "data:mesh": "node scripts/mesh.mjs",

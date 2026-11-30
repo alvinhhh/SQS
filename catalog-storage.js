@@ -43,6 +43,7 @@ export const catalogSchema = [
 // blanked, so sending the same post again cannot bring it back. A page's layout is the order its
 // owner put its sections in.
 const addedColumns = {
+  catalog_messages: [['tag_review', 'TEXT']],
   profile_updates: [['revision', 'INTEGER NOT NULL DEFAULT 1'], ['deleted', 'INTEGER NOT NULL DEFAULT 0']],
   member_pages: [['layout', "TEXT NOT NULL DEFAULT ''"]],
 };
@@ -65,9 +66,7 @@ export async function ensureCatalog(db) {
   }
 }
 
-export function includeMessages(base, messages) {
-  if (!messages.length) return base;
-  const students = new Map(base.students.map(student => [student.id, student]));
+export function selectedBatches(base, messages) {
   const filed = new Set(base.students.flatMap(student => student.messageIds || []));
   const omitted = new Set(base.optOut || []);
   const byAuthor = new Map();
@@ -78,7 +77,25 @@ export function includeMessages(base, messages) {
     batch.push(row);
     byAuthor.set(row.member_id, batch);
   }
-  for (const [id, batch] of byAuthor) {
+  return byAuthor;
+}
+
+export function savedSubjectReview(batch) {
+  const review = batch.at(-1)?.tag_review;
+  if (!review) return null;
+  try {
+    const saved = JSON.parse(review);
+    if (!Array.isArray(saved?.messages) || saved.messages.length !== batch.length ||
+        !batch.every((row, index) => row.message_id === saved.messages[index])) return null;
+    return Array.isArray(saved.subjects) && saved.subjects.length <= MAX_SUBJECTS &&
+      saved.subjects.every(s => typeof s === 'string' && s.trim()) ? saved.subjects : null;
+  } catch { return null; }
+}
+
+export function includeMessages(base, messages) {
+  if (!messages.length) return base;
+  const students = new Map(base.students.map(student => [student.id, student]));
+  for (const [id, batch] of selectedBatches(base, messages)) {
     const first = batch[0];
     const existing = students.get(id);
     const text = batch.map(row => row.intro).join('\n\n');
@@ -99,8 +116,9 @@ export function includeMessages(base, messages) {
     }
     students.set(id, {
       ...student, links, contact,
-      // Reviewed tags come first, so a later message only fills the free places.
-      subjects: [...new Set([...(student.subjects || []), ...(fields.subjects || [])])].slice(0, MAX_SUBJECTS),
+      // A review covers the full set of selected messages. A new message reopens the review.
+      subjects: (!privateSelection && savedSubjectReview(batch)) ||
+        [...new Set([...(student.subjects || []), ...(fields.subjects || [])])].slice(0, MAX_SUBJECTS),
       messageIds: [...(student.messageIds || []), ...batch.map(row => row.message_id)],
       selectedIntro: text,
     });

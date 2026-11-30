@@ -155,7 +155,7 @@ operator can save. The catalog groups selected messages by author and files thei
 location, links and contact details. It uses the Discord display name when the text does not identify
 a first name. Topic names and related terms in the introduction feed the same subject filters as
 the bulk directory. The Worker reads the saved text locally, so older selections get the same
-treatment and no additional copy of the extracted personal fields is stored. Curated identity fields
+treatment. A catalog update reviews each new or changed selection for its strongest subject tags and saves those labels with the selection. Curated identity fields
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
 declined. The matching job includes members added through this command using their subject tags. Their saved messages stay out of scoring requests.
 
@@ -236,7 +236,10 @@ to a cloud database. It rejects foreign Host/Origin headers and cross-site reque
 
 ```sh
 npm run data:pull     # KV -> private/directory.json
-# edit private/directory.json
+npm run data:tags     # private list of new or changed saved introductions awaiting tag review
+# For each, use its projects, work and stated interests to choose up to four catalog subjects:
+# npm run data:tags -- <comma-separated-message-ids> "Astronomy" "AI"
+# edit private/directory.json for any bulk import changes
 npm run data:mesh -- --retag  # review up to four subject tags and refresh peer rankings (needs TYPESAFE_API_KEY in .env)
 npm run data:push     # checks the file, backs up the previous version in KV, uploads
 ```

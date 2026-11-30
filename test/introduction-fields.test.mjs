@@ -95,3 +95,18 @@ test('saved-message members receive their own rankings without copying their tex
   assert.deepEqual(clean.messageMatches, { '3': [] });
   assert.equal(includeMessages(clean, rows).students.length, 2);
 });
+
+test('selected introductions use reviewed project tags until their source messages change', () => {
+  const base = { students: [] };
+  const row = { member_id: '7', message_id: '12', intro: 'I love AI and music.', posted: '2026-01-01',
+    tag_review: JSON.stringify({ messages: ['12'], subjects: ['Astronomy', 'AI'] }) };
+  const subjects = (rows, doc = base) => includeMessages(doc, rows).students[0].subjects;
+  assert.deepEqual(subjects([row]), ['Astronomy', 'AI']);
+  assert.deepEqual(subjects([{ ...row, tag_review: 'invalid' }]), ['AI', 'Music']);
+  assert.deepEqual(subjects([{ ...row, removed: '["age"]' }]), []);
+  const extra = { ...row, message_id: '13', intro: 'I build robots.', tag_review: null };
+  assert.deepEqual(subjects([row, extra]), ['AI', 'Music', 'Robotics']);
+  extra.tag_review = JSON.stringify({ messages: ['12', '13'], subjects: ['Astronomy', 'Robotics'] });
+  assert.deepEqual(subjects([row, extra]), ['Astronomy', 'Robotics']);
+  assert.deepEqual(subjects([extra]), ['Robotics']);
+});
