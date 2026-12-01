@@ -5,6 +5,18 @@ import { includeMessages } from '../catalog-storage.js';
 import { withoutOmissions } from '../omissions.js';
 import { listView, detailView } from '../public-view.js';
 
+test('Business is a searchable subject for explicit interests and commercial work', () => {
+  const base = { students: [] };
+  const rows = ['Interests: Business, Design', 'I work on go-to-market strategy.', 'I build robots at a startup.']
+    .map((intro, i) => ({ member_id: String(i + 1), message_id: String(i + 10), username: 'member' + i, intro }));
+  const roster = includeMessages(base, rows);
+  const page = listView(roster, {}, { subject: 'Business' }).build();
+  assert.equal(page.matched, 2);
+  assert.ok(page.entries.every(member => member.subjects.includes('Business')));
+  assert.ok(!roster.students[2].subjects.includes('Business'));
+  assert.ok(reviewedSubjects('I study business.', ['Finance', 'Marketing', 'Startups', 'Design']).includes('Business'));
+});
+
 test('files a self-introduction under the catalog subjects with stated facts and contacts', () => {
   const parsed = introductionFields("Hello, I’m Dani, 16, based in Montréal! I build quadcopters and embedded systems. " +
     "I am in 10th grade. I enjoy music. My email is hello@example.org.\nhttps://example.org\nGitHub: github.com/example\nInstagram: @example");

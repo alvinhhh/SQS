@@ -5,6 +5,7 @@ import { labelFor } from './public-view.js';
 const topics = {
   AI: /\b(?:AI|artificial intelligence|machine learning|deep learning|LLMs?|neural networks?|computer vision|reinforcement learning|coding agents?|agentic (?:AI|systems?|workflows?)|agents?\b[^.!?\n]{0,100}\b(?:retrained|fine[- ]tuned)|retrain(?:ing|ed)? (?:an? |the )?(?:model|agent)s?)\b/i,
   Startups: /\b(?:start-?ups?|entrepreneur\w*|co-?found(?:ed|er)|founder)\b/i,
+  Business: /\b(?:business(?:es)?|commercial strategy|go[- ]to[- ]market|sales (?:strategy|operations)|(?:run|running|manage|managing) (?:my own|my|our|a) compan(?:y|ies))\b/i,
   Robotics: /\b(?:robot(?:s|ic\w*)?|mechatronics|drones?|quadcopters?)\b/i,
   Education: /\b(?:education(?:al)?|edtech|tutor(?:s|ing)?|teaching)\b/i,
   Research: /\b(?:research(?:er|ing)?)\b/i,
