@@ -586,10 +586,13 @@ function fullDetails(student, choices, extra) {
   };
 }
 
-// Everyone who may be shown, by Discord id, as the byline on what they post: a name and subjects.
+// Directory fields for bylines, indexed by the author's member ID.
 export function listedMembers(doc, viewer) {
-  return new Map(prepare(doc, viewer).kept.map((student) => [student.id,
-    { name: String(student.name || ''), subjects: (student.subjects || []).map(String) }]));
+  return new Map(prepare(doc, viewer).kept.map((student) => [student.id, {
+    name: String(student.name || ''),
+    discord: String(student.discord || '').trim().replace(/^@/, '') || null,
+    subjects: (student.subjects || []).map(String),
+  }]));
 }
 
 // Resolve profiles against the same opt-out and privacy boundary as the directory.

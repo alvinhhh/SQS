@@ -293,10 +293,11 @@ test('a launch has a title, a tagline and a body kept like a README', async (t) 
   assert.equal((await f.launch({ body, projectId, requestId })).body.launch.id, mine.id); // sent twice, one launch
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM member_launches').get().n, 1);
 
-  // Another member reads it: the tree, never the markdown, and nothing that says whose Discord account it is.
+  // Another member reads its rendered tree and author username, without the raw account ID.
   const read = await f.one(mine.id, '44');
   assert.equal(read.status, 200);
   const theirsToRead = read.body.launch;
+  assert.equal(theirsToRead.authorDiscord, 'one');
   assert.deepEqual(Object.keys(read.body), ['launch', 'canVote']);
   assert.equal('body' in theirsToRead || 'revision' in theirsToRead || 'you' in theirsToRead || 'memberId' in theirsToRead, false);
   const text = flat(theirsToRead.tree);
@@ -337,9 +338,9 @@ test('everyone’s launches are listed together, newest first, a page at a time'
   const first = (await f.launch({ title: 'From One' })).body.launch;
   const second = (await f.launch({ title: 'From Two' }, '44')).body.launch;
   const listed = (await f.feed('99')).body;
-  assert.deepEqual(listed.launches.map((l) => [l.id, l.title, l.author, l.profileUrl]), [
-    [second.id, 'From Two', 'Two', '/profile#' + await profileKey('44')],
-    [first.id, 'From One', 'One', undefined]]);
+  assert.deepEqual(listed.launches.map((l) => [l.id, l.title, l.author, l.authorDiscord, l.profileUrl]), [
+    [second.id, 'From Two', 'Two', 'two', '/profile#' + await profileKey('44')],
+    [first.id, 'From One', 'One', 'one', undefined]]);
   assert.equal(listed.launches.some((l) => 'you' in l || 'revision' in l || 'tree' in l || 'body' in l), false);
   assert.equal(listed.next, null);
   // The reader's own are marked, and they are told where they can write one.
@@ -561,16 +562,23 @@ test('member names link only to saved SQS pages and the owner always has an edit
 
 test('pages follow the member through renames, respect what they removed, and go when they opt out', async (t) => {
   const f = await fixture(t);
-  await f.page(); await f.project(); await f.post(); await f.launch();
+  await f.page(); await f.project(); await f.post();
+  const launch = (await f.launch()).body.launch;
   const address = (await f.request('/api/directory')).body.entries.find((p) => p.you).catalogProfileUrl;
   assert.equal(address, '/profile#' + await profileKey('42'));
   f.doc.students[0].name = 'Renamed'; f.doc.students[0].discord = 'new_handle'; f.doc.students.reverse();
   const view = (await f.profile()).body;
   assert.deepEqual([view.person.name, view.projects.length, view.updates.length, view.launches.length], ['Renamed', 1, 2, 1]);
-  assert.deepEqual((await f.feed('44')).body.launches.map((l) => l.author), ['Renamed']);
+  assert.deepEqual((await f.feed('44')).body.launches.map((l) => [l.author, l.authorDiscord]), [['Renamed', 'new_handle']]);
+  assert.equal((await f.one(launch.id, '44')).body.launch.authorDiscord, 'new_handle');
   assert.equal((await f.request('/api/directory')).body.entries.find((p) => p.you).catalogProfileUrl, address);
 
   const one = f.doc.students.find((p) => p.id === '42');
+  for (const missing of [undefined, null, '']) {
+    one.discord = missing;
+    assert.equal((await f.feed('44')).body.launches[0].authorDiscord, null);
+    assert.equal((await f.one(launch.id, '44')).body.launch.authorDiscord, null);
+  }
   one.age = 17; one.intro = 'I am 17. Building things.'; one.cuts = { age: [['I am 17. ', '']] };
   f.sqlite.prepare("INSERT INTO additions (member_id, links, contact, hide) VALUES ('42', '[]', '[]', '[\"age\"]')").run();
   const hidden = (await f.profile('42', '44')).body;

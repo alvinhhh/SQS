@@ -89,7 +89,9 @@ const dated = (day, updateDays) => day + (updateDays && updateDays.length ? ' (u
 
 function authorName(launch) {
   const name = launch.author || 'A member';
-  return launch.profileUrl ? pageLink(name, launch.profileUrl, 'who') : element('span', 'who', name);
+  const byline = launch.profileUrl ? pageLink(name, launch.profileUrl, 'who') : element('span', 'who', name);
+  if (launch.authorDiscord) byline.append(' ', element('span', 'handle', '@' + launch.authorDiscord));
+  return byline;
 }
 
 // ---------- everyone's launches ----------

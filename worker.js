@@ -443,11 +443,10 @@ async function readComments(request, env) {
 
 // ---------- launches ----------
 
-// A launch as a list shows it: who wrote it (by name, subjects and page, never by Discord id) and,
-// for its own author, what they need to change it.
+// Byline fields come from the current directory even for launches written before a handle changed.
 function bylined({ memberId, revision, ...line }, members, shared, ownId) {
-  const { name, subjects } = members.get(memberId);
-  return { ...line, author: name, subjects: subjects.slice(0, 4), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+  const { name, discord, subjects } = members.get(memberId);
+  return { ...line, author: name, authorDiscord: discord, subjects: subjects.slice(0, 4), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     ...(memberId === ownId ? { you: true, revision } : {}) };
 }
 

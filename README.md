@@ -200,7 +200,7 @@ includes a GitHub-style profile README, projects, launches, and the introduction
   50 a member. Editing keeps the posting date. The page can be searched: by words in a title,
   tagline or body, by project name, and by author's name. Each row leads with its upvote control (an
   up-caret over the count, as on Launch YC) in the narrow column, and carries the project it is
-  about, the date, its author's subjects and its author's name.
+  about, the date, its author's subjects, and the author's name and Discord username.
 - **Updates to a launch.** Its author can add dated updates below it afterwards, in the same
   `update #1 (10/1/26) - text` form as on an introduction. A launch with updates shows the latest
   beside its own date: `11/27/26 (updated 11/29/26)`.
