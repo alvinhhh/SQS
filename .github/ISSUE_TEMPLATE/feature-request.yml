@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an addition or change to the SQS catalog.
+labels: ["enhancement"]
+projects: ["alvinhhh/1"]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What should change?
+      placeholder: Describe what a member should be able to do.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: When would this help?
