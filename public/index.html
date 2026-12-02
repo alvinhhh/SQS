@@ -157,6 +157,7 @@
   .mine select:focus, .mine input:focus { box-shadow: 0 2px 0 var(--ink); }
   .mine textarea { width: 100%; min-height: 6em; resize: vertical; padding: 8px; border: 1px solid var(--ink); color: inherit; background: var(--paper); font: inherit; }
   .mine form button { font-weight: 700; }
+  .mine form .mine-note { margin: 0; }
   .mine-error { display: inline-block; margin: 10px 0 0; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
 
   footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
@@ -254,7 +255,8 @@ import { commentThread } from '/catalog-client.js';
   var open = new Set();      // intros currently shown in full
   var latest = 0;            // only the newest request is allowed to draw
   var draftUpdate = null;
-  var addMode = '';          // closed, choosing an action, writing an update, or editing links
+  var addMode = '';          // closed, choosing an action, writing an update, editing links or choosing tags
+  var tagNotice = '';        // explains a rejected change of tags after the latest entry is reloaded
   var editNotice = '';       // explains a rejected edit after the latest entry is reloaded
   var loadingMore = false;   // a further page of the list is on its way
   var CONTACT_KINDS = ['Email', 'Instagram', 'X', 'Telegram', 'Phone', 'Other'];
@@ -575,6 +577,7 @@ import { commentThread } from '/catalog-client.js';
     var links = el('div', 'links');
     var mine = el('div', 'mine');
     var composer = el('div', 'mine');
+    var tagBox = el('div', 'mine tag-box');
     main.append(intro, links);
     li.append(side, main);
 
@@ -585,6 +588,7 @@ import { commentThread } from '/catalog-client.js';
       choices.hidden = mode !== 'choose';
       composer.hidden = mode !== 'update';
       mine.hidden = mode !== 'links';
+      tagBox.hidden = mode !== 'tags';
       addButton.setAttribute('aria-expanded', String(Boolean(mode)));
     }
     if (person.you && view.canEdit) {
@@ -596,9 +600,11 @@ import { commentThread } from '/catalog-client.js';
       choices = el('div', 'mine add-choices');
       var write = el('button', '', 'Update');
       var manage = el('button', '', 'Links or contact details');
-      write.type = manage.type = 'button';
+      var retag = el('button', '', 'Tags');
+      write.type = manage.type = retag.type = 'button';
       choices.append(write, manage);
-      panel.append(choices, composer, mine);
+      if (view.subjectChoices) choices.append(retag);
+      panel.append(choices, composer, mine, tagBox);
       main.append(panel);
       addButton.addEventListener('click', function () {
         showAdd(panel.hidden ? 'choose' : '');
@@ -626,6 +632,97 @@ import { commentThread } from '/catalog-client.js';
         if (!mine.childElementCount) paintMine();
         mine.querySelector('select').focus();
       });
+      retag.addEventListener('click', function () {
+        showAdd('tags');
+        paintTags();
+        (tagBox.querySelector('select') || tagBox.querySelector('button')).focus();
+      });
+    }
+
+    // On your own entry only: the subject tags it is filed under. The catalog gives an entry its
+    // first tags; once you change them they are yours, and later catalog updates leave them alone.
+    function paintTags(message) {
+      if (!addButton || addMode !== 'tags' || !view.subjectChoices) return;
+      tagBox.textContent = '';
+      var chosen = person.subjects.slice();
+      var limit = 4;
+      tagBox.append(el('p', 'mine-note', person.subjectRevision
+        ? 'These are the tags you chose. Catalog updates leave them as they are. Up to ' + limit + '.'
+        : 'These tags were chosen for you from your introduction. Change them and they become yours: catalog updates won’t change them again. Up to ' + limit + '.'));
+
+      function save(next) {
+        addButton.disabled = true;
+        tagBox.querySelectorAll('button, select').forEach(function (control) { control.disabled = true; });
+        send('/api/me/subjects', { subjects: next, revision: person.subjectRevision || 0 }).then(function (response) {
+          if (response.status === 401) { location.reload(); return null; }
+          return response.json().catch(function () { return {}; }).then(function (reply) {
+            if (!response.ok && response.status !== 409) {
+              paintTags(response.status === 429 ? 'Too many changes in a short time. Try again in a minute.'
+                : reply.message || 'That could not be saved. Try again.');
+              return;
+            }
+            // Saved, or changed in another tab: either way the catalog has a new version. Reload it,
+            // with this box still open, and say why if the change did not go through.
+            tagNotice = response.ok ? '' : reply.message || 'Your tags changed in another tab. The latest version has been reloaded.';
+            return load(true).then(function () {
+              var again = document.querySelector('#entry-add-panel .tag-box select') || document.querySelector('#entry-add-panel .tag-list button');
+              if (again) again.focus({ preventScroll: true });
+            });
+          });
+        }).catch(function () { paintTags('That could not be saved. Check your connection and try again.'); })
+          .finally(function () { if (addButton) addButton.disabled = false; });
+      }
+
+      var list = el('ul', 'tag-list');
+      chosen.forEach(function (subject) {
+        var item = el('li');
+        var remove = el('button', '', 'Remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Remove the tag ' + subject);
+        remove.addEventListener('click', function () {
+          save(chosen.filter(function (name) { return name !== subject; }));
+        });
+        item.append(document.createTextNode(subject), remove);
+        list.append(item);
+      });
+      if (chosen.length) tagBox.append(list);
+      else tagBox.append(el('p', 'mine-note', 'Your entry has no tags, so no subject filter finds it.'));
+
+      var form = el('form');
+      var done = el('button', '', 'Done');
+      done.type = 'button';
+      done.addEventListener('click', function () {
+        tagBox.replaceChildren();
+        tagNotice = '';
+        showAdd('');
+        addButton.focus({ preventScroll: true });
+      });
+      if (chosen.length < limit) {
+        var pick = el('select');
+        pick.setAttribute('aria-label', 'Tag to add');
+        view.subjectChoices.slice().sort(function (a, b) { return a.localeCompare(b); }).forEach(function (name) {
+          if (chosen.indexOf(name) !== -1) return;
+          var option = el('option', '', name);
+          option.value = name;
+          pick.append(option);
+        });
+        var add = el('button', '', 'Add tag');
+        add.type = 'submit';
+        form.append(pick, add, done);
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (pick.value) save(chosen.concat([pick.value]));
+        });
+      } else {
+        form.append(el('span', 'mine-note', 'Remove one to add another.'), done);
+      }
+      tagBox.append(form);
+
+      if (message || tagNotice) {
+        var problem = el('p', 'mine-error', message || tagNotice);
+        problem.setAttribute('role', 'alert');
+        tagBox.append(problem);
+      }
     }
 
     // On your own entry only: add or remove links and contact details beyond what your intro had.
@@ -889,6 +986,7 @@ import { commentThread } from '/catalog-client.js';
       var next = focus === 'more' ? intro.querySelector('.more') : focus === 'links' ? links.querySelector('a[href^="mailto:"]') : null;
       if (next) next.focus({ preventScroll: true });
       paintMine();
+      paintTags();
       paintComposer();
     }
     paint();

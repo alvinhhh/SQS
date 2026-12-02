@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { includeMessages, savedSubjectReview, selectedBatches } from '../catalog-storage.js';
 import { MAX_SUBJECTS, subjectNames } from '../introduction-fields.js';
 import { withoutOmissions } from '../omissions.js';
-import { acquireMaintenanceLock, maintenanceQuery, readOmissions } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, maintenanceQuery, readChosenSubjects, readOmissions } from './maintenance-lock.mjs';
 
 const [source, ...subjects] = process.argv.slice(2);
 const where = '--remote';
@@ -12,7 +12,9 @@ if (source) acquireMaintenanceLock('review subject tags', where);
 const base = withoutOmissions(JSON.parse(readFileSync('private/directory.json', 'utf8')), readOmissions(where));
 const rows = maintenanceQuery(where, `SELECT m.*, a.hide AS removed FROM catalog_messages m
   LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`);
-const batches = [...selectedBatches(base, rows)].filter(([, batch]) => batch.every(row => row.removed == null || row.removed === '[]'));
+// A member who chose their own tags has nothing to review: their choice stands.
+const chosen = readChosenSubjects(where);
+const batches = [...selectedBatches(base, rows)].filter(([id, batch]) => !chosen.has(id) && batch.every(row => row.removed == null || row.removed === '[]'));
 const key = batch => batch.map(row => row.message_id).join(',');
 if (!source) {
   const roster = new Map(includeMessages(base, rows).students.map(student => [student.id, student]));

@@ -159,6 +159,16 @@ treatment. A catalog update reviews each new or changed selection for its strong
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
 declined. The matching job includes members added through this command using their subject tags. Their saved messages stay out of scoring requests.
 
+### Tags a member chooses
+
+The catalog chooses an entry's first subject tags (from the bulk import, `--retag`, or the review
+of saved introductions). On their own entry, a member can open **Add → Tags** and add or remove
+tags, up to four, from the list in `introduction-fields.js`. The choice is saved in D1
+(`member_subjects`, via `POST /api/me/subjects`) and applied on top of the directory wherever an
+entry is read: the list, its subject filters, profiles and launch bylines. From then on it is the
+member's: `data:mesh -- --retag` skips them, `data:tags` no longer lists them for review, and the
+matching job scores them with their chosen tags. Full removal deletes the row.
+
 ## Member pages
 
 When a member saves a page for SQS members, their name in the directory and on launches opens it.

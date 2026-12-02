@@ -1,4 +1,4 @@
-import { introductionFields, MAX_SUBJECTS } from './introduction-fields.js';
+import { introductionFields, MAX_SUBJECTS, reviewedSubjects, subjectNames } from './introduction-fields.js';
 import { linkedUpdate } from './profiles.js';
 import { commentCount } from './comments.js';
 
@@ -9,6 +9,9 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS catalog_message_member ON catalog_messages(member_id)',
   'CREATE TABLE IF NOT EXISTS profile_updates (seq INTEGER PRIMARY KEY, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(member_id, request_id))',
   'CREATE INDEX IF NOT EXISTS profile_update_member ON profile_updates(member_id, seq)',
+  // Subject tags a member chose for their own entry. Once a member has chosen, these replace the
+  // tags the catalog worked out for them, and no later tagging or import writes over them.
+  'CREATE TABLE IF NOT EXISTS member_subjects (member_id TEXT PRIMARY KEY, subjects TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1)',
   // A member's page: their README as they typed it, the same README as a tree ready to show
   // (see readme.js), and who may see the page.
   "CREATE TABLE IF NOT EXISTS member_pages (member_id TEXT PRIMARY KEY, readme TEXT NOT NULL DEFAULT '', tree TEXT NOT NULL DEFAULT '[]', rendered INTEGER NOT NULL DEFAULT 0, visibility TEXT NOT NULL DEFAULT 'sqs', revision INTEGER NOT NULL DEFAULT 1, layout TEXT NOT NULL DEFAULT '')",
@@ -124,6 +127,70 @@ export function includeMessages(base, messages) {
     });
   }
   return { ...base, students: [...students.values()] };
+}
+
+// ---------- subject tags members chose themselves ----------
+
+// A list of up to four distinct subjects, in the order given, or null if it is not one. With
+// `allowed`, every subject must be on it; without, any short name will do.
+export function cleanSubjects(value, allowed = subjectNames) {
+  if (!Array.isArray(value) || value.length > MAX_SUBJECTS) return null;
+  if (value.some(subject => typeof subject !== 'string' || !subject.trim() || subject.length > 60 ||
+      (allowed && !allowed.includes(subject)))) return null;
+  return new Set(value).size === value.length ? [...value] : null;
+}
+
+// Rows of member_subjects as a Map of Discord id -> subjects. An unreadable row is skipped, so
+// that entry keeps the tags the catalog worked out for it.
+export function chosenSubjects(rows) {
+  const chosen = new Map();
+  for (const row of rows || []) {
+    let subjects = null;
+    try { subjects = cleanSubjects(JSON.parse(row.subjects), null); } catch { /* skipped */ }
+    if (subjects) chosen.set(row.member_id, subjects);
+  }
+  return chosen;
+}
+
+// The directory with each member's own choice in place of the tags worked out for them.
+export function withChosenSubjects(doc, chosen) {
+  if (!chosen || !chosen.size) return doc;
+  return { ...doc, students: doc.students.map(student => (chosen.has(student.id) ? { ...student, subjects: chosen.get(student.id) } : student)) };
+}
+
+// Works out the bulk introductions' tags again, leaving alone every member who chose their own.
+// Returns how many tag sets changed.
+export function retagStudents(students, chosen = new Map()) {
+  let changed = 0;
+  for (const member of students) {
+    if (chosen.has(member.id)) continue;
+    const next = reviewedSubjects(member.intro, member.subjects || []);
+    if (JSON.stringify(next) !== JSON.stringify(member.subjects)) changed++;
+    member.subjects = next;
+  }
+  return changed;
+}
+
+// { subjects, revision } from a member for their own entry. Revision 0 means they have not
+// chosen before. Subjects come from the catalog's list, or are ones the entry has now (an older
+// entry can carry a name that is no longer on the list, and keeping it is not adding it).
+// Answers { subjects, revision } or { status, message }.
+export async function saveChosenSubjects(db, memberId, input, current = []) {
+  const subjects = cleanSubjects(input && input.subjects, [...subjectNames, ...current]);
+  if (!subjects) return { status: 400, message: `Choose up to ${MAX_SUBJECTS} different subjects from the catalog’s list.` };
+  const revision = Number(input.revision);
+  if (!Number.isSafeInteger(revision) || revision < 0) return { status: 409, message: 'Reload your entry before changing its tags.' };
+  const result = revision === 0
+    ? await db.prepare(`INSERT INTO member_subjects (member_id, subjects, revision)
+        SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)
+        ON CONFLICT(member_id) DO NOTHING`).bind(memberId, JSON.stringify(subjects), memberId).run()
+    : await db.prepare(`UPDATE member_subjects SET subjects = ?, revision = revision + 1 WHERE member_id = ? AND revision = ?
+        AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)`)
+      .bind(JSON.stringify(subjects), memberId, revision, memberId).run();
+  if (Number(result.meta && result.meta.changes) !== 1) {
+    return { status: 409, message: 'Your tags changed in another tab. The latest version has been reloaded.' };
+  }
+  return { status: 200, subjects, revision: revision + 1 };
 }
 
 // A page set to "only me" keeps its updates from everyone but its owner.

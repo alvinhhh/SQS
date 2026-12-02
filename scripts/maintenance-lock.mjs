@@ -2,6 +2,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } f
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { chosenSubjects } from '../catalog-storage.js';
 
 function lockPath() {
   const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
@@ -17,6 +18,14 @@ export function maintenanceQuery(where, sql) {
   const reply = JSON.parse(output).at(-1);
   if (reply?.success === false || !Array.isArray(reply?.results)) throw new Error('Unexpected maintenance database response.');
   return reply.results;
+}
+
+// Subject tags members chose for their own entries, as a Map of Discord id -> subjects. Empty
+// until the site has made the table.
+export function readChosenSubjects(where) {
+  const exists = maintenanceQuery(where, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'member_subjects'");
+  if (!exists.length) return new Map();
+  return chosenSubjects(maintenanceQuery(where, 'SELECT member_id, subjects FROM member_subjects'));
 }
 
 export function readOmissions(where) {

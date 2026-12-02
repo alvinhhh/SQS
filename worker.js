@@ -6,7 +6,8 @@
 
 import { HIDEABLE, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
-import { ensureCatalog, includeMessages, updateDates, updatesFor } from './catalog-storage.js';
+import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
+import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
@@ -67,7 +68,7 @@ async function route(request, env, ctx) {
   const url = new URL(request.url);
   // Everything is read-only except saving additions and deliberately ending a session.
   const saving = request.method === 'POST'
-    && ['/api/me', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches', '/api/me/readme-preview'].includes(url.pathname);
+    && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches', '/api/me/readme-preview'].includes(url.pathname);
   // One update, project, launch or update to a launch of the member's own, changed or deleted.
   const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
@@ -137,6 +138,8 @@ async function route(request, env, ctx) {
       return saving ? profileWrite(request, env, 'new-project') : new Response(null, { status: 405 });
     case '/api/me':
       return saving ? saveMine(request, env) : new Response('Method not allowed.', { status: 405 });
+    case '/api/me/subjects':
+      return saving ? saveSubjects(request, env) : new Response('Method not allowed.', { status: 405 });
     case '/api/me/updates':
       return saving ? profileWrite(request, env, 'post') : new Response(null, { status: 405 });
     case '/discord/interactions':
@@ -240,11 +243,14 @@ async function storedDirectory(request, env) {
   const { results } = await db.prepare(`SELECT m.*, a.hide AS removed FROM catalog_messages AS m
     LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`).all();
   const omissions = await db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id').all();
-  if (!results.length && !omissions.results.length) { selectedDirectory = undefined; return base; }
+  // Tags members chose themselves replace the ones worked out for them, wherever an entry is shown.
+  const chosen = await db.prepare('SELECT member_id, subjects FROM member_subjects ORDER BY member_id').all();
+  if (!results.length && !omissions.results.length && !chosen.results.length) { selectedDirectory = undefined; return base; }
   const ids = omissions.results.map(row => row.member_id);
-  const records = JSON.stringify([results, ids]);
+  const records = JSON.stringify([results, ids, chosen.results]);
   if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
-  const value = { version: base.version + '-' + versionOf(records), doc: includeMessages(withoutOmissions(base.doc, ids), results) };
+  const doc = withChosenSubjects(includeMessages(withoutOmissions(base.doc, ids), results), chosenSubjects(chosen.results));
+  const value = { version: base.version + '-' + versionOf(records), doc };
   selectedDirectory = { base, records, value };
   return value;
 }
@@ -371,7 +377,18 @@ async function directory(request, env) {
     if (days?.length) person.updateDates = days;
   });
   const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
-  return json({ version, canEdit, editProfileUrl, ...page });
+  // A member can choose their own subject tags, from the catalog's list. The revision says
+  // whether they have chosen before (0: the tags are still the ones worked out for them).
+  let subjectChoices = null;
+  if (canEdit && !doc.demo) {
+    subjectChoices = subjectNames;
+    const own = page.entries.find((person) => person.you);
+    if (own) {
+      const row = await (await database(env)).prepare('SELECT revision FROM member_subjects WHERE member_id = ?').bind(ownId).first();
+      own.subjectRevision = row ? Number(row.revision) : 0;
+    }
+  }
+  return json({ version, canEdit, editProfileUrl, subjectChoices, ...page });
 }
 
 async function resolveProfile(doc, key) {
@@ -647,6 +664,29 @@ async function saveMine(request, env) {
     await db.prepare('DELETE FROM catalog_messages WHERE member_id = ?').bind(memberId).run();
   }
   return json(ownSummary(doc, viewer, { ...checked.value, hide }, nextRevision));
+}
+
+// A member replaces the subject tags on their own entry: { subjects: [up to four], revision }.
+// From then on their choice is shown instead of the tags the catalog worked out, and no later
+// tagging or import changes it. Whose entry it is comes from the session, never the body.
+async function saveSubjects(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ error: 'not_available' }, 501);
+  if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return json({ message: 'Send changes as JSON.' }, 415);
+  }
+  const { doc } = await storedDirectory(request, env);
+  const memberId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!memberId) return json({ error: 'no_entry', message: 'You need an entry of your own before you can choose its tags.' }, 403);
+  const text = await limitedText(request, 2000);
+  if (text == null) return json({ message: 'That is too much to save.' }, 413);
+  let body;
+  try { body = JSON.parse(text); } catch { return json({ message: 'That could not be read.' }, 400); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ message: 'That could not be read.' }, 400);
+  const current = doc.students.find((student) => student.id === memberId)?.subjects || [];
+  const { status, ...result } = await saveChosenSubjects(await database(env), memberId, body, current);
+  return json(result, status);
 }
 
 function json(data, status = 200, headers = {}) {

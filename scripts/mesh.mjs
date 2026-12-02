@@ -17,11 +17,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { acquireMaintenanceLock, maintenanceQuery, readOmissions } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, maintenanceQuery, readChosenSubjects, readOmissions } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
 import { applyRemovals, readRemovals } from './removals.mjs';
-import { includeMessages } from '../catalog-storage.js';
-import { reviewedSubjects } from '../introduction-fields.js';
+import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
 import { matchScore } from './match-score.mjs';
 
 const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
@@ -124,18 +123,17 @@ if (realDirectory) {
     console.log(`Deleted what ${rewritten} member${rewritten === 1 ? '' : 's'} removed from their entr${rewritten === 1 ? 'y' : 'ies'} before scoring.`);
   }
 }
+// Tags a member chose for their own entry are theirs: re-tagging leaves them alone, and they are
+// the tags sent for scoring.
+const chosen = realDirectory ? readChosenSubjects('--remote') : new Map();
 if (args.includes('--retag')) {
-  let changed = 0;
-  for (const member of directory.students) {
-    const next = reviewedSubjects(member.intro, member.subjects || []);
-    if (JSON.stringify(next) !== JSON.stringify(member.subjects)) changed++;
-    member.subjects = next;
-  }
-  console.log(`Reviewed ${directory.students.length} bulk introductions. ${changed} tag sets changed.`);
+  const changed = retagStudents(directory.students, chosen);
+  const own = directory.students.filter((member) => chosen.has(member.id)).length;
+  console.log(`Reviewed ${directory.students.length - own} bulk introductions (${own} members chose their own tags). ${changed} tag sets changed.`);
 }
 const messages = realDirectory ? maintenanceQuery('--remote', `SELECT m.*, a.hide AS removed FROM catalog_messages m
   LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`) : [];
-const roster = includeMessages(directory, messages);
+const roster = withChosenSubjects(includeMessages(directory, messages), chosen);
 const optOut = new Set(directory.optOut || []);
 const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 

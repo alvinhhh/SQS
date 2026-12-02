@@ -153,14 +153,14 @@ try {
     const value = sqlText(id);
     // Upvotes other members gave to this member's launches go with the launches.
     d1('DELETE FROM launch_votes WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ' + value + ')');
-    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments')");
+    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments')");
     for (const { name } of tables) {
       d1('DELETE FROM ' + name + ' WHERE member_id = ' + value);
       const [check] = d1('SELECT COUNT(*) AS remaining FROM ' + name + ' WHERE member_id = ' + value);
       if (check.remaining !== 0) throw new Error('D1 removal could not be verified in ' + name);
     }
   }
-  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, and member additions removed from D1.');
+  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, and member additions removed from D1.');
 } catch {
   failures.push('D1 deletion could not be verified. Rerun the command with the Discord ID.');
 }
