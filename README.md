@@ -162,8 +162,8 @@ declined. The matching job includes members added through this command using the
 ### Tags a member chooses
 
 The catalog chooses an entry's first subject tags (from the bulk import, `--retag`, or the review
-of saved introductions). On their own entry, a member can open **Add → Tags** and add or remove
-tags, up to four, from the list in `introduction-fields.js`. The choice is saved in D1
+of saved introductions). On their own entry, a member can use **×** beside a tag to remove it or **+**
+to choose another. Members can choose up to four tags from the list in `introduction-fields.js`. The choice is saved in D1
 (`member_subjects`, via `POST /api/me/subjects`) and applied on top of the directory wherever an
 entry is read: the list, its subject filters, profiles and launch bylines. From then on it is the
 member's: `data:mesh -- --retag` skips them, `data:tags` no longer lists them for review, and the

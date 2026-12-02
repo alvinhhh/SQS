@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { parseHTML } from 'linkedom';
+
+// Execute the actual catalog page with its network boundary replaced by a small fixture.
+async function catalog(subjects = ['Robotics', 'Physics']) {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const { window, document } = parseHTML(html);
+  const requests = [];
+  const own = { name: 'One', you: true, subjects, subjectRevision: 7, links: [], excerpt: 'I build robots.' };
+  const other = { name: 'Two', subjects: ['Music'], links: [], excerpt: 'I make music.' };
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const context = {
+    window, document, HTMLElement: window.HTMLElement, URLSearchParams,
+    location: { hash: '', pathname: '/', search: '' },
+    history: { replaceState() {} }, navigator: {},
+    sessionStorage: { getItem() { return null; } },
+    setTimeout() {}, clearTimeout() {},
+    fetch: async (path, options = {}) => {
+      requests.push({ path, ...options });
+      if (path === '/api/me/subjects') {
+        const body = JSON.parse(options.body);
+        own.subjects = body.subjects;
+        own.subjectRevision++;
+        return Response.json({ subjects: own.subjects, revision: own.subjectRevision });
+      }
+      assert.equal(path, '/api/directory');
+      return Response.json({ entries: [own, other], total: 2, matched: 2, more: false,
+        page: 0, version: String(own.subjectRevision), canEdit: true, listed: true,
+        sort: 'new', subjects: [['Music', 1], ['Physics', 1], ['Robotics', 1]],
+        subjectChoices: ['AI', 'Art', 'Music', 'Physics', 'Robotics'] });
+    },
+  };
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .*;\s*$/m, '');
+  runInNewContext(script, context);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await settle();
+  const rows = () => [...document.querySelectorAll('#list > li')];
+  const add = () => rows()[0].querySelector('select[aria-label="Add tag"]');
+  const select = async (value) => {
+    const pick = add();
+    // linkedom exposes select.value as read-only; selecting an option matches browser behavior.
+    const option = [...pick.options].find(option => option.value === value);
+    assert.ok(option, value + ' is available to add');
+    option.selected = true;
+    pick.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await settle();
+  };
+  return { document, requests, rows, add, select, settle };
+}
+
+test('owners remove and add tags inline, saving each choice with the latest revision', async () => {
+  const page = await catalog();
+  assert.ok(page.add(), 'Add tag is available without opening Add');
+  assert.ok(page.rows()[0].querySelector('button[aria-label="Remove Robotics"]'));
+  assert.ok(page.rows()[0].querySelector('button[aria-label="Remove Physics"]'));
+  assert.ok(page.add().closest('.tags'), 'Add tag follows the inline tags');
+  assert.equal(page.add().closest('.tags').lastElementChild.contains(page.add()), true);
+  assert.equal([...page.add().options].some(option => option.value === 'Robotics'), false);
+
+  page.rows()[0].querySelector('button[aria-label="Remove Physics"]').click();
+  await page.settle();
+  let saves = page.requests.filter(request => request.path === '/api/me/subjects');
+  assert.deepEqual(JSON.parse(saves[0].body), { subjects: ['Robotics'], revision: 7 });
+  assert.equal(page.rows()[0].querySelector('button[aria-label="Remove Physics"]'), null);
+
+  await page.select('AI');
+  saves = page.requests.filter(request => request.path === '/api/me/subjects');
+  assert.deepEqual(JSON.parse(saves[1].body), { subjects: ['Robotics', 'AI'], revision: 8 });
+  assert.equal(saves[1].method, 'POST');
+  assert.ok(page.rows()[0].querySelector('button[aria-label="Remove AI"]'));
+  assert.equal(page.document.querySelector('#entry-add-panel .tag-box'), null);
+});
+
+test('four tags disable Add tag, while an empty entry still offers it', async () => {
+  const full = await catalog(['Robotics', 'Physics', 'AI', 'Art']);
+  assert.equal(full.add().disabled, true);
+  full.rows()[0].querySelector('button[aria-label="Remove Art"]').click();
+  await full.settle();
+  assert.equal(full.add().disabled, false);
+  await full.select('Art');
+  assert.equal(full.add().disabled, true);
+
+  const empty = await catalog([]);
+  assert.ok(empty.add());
+  assert.equal(empty.add().disabled, false);
+  await empty.select('Music');
+  assert.deepEqual(JSON.parse(empty.requests.find(request => request.path === '/api/me/subjects').body),
+    { subjects: ['Music'], revision: 7 });
+});
+
+test('other members keep subject filters and never receive tag editing controls', async () => {
+  const page = await catalog();
+  const other = page.rows()[1];
+  assert.equal(other.querySelector('[aria-label="Add tag"], [aria-label^="Remove "]'), null);
+  const filter = other.querySelector('.tags button.subject');
+  assert.equal(filter.textContent, 'Music');
+  filter.click();
+  await page.settle();
+  const latest = page.requests.filter(request => request.path === '/api/directory').at(-1);
+  assert.equal(new URLSearchParams(latest.headers['X-Catalog-Query']).get('s'), 'Music');
+  assert.equal(page.requests.some(request => request.path === '/api/me/subjects'), false);
+});
+
+test('a tag edit preserves a contact detail being drafted on the same entry', async () => {
+  const page = await catalog();
+  const button = text => [...page.rows()[0].querySelectorAll('button')].find(item => item.textContent === text);
+  button('Add').click();
+  button('Links or contact details').click();
+  const field = () => page.rows()[0].querySelector('input[aria-label="Address or contact detail"]');
+  field().value = 'one@example.test';
+  field().dispatchEvent(new page.document.defaultView.Event('input'));
+  await page.select('AI');
+  assert.ok(page.rows()[0].querySelector('button[aria-label="Remove AI"]'));
+  assert.equal(field().value, 'one@example.test');
+});

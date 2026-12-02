@@ -115,7 +115,17 @@
   .pop button { margin: 0 9px; color: var(--paper); font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .pop button:only-child { margin: 0; }
   .pop button:hover { color: var(--on-mark); }
-  .tags { display: flex; flex-direction: column; align-items: flex-start; margin-top: 12px; font-size: 14px; line-height: 1.45; }
+  .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; font-size: 14px; line-height: 1.45; }
+  #member-tags { min-width: 0; margin: 0 0 8px; padding: 0; border: 0; gap: 4px; }
+  .tag-pair, .tag-add { display: inline-flex; align-items: center; border: 1px solid var(--quiet); border-radius: 4px; }
+  .tag-pair { max-width: 100%; }
+  .tag-pair .subject { margin: 0; padding: 2px 0 2px 6px; overflow-wrap: anywhere; }
+  .tag-remove, .tag-add { min-width: 26px; min-height: 26px; font-size: 18px; line-height: 1; }
+  .tag-add { position: relative; justify-content: center; }
+  .tag-add select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .tag-add:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .tag-add:has(select:disabled) { opacity: .5; }
+  .tag-add select:disabled { cursor: default; }
 
   .intro { max-width: 66ch; margin: 2px 0 0; font-size: 17px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
   .more { font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -175,8 +185,9 @@
     .status { margin-top: 12px; }
     .tools { flex: 1 0 100%; margin-top: 10px; }
     .entry, #empty { padding-bottom: 32px; }
-    .facts, .tags { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
+    .facts { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
     .tags { margin-top: 4px; }
+    #member-tags { margin: 6px 0 0; }
     .intro { margin-top: 12px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
@@ -255,7 +266,9 @@ import { commentThread } from '/catalog-client.js';
   var open = new Set();      // intros currently shown in full
   var latest = 0;            // only the newest request is allowed to draw
   var draftUpdate = null;
-  var addMode = '';          // closed, choosing an action, writing an update, editing links or choosing tags
+  var contactDraft = null;   // the directory may refresh while the links form is open
+  var addMode = '';          // closed, choosing an action, writing an update or editing links
+  var savingTags = false;
   var tagNotice = '';        // explains a rejected change of tags after the latest entry is reloaded
   var editNotice = '';       // explains a rejected edit after the latest entry is reloaded
   var loadingMore = false;   // a further page of the list is on its way
@@ -396,6 +409,86 @@ import { commentThread } from '/catalog-client.js';
       update();
     });
     return button;
+  }
+
+  function memberTags(person) {
+    var row = el('fieldset', 'tags');
+    row.id = 'member-tags';
+    row.setAttribute('aria-label', 'Your tags');
+    row.disabled = savingTags;
+    var chosen = person.subjects;
+    chosen.forEach(function (subject) {
+      var pair = el('span', 'tag-pair');
+      var remove = el('button', 'tag-remove', '×');
+      remove.type = 'button';
+      remove.title = 'Remove ' + subject;
+      remove.setAttribute('aria-label', remove.title);
+      remove.addEventListener('click', function () {
+        save(chosen.filter(function (name) { return name !== subject; }));
+      });
+      pair.append(subjectButton(subject), remove);
+      row.append(pair);
+    });
+
+    // The native picker covers the plus so one click or tap opens the available tags.
+    var add = el('span', 'tag-add');
+    var plus = el('span', '', '+');
+    plus.setAttribute('aria-hidden', 'true');
+    var pick = el('select');
+    var full = chosen.length >= 4;
+    add.title = full ? 'Remove a tag to add another (4 maximum)' : 'Add tag';
+    pick.setAttribute('aria-label', 'Add tag');
+    pick.disabled = full;
+    var placeholder = el('option', '', 'Add tag');
+    placeholder.value = '';
+    placeholder.selected = placeholder.disabled = true;
+    pick.append(placeholder);
+    view.subjectChoices.slice().sort(function (a, b) { return a.localeCompare(b); }).forEach(function (name) {
+      if (chosen.indexOf(name) !== -1) return;
+      var option = el('option', '', name);
+      option.value = name;
+      pick.append(option);
+    });
+    pick.addEventListener('change', function () {
+      var name = pick.value;
+      pick.selectedIndex = 0;
+      if (name) save(chosen.concat([name]));
+    });
+    add.append(plus, pick);
+    row.append(add);
+    return row;
+
+    async function save(next) {
+      if (savingTags) return;
+      savingTags = row.disabled = true;
+      tagNotice = '';
+      try {
+        var response = await send('/api/me/subjects', { subjects: next, revision: person.subjectRevision || 0 });
+        if (response.status === 401) { location.reload(); return; }
+        if (!response.ok) {
+          var reply = await response.json().catch(function () { return {}; });
+          tagNotice = response.status === 429 ? 'Too many changes. Try again in a minute.'
+            : reply.message || (response.status === 409 ? 'Your tags changed in another tab.' : 'Couldn’t save your tags. Try again.');
+          if (response.status !== 409) return;
+        }
+        // A change can also affect which entries match the active filter and its count.
+        await load(true);
+      } catch (error) {
+        tagNotice = 'Couldn’t save your tags. Check your connection and try again.';
+      } finally {
+        savingTags = false;
+        var current = $('member-tags');
+        if (current) {
+          current.disabled = false;
+          var notice = $('tag-notice');
+          notice.textContent = tagNotice;
+          notice.hidden = !tagNotice;
+          if (document.activeElement === document.body) {
+            (current.querySelector('select:not(:disabled)') || current.querySelector('.tag-remove')).focus({ preventScroll: true });
+          }
+        }
+      }
+    }
   }
 
   function outsideLink(label, url) {
@@ -564,7 +657,8 @@ import { commentThread } from '/catalog-client.js';
     fact('location', person.location ? highlight(person.location, terms) : null);
     if (facts.childNodes.length) side.append(facts);
 
-    if (person.subjects.length) {
+    var editableTags = person.you && view.canEdit && view.subjectChoices;
+    if (!editableTags && person.subjects.length) {
       var tags = el('div', 'tags');
       person.subjects.forEach(function (subject) { tags.append(subjectButton(subject)); });
       side.append(tags);
@@ -577,18 +671,24 @@ import { commentThread } from '/catalog-client.js';
     var links = el('div', 'links');
     var mine = el('div', 'mine');
     var composer = el('div', 'mine');
-    var tagBox = el('div', 'mine tag-box');
+    if (editableTags) {
+      var notice = el('p', 'mine-error', tagNotice);
+      notice.id = 'tag-notice';
+      notice.setAttribute('role', 'alert');
+      notice.hidden = !tagNotice;
+      main.append(memberTags(person), notice);
+    }
     main.append(intro, links);
     li.append(side, main);
 
     var addButton, panel, choices;
     function showAdd(mode) {
       addMode = mode;
+      if (mode !== 'links') contactDraft = null;
       panel.hidden = !mode;
       choices.hidden = mode !== 'choose';
       composer.hidden = mode !== 'update';
       mine.hidden = mode !== 'links';
-      tagBox.hidden = mode !== 'tags';
       addButton.setAttribute('aria-expanded', String(Boolean(mode)));
     }
     if (person.you && view.canEdit) {
@@ -600,11 +700,9 @@ import { commentThread } from '/catalog-client.js';
       choices = el('div', 'mine add-choices');
       var write = el('button', '', 'Update');
       var manage = el('button', '', 'Links or contact details');
-      var retag = el('button', '', 'Tags');
-      write.type = manage.type = retag.type = 'button';
+      write.type = manage.type = 'button';
       choices.append(write, manage);
-      if (view.subjectChoices) choices.append(retag);
-      panel.append(choices, composer, mine, tagBox);
+      panel.append(choices, composer, mine);
       main.append(panel);
       addButton.addEventListener('click', function () {
         showAdd(panel.hidden ? 'choose' : '');
@@ -632,97 +730,6 @@ import { commentThread } from '/catalog-client.js';
         if (!mine.childElementCount) paintMine();
         mine.querySelector('select').focus();
       });
-      retag.addEventListener('click', function () {
-        showAdd('tags');
-        paintTags();
-        (tagBox.querySelector('select') || tagBox.querySelector('button')).focus();
-      });
-    }
-
-    // On your own entry only: the subject tags it is filed under. The catalog gives an entry its
-    // first tags; once you change them they are yours, and later catalog updates leave them alone.
-    function paintTags(message) {
-      if (!addButton || addMode !== 'tags' || !view.subjectChoices) return;
-      tagBox.textContent = '';
-      var chosen = person.subjects.slice();
-      var limit = 4;
-      tagBox.append(el('p', 'mine-note', person.subjectRevision
-        ? 'These are the tags you chose. Catalog updates leave them as they are. Up to ' + limit + '.'
-        : 'These tags were chosen for you from your introduction. Change them and they become yours: catalog updates won’t change them again. Up to ' + limit + '.'));
-
-      function save(next) {
-        addButton.disabled = true;
-        tagBox.querySelectorAll('button, select').forEach(function (control) { control.disabled = true; });
-        send('/api/me/subjects', { subjects: next, revision: person.subjectRevision || 0 }).then(function (response) {
-          if (response.status === 401) { location.reload(); return null; }
-          return response.json().catch(function () { return {}; }).then(function (reply) {
-            if (!response.ok && response.status !== 409) {
-              paintTags(response.status === 429 ? 'Too many changes in a short time. Try again in a minute.'
-                : reply.message || 'That could not be saved. Try again.');
-              return;
-            }
-            // Saved, or changed in another tab: either way the catalog has a new version. Reload it,
-            // with this box still open, and say why if the change did not go through.
-            tagNotice = response.ok ? '' : reply.message || 'Your tags changed in another tab. The latest version has been reloaded.';
-            return load(true).then(function () {
-              var again = document.querySelector('#entry-add-panel .tag-box select') || document.querySelector('#entry-add-panel .tag-list button');
-              if (again) again.focus({ preventScroll: true });
-            });
-          });
-        }).catch(function () { paintTags('That could not be saved. Check your connection and try again.'); })
-          .finally(function () { if (addButton) addButton.disabled = false; });
-      }
-
-      var list = el('ul', 'tag-list');
-      chosen.forEach(function (subject) {
-        var item = el('li');
-        var remove = el('button', '', 'Remove');
-        remove.type = 'button';
-        remove.setAttribute('aria-label', 'Remove the tag ' + subject);
-        remove.addEventListener('click', function () {
-          save(chosen.filter(function (name) { return name !== subject; }));
-        });
-        item.append(document.createTextNode(subject), remove);
-        list.append(item);
-      });
-      if (chosen.length) tagBox.append(list);
-      else tagBox.append(el('p', 'mine-note', 'Your entry has no tags, so no subject filter finds it.'));
-
-      var form = el('form');
-      var done = el('button', '', 'Done');
-      done.type = 'button';
-      done.addEventListener('click', function () {
-        tagBox.replaceChildren();
-        tagNotice = '';
-        showAdd('');
-        addButton.focus({ preventScroll: true });
-      });
-      if (chosen.length < limit) {
-        var pick = el('select');
-        pick.setAttribute('aria-label', 'Tag to add');
-        view.subjectChoices.slice().sort(function (a, b) { return a.localeCompare(b); }).forEach(function (name) {
-          if (chosen.indexOf(name) !== -1) return;
-          var option = el('option', '', name);
-          option.value = name;
-          pick.append(option);
-        });
-        var add = el('button', '', 'Add tag');
-        add.type = 'submit';
-        form.append(pick, add, done);
-        form.addEventListener('submit', function (e) {
-          e.preventDefault();
-          if (pick.value) save(chosen.concat([pick.value]));
-        });
-      } else {
-        form.append(el('span', 'mine-note', 'Remove one to add another.'), done);
-      }
-      tagBox.append(form);
-
-      if (message || tagNotice) {
-        var problem = el('p', 'mine-error', message || tagNotice);
-        problem.setAttribute('role', 'alert');
-        tagBox.append(problem);
-      }
     }
 
     // On your own entry only: add or remove links and contact details beyond what your intro had.
@@ -755,6 +762,7 @@ import { commentThread } from '/catalog-client.js';
               return;
             }
             editNotice = '';
+            contactDraft = null;
             person.added = reply.added;
             person.hide = reply.hide || person.hide;
             person.editRevision = reply.editRevision;
@@ -816,7 +824,14 @@ import { commentThread } from '/catalog-client.js';
       function hint() {
         value.placeholder = kind.value === 'Link' ? 'https://…' : kind.value === 'Email' ? 'you@example.com' : kind.value === 'Phone' ? 'Number' : '@handle';
       }
-      kind.addEventListener('change', hint);
+      function rememberContact() { contactDraft = { kind: kind.value, value: value.value }; }
+      if (contactDraft) {
+        var previousKind = Array.from(kind.options).find(function (option) { return option.value === contactDraft.kind; });
+        if (previousKind) previousKind.selected = true;
+        value.value = contactDraft.value;
+      }
+      kind.addEventListener('change', function () { hint(); rememberContact(); });
+      value.addEventListener('input', rememberContact);
       hint();
       var submit = el('button', '', 'Save');
       submit.type = 'submit';
@@ -986,7 +1001,6 @@ import { commentThread } from '/catalog-client.js';
       var next = focus === 'more' ? intro.querySelector('.more') : focus === 'links' ? links.querySelector('a[href^="mailto:"]') : null;
       if (next) next.focus({ preventScroll: true });
       paintMine();
-      paintTags();
       paintComposer();
     }
     paint();
