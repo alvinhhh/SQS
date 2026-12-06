@@ -58,7 +58,7 @@ if (args[1] === 'd1') {
   if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'bookmarks'},{name:'launch_coauthors'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'bookmarks'},{name:'launch_coauthors'},{name:'starter_hidden'},{name:'guest_sharing'},{name:'guest_cosigns'},{name:'guest_reachouts'},{name:'opening_interest'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -250,7 +250,68 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM bookmarks WHERE kind = 'launch' AND target_id IN/);
     assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'launch' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_launches WHERE member_id = '1'\)/);
     assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips.*removed from D1/);
+    // Starter, guests and the guest board.
+    for (const table of ['starter_hidden', 'guest_sharing', 'guest_cosigns', 'guest_reachouts', 'opening_interest']) {
+      assert.match(queries, new RegExp(`DELETE FROM ${table} WHERE member_id = '1'`));
+      assert.match(queries, new RegExp(`SELECT COUNT\\(\\*\\) AS remaining FROM ${table} WHERE member_id = '1'`));
+    }
+    assert.match(queries, /UPDATE guests SET nominated_by = NULL WHERE nominated_by = '1'/);
+    assert.match(queries, /UPDATE guests SET approved_by = NULL WHERE approved_by = '1'/);
+    assert.doesNotMatch(queries, /approved_by = ''|nominated_by = ''/);
+    assert.match(queries, /DELETE FROM guests WHERE id IN \(SELECT id FROM guests WHERE NOT EXISTS/);
+    assert.match(queries, /DELETE FROM reports WHERE kind = 'guest-reachout' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM guest_reachouts WHERE member_id = '1'\)/);
+    assert.match(result.stdout, /hidden starter checklist, what they show guests, their guest cosigns/);
+    // Cloudflare D1 allows at most 5 SELECT terms in a compound query.
+    for (const line of queries.split('\n').filter((sql) => sql.includes('UNION ALL'))) {
+      assert.ok(line.split('UNION ALL').length - 1 <= 4, line);
+    }
   } finally { box.cleanup(); }
+});
+
+test('erasure covers the starter checklist, guests and the guest board, and never leaves an approval standing', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  box.state({ directory: JSON.stringify(DIRECTORY) });
+  const file = join(box.root, 'test.sqlite');
+  const sql = new DatabaseSync(file);
+  t.after(() => sql.close());
+  await ensureCatalog(d1Adapter(sql));
+  sql.exec(`
+    INSERT INTO starter_hidden VALUES ('1', 1), ('2', 1);
+    INSERT INTO guest_sharing VALUES ('1', '["page","reach"]', 1, 1), ('2', '["page"]', 0, 1);
+    -- Guest 1: nominated and approved by the departing member, cosigned by them and by 2. It stays, without their name.
+    INSERT INTO guests (id, nominated_by, request_id, name, kind, looking, created, approved_by, token_hash, token_created, token_version)
+      VALUES (1, '1', 'a', 'Kept Guest', 'investor', 'x', 1, '1', 'hash', 1, 3);
+    -- Guest 2: cosigned only by the departing member. It goes, with everything it wrote.
+    INSERT INTO guests (id, nominated_by, request_id, name, kind, looking, created) VALUES (2, '1', 'b', 'Gone Guest', 'mentor', 'x', 1);
+    INSERT INTO guest_cosigns VALUES (1, '1', 1), (1, '2', 1), (2, '1', 1);
+    INSERT INTO guest_reachouts (id, guest_id, member_id, request_id, body, created) VALUES (1, 1, '1', 'r1', 'to one', 1), (2, 1, '2', 'r2', 'to two', 1), (3, 2, '3', 'r3', 'from gone', 1);
+    INSERT INTO guest_openings (id, guest_id, request_id, kind, title, body, created) VALUES (1, 1, 'o1', 'role', 'kept', 'x', 1), (2, 2, 'o2', 'role', 'gone', 'x', 1);
+    INSERT INTO opening_interest VALUES (1, '1', 'mine', 1), (1, '2', 'theirs', 1), (2, '3', 'on gone', 1);
+    INSERT INTO reports (kind, target_id, reporter_id, reason, created) VALUES ('guest-reachout', '1', '3', 'spam', 1), ('guest-opening', '2', '3', 'spam', 1), ('guest-opening', '1', '3', 'spam', 1);
+    INSERT INTO moderation_hides (kind, target_id, hidden_by, created) VALUES ('guest-opening', '2', '3', 1);
+  `);
+  const result = box.run(FORGET, ['1'], { REAL_SQLITE: file });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const all = (query) => sql.prepare(query).all().map((row) => ({ ...row }));
+  assert.deepEqual(all('SELECT member_id FROM starter_hidden'), [{ member_id: '2' }]);
+  assert.deepEqual(all('SELECT member_id FROM guest_sharing'), [{ member_id: '2' }]);
+  const kept = all('SELECT id, nominated_by, approved_by, token_hash, token_version FROM guests');
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].id, 1);
+  // NULL, never '': an erased approval must not count as one.
+  assert.equal(kept[0].nominated_by, null);
+  assert.equal(kept[0].approved_by, null);
+  assert.equal(all("SELECT COUNT(*) AS n FROM guests WHERE approved_by IS NOT NULL")[0].n, 0);
+  // Every session the guest held is ended.
+  assert.equal(kept[0].token_hash, null);
+  assert.ok(kept[0].token_version > 3);
+  assert.deepEqual(all('SELECT guest_id, member_id FROM guest_cosigns'), [{ guest_id: 1, member_id: '2' }]);
+  assert.deepEqual(all('SELECT id FROM guest_reachouts ORDER BY id'), [{ id: 2 }]);
+  assert.deepEqual(all('SELECT id FROM guest_openings'), [{ id: 1 }]);
+  assert.deepEqual(all('SELECT opening_id, member_id FROM opening_interest'), [{ opening_id: 1, member_id: '2' }]);
+  assert.deepEqual(all('SELECT kind, target_id FROM reports'), [{ kind: 'guest-opening', target_id: '1' }]);
+  assert.equal(all('SELECT COUNT(*) AS n FROM moderation_hides')[0].n, 0);
 });
 
 test('erasure removes moderation records for every discussion under the departing member’s posts', async t => {

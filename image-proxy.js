@@ -121,18 +121,74 @@ function pictureResponse({ type, bytes }, cacheControl) {
 // Answers GET /img/<period>/<signature>/<address>. `limit` is asked only when the picture has to
 // be fetched; it returns false when the reader has fetched too many in the last minute.
 export async function serveImage(request, secret, { limit, ctx, now = Date.now() } = {}) {
-  const url = new URL(request.url);
-  const address = await requestedAddress(url.pathname, secret, now);
+  const address = await requestedAddress(new URL(request.url).pathname, secret, now);
   if (!address) return refused(404);
+  return servePicture(request, address, { limit, ctx });
+}
+
+// ---------- pictures for guests ----------
+//
+// Guests never get /img/ addresses: those prove only that a page once held the picture. A guest's
+// address (/gimg/) is signed over who the picture belongs to and what it is part of, so the
+// server can check, on every request, that the member still shows that to guests.
+
+const guestKeys = new Map();
+function guestSigningKey(secret) {
+  if (!guestKeys.has(secret)) {
+    guestKeys.set(secret, crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']));
+  }
+  return guestKeys.get(secret);
+}
+const guestSigned = (period, payload) => new TextEncoder().encode('gimg:' + period + '\n' + payload);
+export const GUEST_IMAGE_KINDS = ['page', 'launches'];
+
+export async function pictureRef(address, secret) {
+  const sig = await crypto.subtle.sign('HMAC', await guestSigningKey(secret), new TextEncoder().encode('gimg-ref:' + String(address || '')));
+  return Array.from(new Uint8Array(sig), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// `owner` is the member's guest key (guests.js), never their Discord ID; `kind` is 'page' or
+// 'launches'; `item` the launch's number. Only a keyed HMAC `ref` of the upstream URL is carried
+// in the path, so upstream image addresses are never disclosed or verifiable by external guests.
+export async function guestImagePath(address, { owner, kind, item = null }, secret, now = Date.now()) {
+  const period = Math.floor(now / WEEK);
+  const ref = await pictureRef(address, secret);
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify({ ref, owner, kind, ...(item !== null ? { item } : {}) })));
+  const signature = await crypto.subtle.sign('HMAC', await guestSigningKey(secret), guestSigned(period, payload));
+  return '/gimg/' + period + '/' + toBase64Url(new Uint8Array(signature)) + '/' + payload;
+}
+
+// What a /gimg/ address was signed for, { ref, owner, kind, item? }, or null.
+export async function guestImageRequest(pathname, secret, now = Date.now()) {
+  const match = /^\/gimg\/(\d{1,6})\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]{1,4000})$/.exec(pathname);
+  if (!match) return null;
+  const period = Number(match[1]);
+  const current = Math.floor(now / WEEK);
+  if (period !== current && period !== current - 1) return null;
+  try {
+    const valid = await crypto.subtle.verify('HMAC', await guestSigningKey(secret), fromBase64Url(match[2]), guestSigned(period, match[3]));
+    if (!valid) return null;
+    const signed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(match[3])));
+    if (!signed || !/^[0-9a-f]{64}$/.test(String(signed.ref || '')) || typeof signed.owner !== 'string' || !GUEST_IMAGE_KINDS.includes(signed.kind)) return null;
+    if (signed.kind === 'launches' && !(Number.isSafeInteger(signed.item) && signed.item > 0)) return null;
+    return signed;
+  } catch {
+    return null;
+  }
+}
+
+// Fetches (or finds at the edge) the picture at `address` and answers with it.
+export async function servePicture(request, address, { limit, ctx, cacheControl = 'private, max-age=86400' } = {}) {
+  const url = new URL(request.url);
 
   // One copy is kept at Cloudflare's edge for a day so a popular page is not fetched again for
   // every reader. The copy is filed under the picture's own address, not the signed one.
   const store = typeof caches !== 'undefined' && caches.default ? caches.default : null;
-  const cacheKey = new Request(url.origin + '/img-cache/' + url.pathname.split('/').at(-1));
+  const cacheKey = new Request(url.origin + '/img-cache/' + toBase64Url(new TextEncoder().encode(address)));
   if (store) {
     try {
       const kept = await store.match(cacheKey);
-      if (kept) return pictureResponse({ type: kept.headers.get('Content-Type'), bytes: await kept.arrayBuffer() }, 'private, max-age=86400');
+      if (kept) return pictureResponse({ type: kept.headers.get('Content-Type'), bytes: await kept.arrayBuffer() }, cacheControl);
     } catch { /* the edge copy is a convenience: fetch instead */ }
   }
   if (limit && !(await limit())) return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
@@ -144,5 +200,5 @@ export async function serveImage(request, secret, { limit, ctx, now = Date.now()
     const keeping = store.put(cacheKey, pictureResponse(picture, 'public, max-age=86400')).catch(() => {});
     if (ctx && ctx.waitUntil) ctx.waitUntil(keeping);
   }
-  return pictureResponse(picture, 'private, max-age=86400');
+  return pictureResponse(picture, cacheControl);
 }

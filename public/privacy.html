@@ -85,7 +85,7 @@
     <div class="main">
       <ul>
         <li>SQS Catalog is a members-only copy of the server’s introductions channel. I run it: Alvin, alvinhuanggg on Discord.</li>
-        <li>If you posted an introduction, you have an entry, and members who hold the Sidequester role can read it.</li>
+        <li>If you posted an introduction, you have an entry, and members who hold the Sidequester or Rogue role can read it.</li>
         <li>Every entry is compared with every other entry by an outside service, Jev, to work out who is likely to work well together.</li>
         <li>To have everything about you removed, email <a class="email" href="mailto:alvin@aurova.io">alvin@aurova.io</a>.</li>
       </ul>
@@ -121,7 +121,7 @@
     <div class="side"><h2>Who can see it</h2></div>
     <div class="main">
       <ul>
-        <li>Only people who sign in with a Discord account that is in the server and holds the Sidequester role.</li>
+        <li>Only people who sign in with a Discord account that is in the server and holds the Sidequester or Rogue role can read the full catalog. Outside guests nominated by a member and approved by a moderator or Academy staff member can view only the specific pages, launches, or asks that members explicitly opt in to share (see External guests).</li>
         <li>A signed-in member can read every entry: name, username, age and location (unless you have removed them), subjects, the introduction, links, the link back to your original message, and an “Add friend on Discord” link that opens your Discord profile. Your contact details are shown when a member asks for them on your entry.</li>
         <li>Your Discord profile picture is shown beside your name, if you have an entry and have signed in at least once. Members’ browsers ask this site for it, and the site fetches it from Discord with nothing about the reader attached, so Discord does not learn who is looking. Its address on the page contains your page key and the picture’s code, not your Discord ID. Members without a picture are shown with their initials.</li>
         <li>Some people have a short role label beside their name, as on a forum. Alvin (Creator) and JB (Contributor) built the catalog and moderate it. Founders and staff of the Horowitz Andreessen Academy are labelled as the Academy team and listed apart from SQS members, above the directory. These roles are configured in the site’s private Cloudflare Worker secret (<code>CATALOG_ROLES</code>) by Discord ID, not committed in public source code.</li>
@@ -163,7 +163,7 @@
   <section class="row">
     <div class="side"><h2>Notifications</h2></div>
     <div class="main">
-      <p>The site has no inbox and sends no notifications or digests: no emails, no push notifications and no Discord messages. You see what happened by opening the pages themselves.</p>
+      <p>The site sends no notifications or digests: no emails, no push notifications and no Discord messages. You see what happened by opening the pages themselves.</p>
       <h3>Scheduled upkeep</h3>
       <p>Once an hour the site deletes signed-out session records that have expired, clears a Local “Now” status (what you are building and what you are looking for, not your city) that has not been changed in 30 days, and deletes trips 30 days after they end. Until then, a trip that has ended is shown only to you, so you can delete it yourself.</p>
     </div>
@@ -174,7 +174,7 @@
     <div class="main">
       <p>Sign-in goes through Discord. I ask Discord for one permission, to read your membership of the servers you are in, and use it once, for this one server. From Discord’s answer I use your user ID, your username, whether you have finished joining, and your roles. The answer also carries other member details, such as your nickname and avatar. If you have an entry, I keep one of them: the short code (a “hash”) that names your Discord profile picture, the same picture anyone in the server already sees. It is stored in Cloudflare’s database under your Discord ID with the date it was last seen, and replaced or deleted each time you sign in, so a new picture or a return to Discord’s default picture shows within a day of your next sign-in. The picture itself is not copied or stored. I do not use or keep your nickname or the other details. The access Discord grants is thrown away as soon as that check is done.</p>
       <p>What is kept is a cookie in your own browser. It holds your Discord ID and username, a random session ID, which server and role were checked, and when it runs out, and it is signed so it cannot be altered. It lasts 24 hours. After that you sign in again and the check is repeated, so leaving the server or losing the role ends your access within a day. When you sign out, the random session ID and its expiry are kept in Cloudflare’s database, so a copy of that cookie cannot keep working. The record is no longer checked after the cookie’s expiry and expired records are removed during later sign-outs and by the hourly upkeep. It is not stored with your Discord ID.</p>
-      <p>Other than updating your Discord avatar hash and its last-seen date when you sign in with a custom avatar, the site keeps no log of who signed in, what you searched for or whose entries you opened. There is one exception: if an account asks for data faster than an approximate limit allows, its Discord ID is written to a log line, which Cloudflare keeps for up to 7 days.</p>
+      <p>Other than updating your Discord avatar hash and its last-seen date when you sign in with a custom avatar (and recording an hourly last-seen timestamp on admitted external guests for their cosigners and moderators), the site keeps no log of who signed in, what you searched for or whose entries you opened. There is one exception: if an account asks for data faster than an approximate limit allows, its Discord ID is written to a log line, which Cloudflare keeps for up to 7 days.</p>
       <p>Your browser also remembers whether you chose light or dark. There are no analytics, adverts or trackers. Cloudflare, which hosts the site, handles your IP address and browser details in order to deliver the pages, as any web host does; I do not store them.</p>
     </div>
   </section>
@@ -249,6 +249,17 @@
     </div>
   </section>
 
+  <section class="row">
+    <div class="side"><h2>External guests</h2></div>
+    <div class="main"><p>Outside guests must be nominated by a member and approved by a moderator or Academy staff member before they can sign in, even if multiple members cosign them. They sign in with single-use links that expire after seven days. A replacement link, logout, suspension, unapproval, or loss of all cosigns ends previous sessions immediately. For each guest, the site stores their name, firm, kind, looking-for note, optional website, cosigners, approval/suspension state, hashed sign-in token, and an hourly last-seen time visible to cosigners and moderators. A separate guest cookie grants access only to the guest portal, and guests see their cosigners’ names.</p>
+    <p>Guest sharing starts off and is always overridden by the “Only you” page switch. Choose whether to share your page and projects, launches or asks; guests see your catalog display name (never your Discord handle) and subject tags on shared items. Age is off by default and requires a separate opt-in (and always obeys permanent age removal). Guests see opaque member keys and opaque keyed image paths served with no browser caching; the portal omits Discord handles, avatars and member comments. Your own words, images and links can still identify you.</p>
+    <p>Allowing reach-outs requires sharing your page. You can decline, block, or report a request (reported reach-outs and openings are shown to moderators), or accept and send a private reply that you can retract at any time. Sending an interest note on a guest board opening shows your name and note to that guest even if guest sharing is off; you can withdraw your note at any time, even after the opening closes. Because a guest’s nominator or a moderator can issue a replacement sign-in link (logged in the moderation log and immediately signing out the prior session), treat guest replies and board notes accordingly. Withdrawal cannot erase copies someone already saved.</p>
+    <p>Full catalog removal erases your guest-sharing settings, cosigns, reach-outs, replies, board notes, and any guest left with no cosigners.</p></div>
+  </section>
+  <section class="row">
+    <div class="side"><h2>Starter checklist</h2></div>
+    <div class="main"><p>The feed shows your progress from existing catalog activity. Hiding the checklist saves that choice. Full catalog removal erases your starter data.</p></div>
+  </section>
   <section class="row">
     <div class="side"><h2>Changes to this page</h2></div>
     <div class="main">

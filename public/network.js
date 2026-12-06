@@ -34,7 +34,7 @@ let shown = null;     // replaced on every route/refresh so stale responses are 
 let loading = null;
 let activeTab = 'network';
 let canWrite = false;
-let pendingInbox = 0;
+let pendingIntros = 0;
 let flash = '';
 let contactPrefill = null;
 
@@ -81,12 +81,14 @@ function setHeading(title, lede = '') {
   document.title = (title === 'Networking' ? 'Networking' : title + ' · Networking') + ' · SQS Catalog';
 }
 
-function updateInboxTab(count) {
-  pendingInbox = Math.max(0, Number(count) || 0);
+function updateSectionCounts(data) {
+  const count = data.pendingIntroCount ?? data.incoming?.filter(item => item.status === 'pending').length;
+  byId('tab-guests').textContent = data.pendingGuestCount > 0 ? 'Guests (' + data.pendingGuestCount + ')' : 'Guests';
+  pendingIntros = Math.max(0, Number(count) || 0);
   const tab = byId('tab-requests');
-  tab.classList.toggle('has-pending', pendingInbox > 0);
-  if (pendingInbox > 0) {
-    tab.replaceChildren('Intros ', element('span', 'pending-count', '(' + pendingInbox + ')'));
+  tab.classList.toggle('has-pending', pendingIntros > 0);
+  if (pendingIntros > 0) {
+    tab.replaceChildren('Intros ', element('span', 'pending-count', '(' + pendingIntros + ')'));
   } else {
     tab.textContent = 'Intros';
   }
@@ -605,7 +607,7 @@ async function loadNetwork(current, signal) {
   const contacts = onPaths(data.contacts || [], state.paths);
 
   canWrite = Boolean(data.mine);
-  updateInboxTab(data.pendingInboxCount);
+  updateSectionCounts(data);
   setHeading('Networking', LEDE);
   renderControls('network', data.categories);
   byId('only-you').hidden = !data.onlyYou;
@@ -822,7 +824,7 @@ async function loadWishlist(current, signal) {
   if (shown !== current) return;
 
   canWrite = Boolean(data.mine);
-  updateInboxTab(data.pendingInboxCount);
+  updateSectionCounts(data);
   setHeading('Networking', LEDE);
   renderControls('wishlist', data.categories);
 
@@ -839,7 +841,7 @@ async function loadWishlist(current, signal) {
   showView('wishlist-view', 'wishlist');
 }
 
-// ---------- View 3: Private Intros Inbox (#requests) ----------
+// ---------- View 3: Private Intros (#requests) ----------
 
 // Copies "@handle" for pasting into Discord's search, and says so in place.
 function copyHandle(discord) {
@@ -965,7 +967,7 @@ async function loadRequests(current, signal) {
   if (shown !== current) return;
 
   canWrite = Boolean(data.canWrite);
-  updateInboxTab(data.pendingInboxCount);
+  updateSectionCounts(data);
   setHeading('Networking', LEDE);
 
   const body = byId('requests-body');
@@ -989,7 +991,7 @@ async function ensureWriteAccess(current, signal) {
   const data = await requestJSON('/api/network', { signal });
   if (shown !== current) return false;
   canWrite = Boolean(data.mine);
-  updateInboxTab(data.pendingInboxCount);
+  updateSectionCounts(data);
   if (!canWrite) throw new Error('You need a catalog entry of your own to add to the network.');
   return true;
 }

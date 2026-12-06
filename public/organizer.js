@@ -5,6 +5,7 @@ const notice = (message) => showMessage(byId('notice'), message);
 wireChrome(byId('theme'), byId('logout'), notice);
 
 const KIND_LABELS = {
+  'guest-reachout': 'Guest reach-out', 'guest-opening': 'Guest opening', guest: 'Guest',
   launch: 'Launch', 'launch-update': 'Launch update', update: 'Progress update', ask: 'Ask or offer',
   comment: 'Comment', 'ask-comment': 'Comment on an ask', page: 'README', vouch: 'Vouch',
 };
@@ -13,7 +14,7 @@ const REASON_LABELS = {
 };
 const SERIES = [['launches', 'Launches'], ['launchUpdates', 'Launch updates'], ['progressUpdates', 'Progress updates'], ['asks', 'Asks'], ['comments', 'Comments']];
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks)$/.test(url) ? url : null);
+const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|guests(?:#[A-Za-z0-9_-]+)?)$/.test(url) ? url : null);
 const title = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 let loaded = 0;
@@ -147,8 +148,9 @@ function paintModeration(result) {
 
   byId('log-section').hidden = false;
   const log = byId('log');
+  const verbs = { approve: 'approved', unapprove: 'unapproved', suspend: 'suspended', unsuspend: 'unsuspended', remove: 'removed', link: 'made a sign-in link for', hide: 'hid', restore: 'showed again', dismiss: 'dismissed reports on' };
   log.replaceChildren(...result.log.map((entry) => element('li', '', when.format(entry.created) + ' · ' + entry.actor + ' '
-    + { hide: 'hid', restore: 'showed again', dismiss: 'dismissed reports on' }[entry.action] + ' a ' + (KIND_LABELS[entry.kind] || entry.kind).toLowerCase()
+    + (verbs[entry.action] || entry.action) + ' a ' + (KIND_LABELS[entry.kind] || entry.kind).toLowerCase()
     + (entry.note ? ': “' + entry.note + '”' : ''))));
   if (!result.log.length) log.append(element('li', 'empty', 'No actions yet.'));
 }

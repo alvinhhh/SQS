@@ -230,7 +230,7 @@ test('auth, anti-scraping, crawler, and catalog-entry gates guard every network 
 
   const req99 = await f.requests('99');
   assert.equal(req99.status, 200);
-  assert.deepEqual(req99.body, { incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
+  assert.deepEqual(req99.body, { incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
 
   assert.equal((await f.addContact({}, '99')).status, 403);
   assert.equal((await f.editContact(1, { name: 'X', revision: 1 }, '99')).status, 403);

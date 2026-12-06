@@ -128,7 +128,7 @@ export function setBusy(form, busy) {
 // The pages someone can be taken back to after signing in again: a member's page, launches, The
 // Sidequest Times, Local, asks, networking, the feed or the organizer view. login.html and the
 // directory check the same list; test/nav.test.mjs keeps the three in step.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/;
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|guests(?:#(?:board|requests|waiting|new|\d{1,16}))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -338,7 +338,7 @@ export const PRIMARY_LINKS = [
   ['/feed', 'Feed', ['/feed', '/home']],
   ['/launches', 'Launches', ['/launches', '/times', '/sunday']],
   ['/asks', 'Asks', ['/asks']],
-  ['/network', 'Networking', ['/network']],
+  ['/network', 'Networking', ['/network', '/guests']],
 ];
 const FEED_PATHS = ['/feed', '/home'];
 const MY_PAGE = /^\/profile#[0-9a-f]{64}$/;
@@ -506,7 +506,7 @@ const TAGS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquot
   'details', 'summary', 'a', 'img', 'check', 'video']);
 const ALIGNED = ['left', 'center', 'right'];
 // Pictures only ever come from this site's own picture address.
-const PICTURE = /^\/img\/\d{1,6}\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{1,3000}$/;
+const PICTURE = /^\/g?img\/\d{1,6}\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{1,3000}$/;
 const SIZE = /^\d{1,4}%?$/;
 
 // A video in a launch. Nothing is loaded from YouTube or Google Drive until the reader presses

@@ -86,8 +86,14 @@ const SELECT_ASK = `SELECT a.id, a.member_id, a.day, a.created, a.expires, a.kin
   FROM member_asks a LEFT JOIN member_projects p ON p.id = a.project_id AND p.member_id = a.member_id`;
 
 // All visible asks and offers for members currently in the directory.
-export async function asksFeed(db, ownId, members, byline, { kind = '', q = '', state = 'open', mine = false, now = Date.now() } = {}) {
-  const { results } = await db.prepare(`${SELECT_ASK} WHERE ${SHOWN} ORDER BY a.id DESC`).bind(ownId || '').all();
+// `onlyMembers` keeps it to posts by those members in the query itself (guests: only members who
+// share their asks), and `openOnly` to posts still open.
+export async function asksFeed(db, ownId, members, byline, { kind = '', q = '', state = 'open', mine = false, now = Date.now(), onlyMembers = null, openOnly = false } = {}) {
+  const where = [SHOWN];
+  const values = [ownId || ''];
+  if (onlyMembers) { where.push('a.member_id IN (SELECT value FROM json_each(?))'); values.push(JSON.stringify([...onlyMembers])); }
+  if (openOnly) { where.push('a.resolved = 0 AND a.expires > ?'); values.push(now); }
+  const { results } = await db.prepare(`${SELECT_ASK} WHERE ${where.join(' AND ')} ORDER BY a.id DESC`).bind(...values).all();
   const visible = (results || []).map((row) => readAskRow(row, now)).filter((item) => members.has(item.memberId));
 
   const isArchive = state === 'archive';

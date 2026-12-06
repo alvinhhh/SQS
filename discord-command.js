@@ -24,9 +24,10 @@ export async function discordCommand(request, env, readDirectory, database, limi
     return reply('Unknown catalog command.');
   }
   const operator = env.CATALOG_IMPORTER_ID;
+  const requiredRoles = String(env.DISCORD_ROLE_ID || '').split(',').map((id) => id.trim()).filter(Boolean);
   if (!idPattern.test(operator || '') || action.member?.user?.id !== operator
       || action.authorizing_integration_owners?.['1'] !== operator || action.guild_id !== env.DISCORD_GUILD_ID
-      || action.member.pending || (env.DISCORD_ROLE_ID && !action.member.roles?.includes(env.DISCORD_ROLE_ID))) {
+      || action.member.pending || (requiredRoles.length && !requiredRoles.some((roleId) => action.member.roles?.includes(roleId)))) {
     return reply('This command is available to the catalog operator in the SQS server.');
   }
   // Acknowledge before querying storage. Discord gives interactions three seconds.

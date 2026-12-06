@@ -143,6 +143,40 @@ export const catalogSchema = [
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,
+  // Members who hid the starter checklist on Home (see starter.js).
+  'CREATE TABLE IF NOT EXISTS starter_hidden (member_id TEXT PRIMARY KEY, created INTEGER NOT NULL)',
+  // Guests (see guests.js): what each member lets guests see, the guests members nominated, and
+  // who cosigns each one. Only a hash of a guest's single-use sign-in link is kept, with when it
+  // was made (it runs out after seven days). `token_version` ends every session a guest holds when
+  // it changes. `nominated_by` and `approved_by` are cleared to NULL when that member is erased.
+  'CREATE TABLE IF NOT EXISTS guest_sharing (member_id TEXT PRIMARY KEY, shares TEXT NOT NULL, age INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS guests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, nominated_by TEXT, request_id TEXT NOT NULL, name TEXT NOT NULL,
+    firm TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL CHECK (kind IN ('investor', 'angel', 'hiring', 'mentor')),
+    looking TEXT NOT NULL, site TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, approved_by TEXT,
+    suspended INTEGER NOT NULL DEFAULT 0, token_hash TEXT, token_created INTEGER, token_version INTEGER NOT NULL DEFAULT 0,
+    session_version INTEGER, session_until INTEGER, last_seen INTEGER, UNIQUE(nominated_by, request_id))`,
+  'CREATE INDEX IF NOT EXISTS guest_token ON guests(token_hash)',
+  'CREATE TABLE IF NOT EXISTS guest_cosigns (guest_id INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE, member_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (guest_id, member_id))',
+  'CREATE INDEX IF NOT EXISTS guest_cosign_member ON guest_cosigns(member_id)',
+  // A guest's request to reach a member, and the member's answer (see guest-board.js). One open
+  // request a guest a member; a declined or blocked one keeps that guest from asking again.
+  `CREATE TABLE IF NOT EXISTS guest_reachouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guest_id INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE, member_id TEXT NOT NULL,
+    request_id TEXT NOT NULL, body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'declined', 'blocked')), reply TEXT NOT NULL DEFAULT '',
+    retracted INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL, answered INTEGER, UNIQUE(guest_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS guest_reachout_member ON guest_reachouts(member_id, id)',
+  'CREATE INDEX IF NOT EXISTS guest_reachout_guest ON guest_reachouts(guest_id, status)',
+  "CREATE UNIQUE INDEX IF NOT EXISTS guest_reachout_open ON guest_reachouts(guest_id, member_id) WHERE status = 'open'",
+  // What guests offer on the board (a role, investing, mentoring), and members interested in each.
+  `CREATE TABLE IF NOT EXISTS guest_openings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guest_id INTEGER NOT NULL REFERENCES guests(id) ON DELETE CASCADE, request_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('role', 'investing', 'mentoring', 'other')), title TEXT NOT NULL, body TEXT NOT NULL,
+    created INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, UNIQUE(guest_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS guest_opening_guest ON guest_openings(guest_id, closed)',
+  'CREATE TABLE IF NOT EXISTS opening_interest (opening_id INTEGER NOT NULL REFERENCES guest_openings(id) ON DELETE CASCADE, member_id TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (opening_id, member_id))',
+  'CREATE INDEX IF NOT EXISTS opening_interest_member ON opening_interest(member_id)',
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text
@@ -153,10 +187,13 @@ const addedColumns = {
   catalog_messages: [['tag_review', 'TEXT']],
   profile_updates: [['revision', 'INTEGER NOT NULL DEFAULT 1'], ['deleted', 'INTEGER NOT NULL DEFAULT 0']],
   member_pages: [['layout', "TEXT NOT NULL DEFAULT ''"]],
+  // Guest tables a preview copy may hold from before links were single-use and could run out.
+  guests: [['suspended', 'INTEGER NOT NULL DEFAULT 0'], ['token_created', 'INTEGER'], ['session_version', 'INTEGER'], ['session_until', 'INTEGER']],
+  guest_reachouts: [['retracted', 'INTEGER NOT NULL DEFAULT 0']],
 };
 
 // Bump this version whenever the schema or a migration changes.
-export const SCHEMA_VERSION = '1';
+export const SCHEMA_VERSION = '2';
 export async function ensureCatalog(db) {
   try {
     const row = await db.prepare("SELECT value FROM catalog_meta WHERE key = 'schema_version'").first();

@@ -94,11 +94,11 @@
 (function () {
   // Where to go back to after signing in. One list, the same as RETURNABLE in catalog-client.js and the directory's check.
   var returnTo = location.pathname + location.hash;
-  if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/.test(returnTo)) { try { sessionStorage.setItem('sqs-return', returnTo); } catch (e) {} }
+  if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|guests(?:#(?:board|requests|waiting|new|\d{1,16}))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/.test(returnTo)) { try { sessionStorage.setItem('sqs-return', returnTo); } catch (e) {} }
   var messages = {
     not_member: 'That Discord account isn’t in the server. Join it first, then sign in again.',
     pending: 'You’ve joined but haven’t finished the server’s onboarding. Accept the rules in Discord, then sign in again.',
-    no_role: 'You’re in the server but don’t have the Sidequester role yet. Once you have it, sign in again.',
+    no_role: 'You’re in the server but don’t have the Sidequester or Rogue role yet. Once you have one, sign in again.',
     cancelled: 'Sign-in was cancelled.',
     failed: 'Something went wrong while talking to Discord. Please try again.'
   };

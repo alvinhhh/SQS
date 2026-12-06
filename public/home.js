@@ -1,4 +1,4 @@
-import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, requestJSON, showMessage, wireChrome } from './catalog-client.js';
+import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, pageLink, requestJSON, showMessage, wireChrome } from './catalog-client.js';
 
 // Feed: the posts (everyone, following, saved) and one search box for the whole catalog. A search
 // from the nav box on any other page arrives via tab-scoped sessionStorage.
@@ -104,10 +104,34 @@ function paintScopeButtons() {
   }
 }
 
+function showStarter(starter) {
+  const card = byId('starter');
+  card.hidden = !starter || starter.hidden || starter.done >= starter.total || scope !== 'all' || byId('q').value.trim().length >= 2;
+  if (card.hidden) return;
+  const details = element('details');
+  const list = element('ol');
+  for (const step of starter.steps) {
+    const item = element('li');
+    item.append(step.done ? element('del', '', step.label) : pageLink(step.label, step.url));
+    list.append(item);
+  }
+  details.append(element('summary', '', 'All steps'), list);
+  const next = starter.steps.find(step => !step.done);
+  const hide = button('Hide', async () => {
+    hide.disabled = true;
+    try {
+      await requestJSON('/api/me/starter', { method: 'POST', body: { hide: true } });
+      card.hidden = true;
+    } catch (error) { notice(error.message); hide.disabled = false; }
+  });
+  card.replaceChildren(element('strong', '', 'Starter · ' + starter.done + ' of ' + starter.total), pageLink(next.label, next.url), details, hide);
+}
+
 async function loadFeed(more = false) {
   const mine = ++generation;
   byId('results').hidden = true;
   byId('feed').hidden = false;
+  if (!more) showStarter(null);
   if (more) {
     byId('more').disabled = true;
     byId('more').textContent = 'Loading…';
@@ -124,6 +148,7 @@ async function loadFeed(more = false) {
     following = Math.max(0, Number(view.following) || 0);
     if (!canFollow && scope !== 'all') { scope = 'all'; return loadFeed(); }
     paintScopes();
+    if (!more) showStarter(view.starter);
     byId('loading').hidden = true;
     byId('feed').append(...view.items.map(postRow));
     next = view.next;
@@ -149,6 +174,7 @@ async function loadFeed(more = false) {
 }
 
 async function runSearch(words) {
+  showStarter(null);
   const mine = ++generation;
   try {
     const view = await requestJSON('/api/search', { query: { q: words } });
@@ -183,6 +209,7 @@ let typing = 0;
 byId('q').addEventListener('input', () => {
   clearTimeout(typing);
   const words = byId('q').value.trim();
+  if (words.length >= 2) showStarter(null);
   typing = setTimeout(() => (words.length >= 2 ? runSearch(words) : loadFeed()), words ? 300 : 0);
 });
 

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+<title>Guests · SQS Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="/comments.css">
+<link rel="stylesheet" href="/identity.css">
+<link rel="stylesheet" href="/nav.css">
+<style>
+  /* The same Swiss register as the directory and launches: narrow left column for metadata and
+     who posted, wide right column for the post itself. Ink on paper, heavy rules, one highlighter. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, .actions button, footer button, #clear-filters { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) {
+    a:hover, button:hover { background: var(--mark); color: var(--on-mark); }
+    button:hover sup { color: inherit; }
+  }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- top: site navigation on the left, board title and filters on the right ---------- */
+  .top { padding-bottom: 32px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 12px; font-size: 14px; }
+  .tools a[aria-current="page"] { font-weight: 700; text-decoration-thickness: 2px; }
+  .tools button { color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.98; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .lede { max-width: 48ch; margin: 14px 0 0; font-size: 20px; line-height: 1.35; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .you { display: inline-block; padding: 1px 6px; font-size: 12px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+
+  .section-bar { margin-top: 20px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px 20px; }
+  .tabs a { color: var(--quiet); text-decoration: none; }
+  .tabs a[aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration: underline; }
+  .body { border-top: 5px solid var(--ink); padding: 24px 0; }
+  .board-title, .entry h3 { margin: 0 0 8px; line-height: 1.2; }
+  .entry { overflow-wrap: anywhere; }
+  .entry + .entry, #new { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--ink); }
+  #new button, #sharing button { text-decoration: underline; }
+  .badge-status, .badge-kind { background: var(--mark); color: var(--on-mark); padding: 2px 6px; margin-right: 6px; font-size: 13px; }
+  .looking, .said { white-space: pre-wrap; }
+  .said { border-left: 4px solid var(--mark); padding-left: 12px; }
+  .facts, .note, footer { font-size: 14px; color: var(--quiet); }
+  .entry button, .answer button, footer button { margin: 4px 12px 4px 0; text-decoration: underline; }
+  .answer { max-width: 60ch; margin: 12px 0; }
+  .answer label { display: block; margin-top: 8px; }
+  input:not([type="checkbox"]), textarea { display: block; width: 100%; padding: 5px; border: 1px solid var(--ink); background: var(--paper); color: var(--ink); font: inherit; }
+  textarea { min-height: 5em; resize: vertical; }
+  input[type="checkbox"] { margin-right: 8px; }
+  footer { padding-top: 14px; border-top: 2px solid var(--ink); }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; gap: 14px; } .page { padding: 24px 16px 48px; } }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page"><header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <nav class="tools" aria-label="Site">
+        <a href="/">Directory</a>
+        <a href="/feed">Feed</a>
+        <a href="/launches">Launches</a>
+        <a href="/asks">Asks</a>
+        <a href="/network">Networking</a>
+        <button type="button" id="theme"></button>
+      </nav>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <h1 id="heading">Guests</h1>
+      <nav class="section-bar" aria-label="Networking sections">
+        <div class="tabs">
+          <a href="/network" id="tab-network">Contacts</a>
+          <a href="/network#wishlist" id="tab-wishlist">Want to meet</a>
+          <a href="/network#requests" id="tab-requests">Intros</a>
+          <a href="/guests" id="tab-guests" aria-current="page">Guests</a>
+        </div></nav>
+    </div>
+  </header>
+  <main id="content" aria-live="polite"></main>
+  <footer><button id="logout" type="button">Sign out</button> <a href="/privacy">Privacy</a></footer>
+</div>
+<script type="module" src="/guests.js"></script>
+</body>
+</html>

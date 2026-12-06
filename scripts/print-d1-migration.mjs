@@ -3,6 +3,10 @@
 // Usage:
 //   node scripts/print-d1-migration.mjs > /tmp/sqs-migrate.sql
 //   npx wrangler d1 execute sqs-catalog --remote --file=/tmp/sqs-migrate.sql
+//
+// The output is the whole schema at SCHEMA_VERSION (2: the starter checklist, guests, guest reach-outs
+// with their one-open-request partial unique index, and the guest board), so a database at any
+// earlier version ends up the same as a new one.
 import { SCHEMA_VERSION, catalogSchema } from '../catalog-storage.js';
 
 const statements = [

@@ -50,11 +50,13 @@ function readLine(row) {
     ...(Number(hidden) ? { hidden: true } : {}) };
 }
 
-// The same lines, each with the dates of its updates, oldest first.
-async function withUpdateDays(db, lines) {
+// The same lines, each with the dates of its updates, oldest first. Updates a moderator hid are
+// left out except for their author (`readerId`).
+async function withUpdateDays(db, lines, readerId = '') {
   if (!lines.length) return lines;
-  const { results } = await db.prepare(`SELECT launch_id AS launchId, day FROM launch_updates WHERE launch_id IN (${lines.map(() => '?').join(',')}) ORDER BY id`)
-    .bind(...lines.map((line) => line.id)).all();
+  const { results } = await db.prepare(`SELECT launch_id AS launchId, day FROM launch_updates WHERE launch_id IN (SELECT value FROM json_each(?))
+    AND (member_id = ? OR ${notHidden('launch-update', 'launch_updates.id')}) ORDER BY id`)
+    .bind(JSON.stringify(lines.map((line) => line.id)), readerId || '').all();
   const days = new Map();
   for (const { launchId, day } of results) days.set(launchId, [...(days.get(launchId) || []), day]);
   return lines.map((line) => (days.has(line.id) ? { ...line, updateDays: days.get(line.id) } : line));
@@ -64,7 +66,7 @@ async function withUpdateDays(db, lines) {
 export async function launchesBy(db, memberId, readerId) {
   const { results } = await db.prepare(`${SELECTED} WHERE l.member_id = ? AND (l.member_id = ? OR ${notHidden('launch', 'l.id')}) ORDER BY l.id DESC`)
     .bind(readerId || '', memberId, readerId || '').all();
-  return withUpdateDays(db, results.map(readLine));
+  return withUpdateDays(db, results.map(readLine), readerId);
 }
 
 // Specific launches by ID (e.g. co-authored launches on a profile) in one batched query.
@@ -74,7 +76,7 @@ export async function launchesByIds(db, ids, readerId) {
   const reader = readerId || '';
   const { results } = await db.prepare(`${SELECTED} WHERE l.id IN (SELECT value FROM json_each(?)) AND ${SHOWN} ORDER BY l.id DESC`)
     .bind(reader, JSON.stringify(wanted), reader).all();
-  return withUpdateDays(db, results.map(readLine));
+  return withUpdateDays(db, results.map(readLine), reader);
 }
 
 // Everyone's, a page at a time: newest first, or the most upvoted first. `next` is what the
@@ -82,14 +84,17 @@ export async function launchesByIds(db, ids, readerId) {
 //
 // `q` narrows it to launches with those words in the title, the tagline, the body or the name of
 // the project they are about; `authors` adds the launches of members whose names matched (names
-// are in the directory, not here, so whoever calls this finds them).
-export async function launchFeed(db, readerId, { sort = 'new', next = null, q = '', authors = [] } = {}) {
+// are in the directory, not here, so whoever calls this finds them). `onlyMembers`, when given,
+// keeps the list to launches by those members before it is cut into pages (guests: only members
+// who share their launches), so no page comes back empty and no cursor points past what is shown.
+export async function launchFeed(db, readerId, { sort = 'new', next = null, q = '', authors = [], onlyMembers = null } = {}) {
   const top = sort === 'top';
   const from = next === null || next === '' ? null : Number(next);
   if (from !== null && (!wholeNumber(from, 1) || (top && from > 5000))) return { status: 400, message: 'That page of launches could not be found.' };
   const reader = readerId || '';
   const where = [SHOWN];
   const values = [reader, reader];
+  if (onlyMembers) { where.push('l.member_id IN (SELECT value FROM json_each(?))'); values.push(JSON.stringify([...onlyMembers])); }
   const words = String(q || '').trim().slice(0, MAX_SEARCH);
   if (words) {
     // Literal case-insensitive substring matching avoids D1's 50-byte LIKE pattern limit
@@ -104,7 +109,7 @@ export async function launchFeed(db, readerId, { sort = 'new', next = null, q = 
   if (top) values.push(from || 0);
   const { results } = await db.prepare(`${SELECTED} WHERE ${where.join(' AND ')} ORDER BY ${top ? 'votes DESC, ' : ''}l.id DESC LIMIT ${PAGE_SIZE + 1}${top ? ' OFFSET ?' : ''}`)
     .bind(...values).all();
-  const launches = await withUpdateDays(db, results.slice(0, PAGE_SIZE).map(readLine));
+  const launches = await withUpdateDays(db, results.slice(0, PAGE_SIZE).map(readLine), reader);
   const more = results.length > PAGE_SIZE;
   return { status: 200, launches, next: !more ? null : top ? (from || 0) + PAGE_SIZE : launches.at(-1).id };
 }
