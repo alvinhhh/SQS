@@ -41,6 +41,8 @@ function sentence(item) {
     case 'upvote': return [plural(item.count, 'A member', 'members') + ' upvoted ', linked(target, item.url)];
     case 'intro-request': return [who, (item.meta && item.meta.offer ? ' offered you an intro to ' : ' asked you for an intro to '), linked(item.title || 'one of your contacts', item.url)];
     case 'intro-answer': return [who, (item.meta && item.meta.status === 'accepted' ? ' accepted' : ' declined') + ' your intro for ', linked(item.title || 'a contact', item.url)];
+    case 'follow': return [who, others + ' started following you. ', linked(item.count > 1 ? 'See the latest' : 'See their page', item.url)];
+    case 'followed-launch': return [who, ' launched ', linked(item.title ? '“' + item.title + '”' : 'something new', item.url)];
     case 'ask-expiring': return ['Your ask ', linked(target, item.url), ' leaves the open board within two days. Resolve it, or post it again to keep it up.'];
     case 'hidden': return ['A moderator hid ', linked(thing(item), item.url), '. Only you can see it now. Edit it, or ask a moderator on Discord.'];
     case 'digest': {

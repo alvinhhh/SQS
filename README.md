@@ -44,6 +44,8 @@ intro in full, searchable by subject, with their links and any contact details t
 | `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
 | `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
+| `feed.js` | The home feed, follows, saved posts and the one search box, with the same visibility rules as each post's own page. |
+| `public/home.html`, `public/home.js` | Home at `/home`: Everyone, Following and Saved, and search across members, launches, asks, updates and projects. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
 | `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page, with the "Inbox (n)" link. |
 | `public/login.html` | The sign-in page. |
@@ -83,6 +85,17 @@ and showing it again restores it as it was. Every action goes to `moderation_log
 The same page shows the moderators community totals: members, posts per week, subjects,
 asks, the warm-intro network, Radar and the most upvoted recent launches. They are counted from what
 any member can see, so pages set to "Only you", hidden posts and private intro requests stay out.
+
+## Home, search, following and saving
+
+`/home` (`GET /api/home`) lists launches, launch updates, progress updates and open asks and offers,
+newest first, read with the same visibility rules as their own pages. "Following" narrows it to
+members the reader follows (`POST /api/me/follows` with a page key, from the Follow button on a
+member's page); "Saved" to the posts the reader saved (`POST /api/me/bookmarks`). Follows and saved
+posts are private to the member who made them; the followed member gets a notification and sees only
+a count. A new launch tells its author's followers. `GET /api/search` gives the best few of each
+kind: members (name, Discord username, subjects), launches, open asks and offers, progress updates
+and projects.
 
 ## Notifications and scheduled upkeep
 

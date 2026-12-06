@@ -46,6 +46,9 @@
   .you { display: inline-block; margin: 0 0 10px; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
   .facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 14px; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
   .facts .handle { color: var(--ink); }
+  .facts .follow { color: var(--ink); font-weight: 700; padding: 0 8px; border: 1px solid var(--ink); }
+  .facts .follow[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .facts .followers { color: var(--ink); }
   .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
   #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
   /* Who can see the page: two words, the chosen one underlined, like the directory's ordering. */

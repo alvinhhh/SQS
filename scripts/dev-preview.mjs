@@ -325,6 +325,25 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 9').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (9)').run();
 }
 
+// Follows and saved posts: the first member follows two others and has saved one launch, and two
+// members follow the first, so the Following feed and the follower count have something to show.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 10').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const follow = sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, followee_id, created) VALUES (?, ?, ?)');
+  follow.run(first.id, second.id, now - 50 * hour);
+  follow.run(first.id, fourth.id, now - 40 * hour);
+  follow.run(second.id, first.id, now - 30 * hour);
+  follow.run(third.id, first.id, now - 3 * hour);
+  const sky = sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-launch-sky')?.id;
+  if (sky) {
+    sqlite.prepare('INSERT OR IGNORE INTO bookmarks (member_id, kind, target_id, created) VALUES (?, ?, ?, ?)').run(first.id, 'launch', String(sky), now - 20 * hour);
+    sqlite.prepare("INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, created) VALUES (?, 'followed-launch', ?, 'launch', ?, ?)").run(first.id, second.id, String(sky), now - 45 * hour);
+  }
+  sqlite.prepare("INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, created) VALUES (?, 'follow', ?, 'member', ?, ?)").run(first.id, third.id, third.id, now - 3 * hour);
+  sqlite.prepare('INSERT INTO preview_seed VALUES (10)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];
@@ -345,7 +364,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -376,7 +395,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

@@ -22,7 +22,8 @@ import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveA
 import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
 import { organizerStats } from './organizer.js';
-import { askReminders, digestWanted, markRead, noticesFor, pruneNotices, setDigest, unreadCount, weeklyDigest } from './notifications.js';
+import { askReminders, digestWanted, markRead, noticesFor, notify, pruneNotices, setDigest, unreadCount, weeklyDigest } from './notifications.js';
+import { followerIds, homeFeed, isFollowing, searchAll, setBookmark, setFollow } from './feed.js';
 import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
@@ -87,7 +88,7 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions', '/api/me/notifications'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -149,6 +150,8 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/organizer.html' : '/login.html');
     case '/inbox':
       return page(request, env, (await readSession(request, env)) ? '/inbox.html' : '/login.html');
+    case '/home':
+      return page(request, env, (await readSession(request, env)) ? '/home.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
     case '/launches.js':
@@ -158,6 +161,7 @@ async function route(request, env, ctx) {
     case '/sunday.js':
     case '/organizer.js':
     case '/inbox.js':
+    case '/home.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css':
@@ -174,6 +178,14 @@ async function route(request, env, ctx) {
       return inbox(request, env, saving);
     case '/api/me/nav':
       return navigation(request, env);
+    case '/api/home':
+      return home(request, env);
+    case '/api/search':
+      return search(request, env);
+    case '/api/me/follows':
+      return saving ? follow(request, env) : new Response(null, { status: 405 });
+    case '/api/me/bookmarks':
+      return saving ? bookmark(request, env) : new Response(null, { status: 405 });
     case '/api/me/reports':
       return saving ? report(request, env) : new Response(null, { status: 405 });
     case '/api/mod/actions':
@@ -527,7 +539,19 @@ async function profile(request, env) {
     updates: await updatesFor(db, memberId, own),
     status: live.status,
     trips: live.trips,
+    // Following: whether the reader follows this member; on their own page, how many follow them.
+    ...(await followState(db, doc, viewer, memberId, own)),
   });
+}
+
+async function followState(db, doc, viewer, memberId, own) {
+  const readerId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!readerId) return {};
+  if (own) {
+    const row = await db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee_id = ?').bind(memberId).first();
+    return { followers: Number(row ? row.n : 0) };
+  }
+  return { following: await isFollowing(db, readerId, memberId) };
 }
 
 async function readComments(request, env) {
@@ -660,6 +684,121 @@ async function modAction(request, env) {
   return json(body, status);
 }
 
+// ---------- home feed, search, follows and saved posts ----------
+
+// Name, flair, picture and page link for each post's author, as on the launches and asks pages.
+function bylineMaker(members, shared) {
+  return (memberId) => {
+    const member = members.get(memberId);
+    return {
+      author: member.name,
+      authorDiscord: member.discord,
+      ...bylineIdentity(member),
+      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    };
+  };
+}
+
+// Where a feed line leads: the launch, the asks board, or the author's page.
+function feedLine({ memberId, ...item }, byline, ownId) {
+  const by = byline(memberId);
+  const url = item.type === 'launch' ? '/launches#' + item.id
+    : item.type === 'launch-update' ? '/launches#' + item.launchId
+      : item.type === 'ask' ? '/asks'
+        : by.profileUrl || null;
+  return { ...item, ...by, ...(url ? { url } : {}), ...(memberId === ownId ? { you: true } : {}) };
+}
+
+async function readerContext(request, env, viewer) {
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  const db = await database(env);
+  const members = await membersFor(doc, viewer, env);
+  const identities = await profileIndex(doc);
+  const byline = bylineMaker(members, await allSharedProfileUrls(db, identities));
+  return { doc, ownId, db, members, byline };
+}
+
+// The home feed: everyone's posts, the posts of members the reader follows, or the reader's saved posts.
+async function home(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ items: [], next: null, scope: 'all', canFollow: false, following: 0 });
+  const { ownId, db, members, byline } = await readerContext(request, env, viewer);
+  const scope = asked.get('scope') || 'all';
+  const { status, ...result } = await homeFeed(db, ownId, members, { scope, next: asked.get('next') });
+  if (status !== 200) return json(result, status);
+  const following = ownId ? Number((await db.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower_id = ?').bind(ownId).first()).n) : 0;
+  return json({ items: result.items.map((item) => feedLine(item, byline, ownId)), next: result.next, scope, canFollow: Boolean(ownId), following });
+}
+
+// One search box for members, launches, asks and offers, progress updates and projects.
+async function search(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ query: '', members: [], launches: [], asks: [], updates: [], projects: [] });
+  const { ownId, db, members, byline } = await readerContext(request, env, viewer);
+  const { status, ...result } = await searchAll(db, ownId, members, asked.get('q') || '');
+  if (status !== 200) return json(result, status);
+  const line = (item) => feedLine(item, byline, ownId);
+  return json({
+    query: result.query,
+    members: result.members.map((memberId) => {
+      const member = members.get(memberId);
+      const by = byline(memberId);
+      return { name: member.name, discord: member.discord, subjects: (member.subjects || []).slice(0, 4), ...bylineIdentity(member),
+        ...(by.profileUrl ? { profileUrl: by.profileUrl } : {}), ...(memberId === ownId ? { you: true } : {}) };
+    }),
+    launches: result.launches.map(line),
+    asks: result.asks.map(line),
+    updates: result.updates.map(line),
+    projects: result.projects.map((item) => feedLine({ ...item, type: 'project' }, byline, ownId)),
+  });
+}
+
+// Follow or unfollow a member, named by their page key.
+async function follow(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!ownId) return json({ message: 'You need a catalog entry of your own to follow members.' }, 403);
+  if (typeof input.follow !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
+  const memberId = await resolveProfile(doc, input.key);
+  const members = await membersFor(doc, viewer, env);
+  if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
+  const db = await database(env);
+  const { status, added, ...result } = await setFollow(db, ownId, memberId, input.follow);
+  if (added) await notify(db, { memberId, kind: 'follow', actorId: ownId, targetKind: 'member', targetId: ownId });
+  return json(result, status);
+}
+
+// Save a post for later, or stop saving it. Only the member who saved it ever sees it.
+async function bookmark(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!ownId) return json({ message: 'You need a catalog entry of your own to save posts.' }, 403);
+  const { status, ...result } = await setBookmark(await database(env), ownId, input);
+  return json(result, status);
+}
+
+// A new launch on a page members can see tells the members who follow its author.
+async function tellFollowers(db, memberId, launchId) {
+  const page = await pageFor(db, memberId);
+  if (page.visibility === 'private') return;
+  for (const followerId of await followerIds(db, memberId)) {
+    await notify(db, { memberId: followerId, kind: 'followed-launch', actorId: memberId, targetKind: 'launch', targetId: launchId, once: true });
+  }
+}
+
 // ---------- notifications ----------
 
 const NO_INBOX = { notices: [], unread: 0, digest: false, canUse: false };
@@ -714,6 +853,7 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'page') url = profileOf(ownId);
     if (row.targetKind === 'intro') { url = '/network#requests'; title = introLabels.get(row.targetId) || null; }
     if (row.targetKind === 'week') url = '/sunday#' + row.targetId;
+    if (row.targetKind === 'member') url = profileOf(row.targetId);
     const actor = row.actorId ? members.get(row.actorId) : null;
     return {
       id: row.id, kind: row.kind, about: row.targetKind, count: row.count, read: row.read, created: row.created,
@@ -1171,6 +1311,7 @@ async function profileWrite(request, env, action, id) {
     case 'new-launch':
     case 'launch':
       result = action === 'new-launch' ? await createLaunch(db, memberId, input) : await changeLaunch(db, memberId, id, input, deleting);
+      if (action === 'new-launch' && result.launch) await tellFollowers(db, memberId, result.launch.id);
       if (result.launch) result.launch = await launchInFull(result.launch, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
       break;
     case 'new-ask':

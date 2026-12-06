@@ -59,9 +59,35 @@ function paintWho() {
     if (fact) facts.append(element('span', '', fact));
   }
   byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
+  const follow = followControl();
+  if (follow) facts.append(follow);
   paintSeen();
   paintLive();
   byId('who').hidden = false;
+}
+
+// Follow or unfollow this member; on your own page, how many members follow you (only you see it).
+function followControl() {
+  if (typeof profile.followers === 'number') {
+    return element('span', 'followers', profile.followers === 1 ? '1 follower' : profile.followers + ' followers');
+  }
+  if (typeof profile.following !== 'boolean') return null;
+  const control = button(profile.following ? 'Following' : 'Follow', async () => {
+    control.disabled = true;
+    try {
+      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key, follow: !profile.following } });
+      profile.following = after.following;
+      control.textContent = after.following ? 'Following' : 'Follow';
+      control.setAttribute('aria-pressed', String(after.following));
+    } catch (error) {
+      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
+    } finally {
+      control.disabled = false;
+    }
+  }, 'follow');
+  control.setAttribute('aria-pressed', String(profile.following));
+  control.title = 'Their new launches come to your inbox, and their posts to your Following feed.';
+  return control;
 }
 
 function paintLive() {

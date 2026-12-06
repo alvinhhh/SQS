@@ -122,7 +122,7 @@ export function setBusy(form, busy) {
 }
 
 // The pages someone can be taken back to after signing in again: a member's page, launches, the network, the ship log, radar, asks or the organizer view.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox)$/;
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -303,11 +303,11 @@ export function wireChrome(theme, logout, notice) {
 }
 
 // The site navigation, the same on every page. Each page's HTML holds a few links and its own
-// controls; this rebuilds the list around the theme button in one order: Directory, Launches,
+// controls; this rebuilds the list around the theme button in one order: Directory, Home, Launches,
 // Network, Asks, Radar, Ship log, Inbox, My page, Organizer. Elements with an id (the theme button,
 // "Write a launch" and the like) are kept, with their listeners. Links that depend on who is
 // signed in stay hidden until /api/me/nav answers.
-const SITE_LINKS = [['/', 'Directory'], ['/launches', 'Launches'], ['/network', 'Network'], ['/asks', 'Asks'], ['/radar', 'Radar'], ['/sunday', 'Ship log']];
+const SITE_LINKS = [['/', 'Directory'], ['/home', 'Home'], ['/launches', 'Launches'], ['/network', 'Network'], ['/asks', 'Asks'], ['/radar', 'Radar'], ['/sunday', 'Ship log']];
 
 export async function mountNav(theme, { linkClass = '' } = {}) {
   const nav = theme && theme.parentElement;

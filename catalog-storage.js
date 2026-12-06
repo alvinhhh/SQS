@@ -136,6 +136,10 @@ export const catalogSchema = [
     read INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`,
   'CREATE INDEX IF NOT EXISTS notification_inbox ON notifications(member_id, read, created)',
   'CREATE TABLE IF NOT EXISTS notification_settings (member_id TEXT PRIMARY KEY, digest INTEGER NOT NULL DEFAULT 1)',
+  // Who follows whom, and the posts each member saved. Both are private to the member who made them.
+  'CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, followee_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (follower_id, followee_id), CHECK (follower_id <> followee_id))',
+  'CREATE INDEX IF NOT EXISTS follow_followee ON follows(followee_id)',
+  'CREATE TABLE IF NOT EXISTS bookmarks (member_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member_id, kind, target_id))',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,
