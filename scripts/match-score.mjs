@@ -1,4 +1,5 @@
-// Academy staff are left out of scoring altogether (scripts/mesh.mjs), so no pair needs a discount.
+const isOrganizer = (member) => String(member.badge || '').trim().toLowerCase() === 'academy staff';
+
 // Jev's directional answers use the lower Discord ID as "first".
 export function matchScore(viewer, peer, answers) {
   const first = viewer.id < peer.id;
@@ -12,5 +13,6 @@ export function matchScore(viewer, peer, answers) {
   // The help rubric values general experience at 0.3. Give stronger evidence of help
   // in either direction an extra lift when the two people work on different topics.
   const practicalFit = Math.max(0, Math.max(helpedByPeer, helpsPeer) - 0.3) / 0.7;
-  return base + 0.08 * practicalFit * (1 - answers.topic);
+  const score = base + 0.08 * practicalFit * (1 - answers.topic);
+  return isOrganizer(viewer) && isOrganizer(peer) ? score * 0.5 : score;
 }

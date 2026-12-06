@@ -447,8 +447,9 @@ const linksOf = (student) => {
 // One page of the list: who matches the search, in the order asked for, as summaries.
 // query: { q, subject, sort: 'you' | 'new' | 'az', page }
 // choices: who hides their age or location (see hiddenFor).
-// roles: who has a role (roles.js). Academy staff are listed apart, as the Academy team, and are
-// never ranked as anyone's peer. The viewer's own entry stays in the list either way.
+// roles: who has a role (roles.js). Academy staff are listed apart, as the Academy team, above the
+// list. They are still ranked like everyone else, so in "For you" order and in the Top 5 they appear
+// where the viewer's ranking puts them. The viewer's own entry stays in the list either way.
 export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
   const staff = new Set(kept.map((student, index) => (index !== mine && isStaffEntry(student, roles) ? index : -1)).filter((index) => index !== -1));
@@ -457,7 +458,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
   // ever shapes what is sent to) the person it belongs to.
   const position = new Map(kept.map((student, index) => [student.id, index]));
   const ranked = ((mine !== -1 && kept[mine].matches) || [])
-    .filter((id) => position.has(id) && position.get(id) !== mine && !staff.has(position.get(id)))
+    .filter((id) => position.has(id) && position.get(id) !== mine)
     .map((id) => position.get(id));
   const place = new Map(ranked.map((index, at) => [index, at]));
   const canRank = ranked.length > 0;
@@ -482,7 +483,9 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
         introOf(student, hides), linksOf(student).map((link) => link.label).join(' '), badgeOf(student)].join(' '));
       if (!terms.every((term) => everything.includes(term))) return;
     }
-    (staff.has(index) ? team : found).push(index);
+    if (staff.has(index)) team.push(index);
+    // In "For you" order staff take their place in the ranking too.
+    if (!staff.has(index) || (sort === 'you' && place.has(index))) found.push(index);
   });
 
   const rank = (index) => (place.has(index) ? place.get(index) : ranked.length + index);
