@@ -446,7 +446,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js', '/playbooks.html', '/playbooks.js', '/bounties.html', '/bounties.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js', '/playbooks.html', '/playbooks.js', '/bounties.html', '/bounties.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };

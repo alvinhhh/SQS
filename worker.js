@@ -177,7 +177,8 @@ async function route(request, env, ctx) {
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css':
-    case '/identity.css': {
+    case '/identity.css':
+    case '/nav.css': {
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       const asset = await env.ASSETS.fetch(new URL(url.pathname, request.url));
       return new Response(asset.body, { status: asset.status, headers: { 'Content-Type': 'text/css; charset=utf-8' } });

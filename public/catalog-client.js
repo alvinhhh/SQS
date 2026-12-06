@@ -303,16 +303,26 @@ export function wireChrome(theme, logout, notice) {
 }
 
 // The site navigation, the same on every page. Each page's HTML holds a few links and its own
-// controls; this rebuilds the list around the theme button in one order: Directory, Home, Launches,
-// Network, Asks, Playbooks, Bounties, Radar, Ship log, Inbox, My page, Organizer. Elements with an id (the theme button,
-// "Write a launch" and the like) are kept, with their listeners. Links that depend on who is
-// signed in stay hidden until /api/me/nav answers.
-const SITE_LINKS = [['/', 'Directory'], ['/home', 'Home'], ['/launches', 'Launches'], ['/network', 'Network'], ['/asks', 'Asks'], ['/playbooks', 'Playbooks'], ['/bounties', 'Bounties'], ['/radar', 'Radar'], ['/sunday', 'Ship log']];
+// controls; this rebuilds them into groups: Home and Directory; Build (Launches, Ship log,
+// Playbooks); Connect (Network, Asks, Bounties, Radar); You (Inbox, My page, Organizer). A search
+// box above them searches everything on Home; "/" jumps to it from anywhere. On a phone the groups
+// fold behind a Menu button. Elements with an id (the theme button, "Write a launch" and the like)
+// are kept, with their listeners. Links that depend on who is signed in stay hidden until
+// /api/me/nav answers. The look is in nav.css.
+const NAV_GROUPS = [
+  ['', [['/home', 'Home'], ['/', 'Directory']]],
+  ['Build', [['/launches', 'Launches'], ['/sunday', 'Ship log'], ['/playbooks', 'Playbooks']]],
+  ['Connect', [['/network', 'Network'], ['/asks', 'Asks'], ['/bounties', 'Bounties'], ['/radar', 'Radar']]],
+];
+
+// What the search box on other pages hands to Home: `/home#q=<words>`.
+export const searchHash = (words) => '#q=' + encodeURIComponent(words);
 
 export async function mountNav(theme, { linkClass = '' } = {}) {
   const nav = theme && theme.parentElement;
-  if (!nav || nav.dataset.mounted) return;
+  if (!nav || theme.closest('[data-mounted]')) return;
   nav.dataset.mounted = '1';
+  nav.classList.add('site-nav');
   const kept = [...nav.children].filter((node) => node.id);
   const byId = new Map(kept.map((node) => [node.id, node]));
   const placed = new Set();
@@ -324,30 +334,71 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
     if (href && location.pathname === href) node.setAttribute('aria-current', 'page');
     return node;
   };
-  const items = [];
-  for (const [href, text] of SITE_LINKS) {
+  const group = (label, nodes) => {
+    const box = element('div', 'nav-group');
+    if (label) box.append(element('span', 'nav-label', label));
+    const links = element('div', 'nav-links');
+    links.append(...nodes.filter(Boolean));
+    box.append(links);
+    return box;
+  };
+
+  const groups = NAV_GROUPS.map(([label, links]) => group(label, links.flatMap(([href, text]) => {
     // The launches page has its own two links in place of "Launches".
-    if (href === '/launches' && byId.has('all')) {
-      items.push(take('all'));
-      if (byId.has('write')) items.push(take('write'));
-      continue;
-    }
-    items.push(link(href, text));
-  }
+    if (href === '/launches' && byId.has('all')) return [take('all'), take('write')];
+    return [link(href, text)];
+  })));
   const inbox = link('/inbox', 'Inbox', 'inbox-link');
   inbox.hidden = true;
-  items.push(inbox);
   // The directory has its own "Edit my profile" link, which goes to the same page.
   let mine = take('my-page');
   if (!mine && !byId.has('edit-profile')) { mine = link('', 'My page', 'my-page'); mine.hidden = true; }
-  if (mine) items.push(mine);
-  if (byId.has('edit-profile')) items.push(take('edit-profile'));
   let organizer = take('organizer-link');
   if (!organizer) { organizer = link('/organizer', 'Organizer', 'organizer-link'); organizer.hidden = true; }
-  items.push(organizer);
+  const you = group('You', [inbox, mine, take('edit-profile'), organizer]);
+  you.hidden = true;
+  groups.push(you);
+
+  const menu = element('div', 'nav-menu');
+  menu.id = 'nav-menu';
+  menu.dataset.open = 'false';
+  menu.append(...groups);
+  const toggle = button('Menu', () => {
+    const open = menu.dataset.open !== 'true';
+    menu.dataset.open = String(open);
+    toggle.setAttribute('aria-expanded', String(open));
+  }, 'nav-toggle');
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.setAttribute('aria-controls', 'nav-menu');
+
+  const bar = element('div', 'nav-bar');
+  // Home has its own big search box; everywhere else the nav has one that opens Home's results.
+  if (location.pathname !== '/home') {
+    const form = element('form', 'nav-search');
+    form.setAttribute('role', 'search');
+    const input = element('input');
+    input.id = 'site-search';
+    input.type = 'search';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.maxLength = 80;
+    input.placeholder = 'Search everything  /';
+    input.setAttribute('aria-label', 'Search members, launches, asks, playbooks and more');
+    input.setAttribute('aria-keyshortcuts', '/');
+    form.append(input);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const words = input.value.trim();
+      if (words) location.href = '/home' + searchHash(words);
+    });
+    bar.append(form);
+  }
+  bar.append(toggle);
+
   // Everything else the page put there (the theme button, page tools) keeps its order, after.
-  items.push(...kept.filter((node) => !placed.has(node)));
-  nav.replaceChildren(...items);
+  const pageTools = element('div', 'nav-page');
+  pageTools.append(...kept.filter((node) => !placed.has(node)));
+  nav.replaceChildren(bar, menu, pageTools);
 
   try {
     const response = await fetch('/api/me/nav', { headers: { 'X-Catalog-Page': '1' }, credentials: 'same-origin' });
@@ -364,7 +415,20 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
       organizer.hidden = false;
     }
   } catch { /* The rest of the page works without these links. */ }
+  you.hidden = ![inbox, mine, byId.get('edit-profile'), organizer].some((node) => node && !node.hidden);
 }
+
+// "/" jumps to the search box, unless someone is typing. (Only in a browser: tests import this file.)
+if (typeof document !== 'undefined') document.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+  const at = document.activeElement;
+  if (at && (at.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(at.tagName))) return;
+  const box = document.getElementById('site-search') || (location.pathname === '/home' ? document.getElementById('q') : null);
+  if (!box) return;
+  event.preventDefault();
+  box.focus();
+  box.select();
+});
 
 export function showUnread(unread) {
   const link = document.getElementById('inbox-link');

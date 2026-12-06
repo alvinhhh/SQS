@@ -173,4 +173,16 @@ byId('scopes').addEventListener('click', (event) => {
 
 byId('more').addEventListener('click', () => loadFeed(true));
 
-loadFeed();
+// The search box on every other page opens Home at #q=<words>.
+function searchFromHash() {
+  if (!location.hash.startsWith('#q=')) return false;
+  let words = '';
+  try { words = decodeURIComponent(location.hash.slice(3)).trim().slice(0, 80); } catch { /* a broken address searches nothing */ }
+  history.replaceState(null, '', '/home');
+  if (words.length < 2) return false;
+  byId('q').value = words;
+  runSearch(words);
+  return true;
+}
+window.addEventListener('hashchange', searchFromHash);
+if (!searchFromHash()) loadFeed();

@@ -41,6 +41,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `roles.js` | Who has a role, by Discord ID: the catalog's builders (Creator, Contributor) and Academy staff, each with a forum-style flair. Everyone with a role moderates. |
 | `member-avatars.js` | Keeps the hash of a member's Discord profile picture at sign-in; pictures are served at `/avatar/<page key>/<hash>` through the image proxy. |
 | `public/identity.css` | Shared styles for profile pictures, flairs, the Academy team strip and the Report control. |
+| `public/nav.css` | The site navigation on every page: grouped links, the search box, and the Menu button on phones. |
 | `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
 | `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
@@ -52,7 +53,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/playbooks.html`, `public/playbooks.js` | Playbooks at `/playbooks`: newest or most helpful, search and subject filter, one in full at `#<id>`, and the editor. |
 | `public/bounties.html`, `public/bounties.js` | Bounties at `/bounties`: open and finished, offers, and the poster's tools. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
-| `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page, with the "Inbox (n)" link. |
+| `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page: Home and Directory, then Build, Connect and You groups, the "Inbox (n)" link, and a search box that opens Home's results (`/home#q=<words>`; Home takes the words out of the address at once). "/" focuses the search box. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |

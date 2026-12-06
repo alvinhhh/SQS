@@ -1,0 +1,65 @@
+/* The site navigation, the same on every page (built by mountNav in catalog-client.js).
+   Grouped links in the left column, a search box above them, and on a phone a Menu button that
+   opens the groups. Colours come from each page's own --ink, --quiet, --mark and --paper. */
+
+.site-nav [hidden] { display: none !important; }
+.tools.site-nav { display: block; margin-top: 12px; font-size: 14px; line-height: 1.45; }
+.site-nav .nav-search { display: block; margin: 0 0 12px; }
+.site-nav .nav-search input {
+  display: block;
+  width: 100%;
+  max-width: 220px;
+  padding: 3px 0 5px;
+  border: 0;
+  border-bottom: 2px solid var(--ink);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.site-nav .nav-search input::placeholder { color: var(--quiet); opacity: 1; }
+.site-nav .nav-search input:focus { box-shadow: 0 2px 0 var(--ink); }
+.site-nav .nav-group + .nav-group { margin-top: 10px; }
+.site-nav .nav-label { display: block; font-size: 12px; color: var(--quiet); }
+.site-nav .nav-links { display: flex; flex-wrap: wrap; gap: 1px 12px; }
+.site-nav .nav-links > a,
+.site-nav .nav-links > button { display: inline; width: auto; margin: 0; padding: 0; font-size: 14px; color: var(--ink); }
+.site-nav .nav-links > a[aria-current="page"] {
+  margin: 0 -5px;
+  padding: 0 5px;
+  font-weight: 700;
+  text-decoration: none;
+  background: var(--mark);
+  color: var(--on-mark);
+}
+.site-nav .nav-page { margin-top: 12px; }
+.site-nav .nav-page > * { display: block; width: max-content; max-width: 100%; margin: 2px 0 0; }
+.site-nav .nav-page > button { color: var(--quiet); }
+.site-nav .nav-toggle { display: none; }
+
+@media (max-width: 599px) {
+  .tools.site-nav { flex: 1 0 100%; width: 100%; margin-top: 10px; }
+  .site-nav .nav-bar { display: flex; align-items: center; gap: 12px; }
+  .site-nav .nav-search { flex: 1 1 auto; margin: 0; }
+  .site-nav .nav-search input { max-width: none; font-size: 16px; }
+  .site-nav .nav-toggle {
+    display: inline-block;
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border: 1px solid var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .site-nav .nav-toggle[aria-expanded="true"] { background: var(--ink); color: var(--paper); }
+  .site-nav .nav-menu { margin-top: 12px; }
+  .site-nav .nav-menu[data-open="false"] { display: none; }
+  .site-nav .nav-group + .nav-group { margin-top: 8px; }
+  .site-nav .nav-links > a, .site-nav .nav-links > button { padding: 3px 0; }
+  .site-nav .nav-page { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 10px; }
+  .site-nav .nav-page > * { display: inline; margin: 0; }
+}
