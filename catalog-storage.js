@@ -145,6 +145,8 @@ export const catalogSchema = [
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,
   // Members who hid the starter checklist on Home (see starter.js).
   'CREATE TABLE IF NOT EXISTS starter_hidden (member_id TEXT PRIMARY KEY, created INTEGER NOT NULL)',
+  // Which changelog version each signed-in member has dismissed (see changelog.js).
+  'CREATE TABLE IF NOT EXISTS changelog_seen (member_id TEXT PRIMARY KEY, version TEXT NOT NULL)',
   // Guests (see guests.js): what each member lets guests see, the guests members nominated, and
   // who cosigns each one. Only a hash of a guest's single-use sign-in link is kept, with when it
   // was made (it runs out after seven days). `token_version` ends every session a guest holds when
@@ -193,7 +195,7 @@ const addedColumns = {
 };
 
 // Bump this version whenever the schema or a migration changes.
-export const SCHEMA_VERSION = '2';
+export const SCHEMA_VERSION = '3';
 export async function ensureCatalog(db) {
   try {
     const row = await db.prepare("SELECT value FROM catalog_meta WHERE key = 'schema_version'").first();

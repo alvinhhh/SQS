@@ -269,3 +269,40 @@ test('the Feed consumes a sessionStorage search handoff without putting words in
   assert.equal(document.getElementById('times-label').textContent, 'Latest edition: Nov 23 – 29, 2026.');
   assert.equal(document.querySelector('h1').textContent, 'Feed');
 });
+
+test('mountNav renders the one-time changelog dialog, keeps it open to retry on failed POST, and dismisses once saved', async () => {
+  const html = read('asks.html');
+  const { window, document } = parseHTML(html);
+  const posted = [];
+  let failNext = true;
+  Object.assign(globalThis, {
+    window, document, HTMLElement: window.HTMLElement,
+    location: { pathname: '/asks', hash: '', assigned: null, assign(url) { this.assigned = url; } },
+  });
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/me/nav') {
+      return Response.json({
+        changelog: { version: '2026-12-06', date: 'Dec 2026', title: 'What’s new', items: [{ title: 'Rogues', body: 'Welcome.', href: '/feed', link: 'Open Feed' }] },
+      });
+    }
+    posted.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+    if (failNext) { failNext = false; return new Response('slow down', { status: 429 }); }
+    return Response.json({ dismissed: true });
+  };
+  await mountNav(document.getElementById('theme'));
+  const dialog = document.getElementById('changelog-dialog');
+  assert.ok(dialog, 'changelog dialog is shown');
+  assert.match(dialog.textContent, /What’s new/);
+  assert.equal(dialog.querySelector('a').getAttribute('href'), '/feed');
+  // First click hits 429: dialog stays open with an error and button re-enabled for retry.
+  dialog.querySelector('.changelog-dismiss').click();
+  await settle(); await settle();
+  assert.ok(document.getElementById('changelog-dialog'), 'dialog stays open on failed dismiss');
+  assert.equal(dialog.querySelector('.changelog-dismiss').disabled, false);
+  // Retry succeeds and removes dialog.
+  dialog.querySelector('.changelog-dismiss').click();
+  await settle(); await settle();
+  assert.equal(document.getElementById('changelog-dialog'), null);
+  assert.equal(posted.length, 2);
+  assert.deepEqual(posted[1], { url: '/api/me/changelog', method: 'POST', body: { version: '2026-12-06' } });
+});

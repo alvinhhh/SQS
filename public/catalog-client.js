@@ -481,7 +481,81 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
       organizer.textContent = 'Organizer' + (view.openReports ? ' (' + view.openReports + (view.openReports === 1 ? ' report)' : ' reports)') : '');
       organizer.hidden = false;
     }
+    if (view.changelog && typeof view.changelog.version === 'string') {
+      showChangelog(view.changelog);
+    }
   } catch { /* The rest of the page works without these links. */ }
+}
+
+function showChangelog(changelog) {
+  if (typeof document === 'undefined' || !document.body || document.getElementById('changelog-dialog')) return;
+  const dialog = element('dialog', 'changelog-dialog');
+  dialog.id = 'changelog-dialog';
+  dialog.setAttribute('aria-labelledby', 'changelog-heading');
+
+  const issue = issueLine();
+  let busy = false;
+  let ok;
+
+  const dismiss = async (navigateTo = null) => {
+    if (busy) return false;
+    busy = true;
+    if (ok) ok.disabled = true;
+    showMessage(issue, '');
+    try {
+      const response = await fetch('/api/me/changelog', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'X-Catalog-Page': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: changelog.version }),
+      });
+      if (!response.ok) throw new Error(response.status === 429 ? 'Wait a minute and try again.' : 'Could not save dismissal. Try again.');
+      if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+      dialog.remove();
+      if (navigateTo) location.assign(navigateTo);
+      return true;
+    } catch (error) {
+      busy = false;
+      if (ok) ok.disabled = false;
+      showMessage(issue, error.message || 'Could not save dismissal. Try again.');
+      return false;
+    }
+  };
+
+  const head = element('div', 'changelog-head');
+  if (changelog.date) head.append(element('span', 'changelog-kicker', 'What’s new · ' + changelog.date));
+  const heading = element('h2', '', changelog.title || 'What’s new');
+  heading.id = 'changelog-heading';
+  head.append(heading);
+
+  const list = element('ul', 'changelog-list');
+  for (const item of changelog.items || []) {
+    const li = element('li');
+    li.append(element('strong', '', item.title || ''));
+    if (item.body) li.append(element('p', '', item.body));
+    if (item.href && item.link) {
+      const a = pageLink(item.link, item.href);
+      if (a.tagName === 'A') {
+        a.addEventListener('click', (event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+          event.preventDefault();
+          dismiss(a.getAttribute('href'));
+        });
+      }
+      li.append(a);
+    }
+    list.append(li);
+  }
+
+  const actions = element('div', 'changelog-actions');
+  ok = button('Got it', () => dismiss(), 'changelog-dismiss');
+  ok.autofocus = true;
+  actions.append(ok, element('span', 'changelog-note', 'Won’t show again until the next update.'), issue);
+
+  dialog.append(head, list, actions);
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); dismiss(); });
+  document.body.append(dialog);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
 }
 
 // The text of an update, with the web addresses the server found in it made into links.

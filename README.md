@@ -47,6 +47,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
 | `feed.js` | The Feed, follows, saved posts and site-wide search, with the same visibility rules as each post's own page. |
 | `starter.js` | Optional 7-step onboarding checklist computed from existing records and folded into `/api/feed`. |
+| `changelog.js` | One-time member release changelog shown on login via `/api/me/nav` and permanently dismissed per version via `/api/me/changelog`. |
 | `public/home.html`, `public/home.js` | Feed at `/feed` (alias `/home`): Everyone, Following and Saved, Starter checklist card, and site-wide search. |
 | `guests.js`, `guest-board.js` | Hardened external guests: member nominations/cosigns, required moderator/staff approval, single-use 7-day expiring sign-in links, opt-in sharing, guest reach-outs, and guest board openings. |
 | `public/guests.html`, `public/guests.js` | Member Guests tab at `/guests` (4th tab under Networking): requests, board, cosigns, links, moderator controls, and sharing settings. |

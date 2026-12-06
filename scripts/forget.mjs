@@ -205,7 +205,7 @@ try {
       + ' WHERE id IN (SELECT guest_id FROM guest_cosigns WHERE member_id = ' + value + ') OR approved_by = ' + value);
     d1('UPDATE guests SET nominated_by = NULL WHERE nominated_by = ' + value);
     d1('UPDATE guests SET approved_by = NULL WHERE approved_by = ' + value);
-    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','bookmarks','launch_coauthors','starter_hidden','guest_sharing','guest_cosigns','guest_reachouts','opening_interest')");
+    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','bookmarks','launch_coauthors','starter_hidden','changelog_seen','guest_sharing','guest_cosigns','guest_reachouts','opening_interest')");
     for (const { name } of tables) {
       d1('DELETE FROM ' + name + ' WHERE member_id = ' + value);
       const [check] = d1('SELECT COUNT(*) AS remaining FROM ' + name + ' WHERE member_id = ' + value);
@@ -237,6 +237,7 @@ try {
       'SELECT 1 FROM opening_interest WHERE opening_id NOT IN (SELECT id FROM guest_openings)',
       `SELECT 1 FROM guest_cosigns WHERE member_id = ${value}`,
       `SELECT 1 FROM starter_hidden WHERE member_id = ${value}`,
+      `SELECT 1 FROM changelog_seen WHERE member_id = ${value}`,
     ];
     // At most 5 SELECT terms a compound query, as above.
     for (let offset = 0; offset < guestChecks.length; offset += 5) {
@@ -244,7 +245,7 @@ try {
       if (related.remaining !== 0) throw new Error('Guest records about them remain in D1');
     }
   }
-  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, reports they sent and moderation records about their posts, the hidden starter checklist, what they show guests, their guest cosigns, nominations and approvals (and guests nobody cosigns any more), requests guests sent them and their notes on guests\' posts, and member additions removed from D1.');
+  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, reports they sent and moderation records about their posts, the hidden starter checklist, dismissed changelog record, what they show guests, their guest cosigns, nominations and approvals (and guests nobody cosigns any more), requests guests sent them and their notes on guests\' posts, and member additions removed from D1.');
 } catch (error) {
   failures.push('D1 deletion could not be verified' + (error?.message ? ' (' + error.message + ')' : '') + '. Rerun the command with the Discord ID.');
 }
