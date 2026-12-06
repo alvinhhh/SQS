@@ -34,6 +34,8 @@ intro in full, searchable by subject, with their links and any contact details t
 | `asks.js` | Storage, filtering and 14-day expiry for the Asks & Offers board. |
 | `public/radar.html`, `public/radar.js` | Live "Now" status board and opt-in city / travel radar with cohort overlap matching. |
 | `radar.js` | Storage, city normalization, trip validation, and overlap matching for live "Now" status and Radar. |
+| `public/sunday.html`, `public/sunday.js` | Weekly Sidequest Sundays ship log auto-compiled from launches and progress updates. |
+| `sunday-log.js` | Weekly issue grouping and summary compiler over existing launches, launch updates, and progress updates. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `public/login.html` | The sign-in page. |

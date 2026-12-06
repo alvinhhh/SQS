@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+<title>Ship log · SQS Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<style>
+  /* Swiss editorial issue register: ink on paper, heavy rules, tabular figures, and one yellow mark. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --rule: color-mix(in srgb, var(--ink) 18%, transparent);
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, footer button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) { a:hover, button:hover { background: var(--mark); color: var(--on-mark); } }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- masthead: site navigation on the left, issue cover on the right ---------- */
+  .top { padding-bottom: 32px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 12px; font-size: 14px; }
+  .tools a[aria-current="page"] { font-weight: 700; text-decoration: none; background: var(--mark); color: var(--on-mark); padding: 0 5px; margin-left: -5px; }
+  .tools button { color: var(--quiet); }
+
+  #notice { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); font-size: 14px; }
+  .eyebrow-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 10px; }
+  .eyebrow { display: inline-block; padding: 2px 7px; background: var(--ink); color: var(--paper); font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  .eyebrow.active { background: var(--mark); color: var(--on-mark); }
+  .week-range { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 56px); font-weight: 700; line-height: 0.96; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .lede { max-width: 56ch; margin: 12px 0 0; font-size: 18px; line-height: 1.35; color: var(--quiet); overflow-wrap: anywhere; }
+
+  /* Issue switcher & CTAs */
+  .issue-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 20px; padding-top: 14px; border-top: 2px solid var(--ink); font-size: 14px; }
+  .nav-step { font-weight: 700; white-space: nowrap; }
+  .picker-wrap { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+  #issue-picker {
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid var(--ink);
+    border-radius: 0;
+    background-color: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #issue-picker option { background-color: var(--paper); color: var(--ink); }
+
+  .cta-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 14px; }
+  .cta {
+    display: inline-block;
+    padding: 6px 12px;
+    border: 2px solid var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    text-decoration: none;
+    line-height: 1.2;
+  }
+  .cta-primary { background: var(--ink); color: var(--paper); }
+  @media (hover: hover) {
+    .cta:hover { background: var(--mark); color: var(--on-mark); border-color: var(--ink); }
+  }
+
+  .only-you {
+    margin: 14px 0 0;
+    padding: 8px 12px;
+    border-left: 4px solid var(--mark);
+    background: color-mix(in srgb, var(--mark) 14%, transparent);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+
+  /* ---------- Swiss stats strip ---------- */
+  .stats-band { border-top: 5px solid var(--ink); border-bottom: 2px solid var(--ink); padding: 18px 0; }
+  .stats-label { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--quiet); padding-top: 4px; }
+  .stats-grid { display: flex; flex-wrap: wrap; gap: 16px 32px; margin: 0; padding: 0; list-style: none; }
+  .stat { display: flex; flex-direction: column; min-width: 82px; }
+  .stat-value { font-size: 30px; font-weight: 700; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+  .stat-name { margin-top: 4px; font-size: 13px; color: var(--quiet); }
+
+  /* ---------- loading & empty ---------- */
+  .sheet-top { border-top: 5px solid var(--ink); padding: 28px 0 44px; }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+  .back { margin: 16px 0 0; font-size: 15px; }
+
+  /* ---------- editorial sections ---------- */
+  .issue-section { border-top: 2px solid var(--ink); padding: 24px 0 44px; }
+  .issue-section.first { border-top-width: 5px; }
+  .stats-band:not([hidden]) + #sections .issue-section.first { border-top-width: 0; padding-top: 28px; }
+  .section-num { display: block; margin-bottom: 4px; font: 700 12px/1 var(--mono); letter-spacing: 0.06em; color: var(--quiet); }
+  .issue-section h2, #empty-state h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; }
+  .section-meta { margin: 6px 0 0; font-size: 14px; color: var(--quiet); }
+
+  .entries, .updates-list { margin: 0; padding: 0; list-style: none; }
+
+  /* Launches shipped */
+  .launch-card { padding: 0 0 24px; border-bottom: 1px solid var(--rule); }
+  .launch-card:last-child { padding-bottom: 0; border-bottom: 0; }
+  .launch-card + .launch-card { padding-top: 24px; }
+  .launch-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 18px; }
+  .launch-title-col { min-width: 0; flex: 1; }
+  .launch-card h3 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.18; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+  .project-badge { display: inline-block; margin: 6px 0 0; padding: 1px 6px; border: 1px solid var(--ink); font-size: 12px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+  .tagline { max-width: 64ch; margin: 8px 0 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+
+  .pills { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+  .vote-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border: 2px solid var(--ink);
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .vote-pill.has-votes { background: var(--mark); color: var(--on-mark); border-color: var(--ink); }
+  .comment-pill {
+    display: inline-block;
+    font-size: 13px;
+    color: var(--quiet);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-top: 10px; font-size: 14px; color: var(--quiet); }
+  .byline { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; color: var(--ink); }
+  .who { font-weight: 700; overflow-wrap: anywhere; }
+  .handle { color: var(--quiet); font-weight: 400; overflow-wrap: anywhere; }
+  .you { display: inline-block; padding: 0 5px; font-size: 12px; font-weight: 700; line-height: 1.45; background: var(--mark); color: var(--on-mark); }
+  .day { color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .tags-inline { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 8px; font-size: 13px; color: var(--quiet); }
+  .tag { padding: 1px 6px; border: 1px solid var(--rule); }
+
+  /* Launch updates & progress updates */
+  .update-card { padding: 0 0 22px; border-bottom: 1px solid var(--rule); }
+  .update-card:last-child { padding-bottom: 0; border-bottom: 0; }
+  .update-card + .update-card { padding-top: 22px; }
+  .update-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 14px; }
+  .launch-ref { font-size: 17px; font-weight: 700; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+  .update-sub { margin-top: 4px; font-size: 14px; }
+  .update-body { max-width: 66ch; margin: 10px 0 0; font-size: 16px; line-height: 1.58; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* Builders who shipped */
+  .builders-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+  .builder-card { padding: 12px 14px; border: 1px solid var(--ink); display: flex; flex-direction: column; gap: 4px; }
+  .builder-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+  .builder-handle { font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; }
+  .ship-count { margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--quiet); font-variant-numeric: tabular-nums; }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 24px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; margin-bottom: 24px; }
+    .tools { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; margin-top: 0; }
+    .tools a[aria-current="page"] { margin-left: 0; }
+    h1 { font-size: 38px; }
+    .lede { font-size: 16px; }
+    .stats-label { margin-bottom: 10px; padding-top: 0; }
+    .stat-value { font-size: 26px; }
+    .issue-section { padding: 20px 0 32px; }
+    .issue-section .side, #empty-state .side { margin-bottom: 16px; }
+    .launch-head { flex-direction: column; }
+    .pills { flex-direction: row; align-items: center; }
+    .builders-grid { grid-template-columns: 1fr; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <nav class="tools" aria-label="Site navigation">
+        <a href="/">Directory</a>
+        <a href="/launches">Launches</a>
+        <a href="/network">Network</a>
+        <a href="/asks">Asks</a>
+        <a href="/radar">Radar</a>
+        <a href="/sunday" aria-current="page">Ship log</a>
+        <a id="my-page" hidden>My page</a>
+        <button type="button" id="theme"></button>
+      </nav>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <div class="eyebrow-row">
+        <span id="eyebrow" class="eyebrow">WEEKLY SHIP LOG</span>
+        <span id="week-range" class="week-range" hidden></span>
+      </div>
+      <h1 id="heading">Sunday Ship Log</h1>
+      <p id="lede" class="lede">Every Monday-to-Sunday week of launches and progress updates, compiled automatically.</p>
+
+      <div id="issue-nav" class="issue-nav" hidden>
+        <a id="prev-issue" class="nav-step" hidden>← Earlier issue</a>
+        <label id="picker-wrap" class="picker-wrap" hidden>
+          <span class="sr-only">Choose a weekly issue</span>
+          <select id="issue-picker" aria-label="Choose a weekly issue"></select>
+        </label>
+        <a id="next-issue" class="nav-step" hidden>Newer issue →</a>
+      </div>
+
+      <div id="cta-bar" class="cta-bar" hidden>
+        <a id="cta-launch" class="cta cta-primary" href="/launches#new">Post a launch</a>
+        <a id="cta-update" class="cta">Post an update</a>
+      </div>
+
+      <p id="only-you" class="only-you" hidden>Only you can see your own launches and updates here while your page is set to “Only you”.</p>
+    </div>
+  </header>
+
+  <div id="loading" class="row sheet-top" aria-live="polite">
+    <div class="side"></div>
+    <div class="main">
+      <p id="loading-text" class="quiet">Loading</p>
+      <p id="error-back" class="back" hidden><a href="/sunday">Back to latest issue</a></p>
+    </div>
+  </div>
+
+  <main id="issue-content" hidden>
+    <div id="stats-band" class="stats-band row" hidden>
+      <div class="side"><span class="stats-label">This week in numbers</span></div>
+      <div class="main">
+        <ul id="stats-grid" class="stats-grid"></ul>
+      </div>
+    </div>
+
+    <div id="sections">
+      <section id="empty-state" class="row sheet-top" hidden>
+        <div class="side">
+          <span class="section-num">00</span>
+          <h2>Quiet week</h2>
+        </div>
+        <div class="main">
+          <p id="empty-message" class="quiet"></p>
+          <p id="empty-back" class="back" hidden><a href="/sunday">Read the latest issue</a></p>
+        </div>
+      </section>
+
+      <section id="launches-section" class="issue-section row" hidden>
+        <div class="side">
+          <span class="section-num" data-section-num></span>
+          <h2>Launches shipped</h2>
+          <p id="launches-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="launches-list" class="entries"></ol>
+        </div>
+      </section>
+
+      <section id="launch-updates-section" class="issue-section row" hidden>
+        <div class="side">
+          <span class="section-num" data-section-num></span>
+          <h2>Launch updates</h2>
+          <p id="launch-updates-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="launch-updates-list" class="updates-list"></ol>
+        </div>
+      </section>
+
+      <section id="progress-updates-section" class="issue-section row" hidden>
+        <div class="side">
+          <span class="section-num" data-section-num></span>
+          <h2>Progress updates</h2>
+          <p id="progress-updates-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="progress-updates-list" class="updates-list"></ol>
+        </div>
+      </section>
+
+      <section id="builders-section" class="issue-section row" hidden>
+        <div class="side">
+          <span class="section-num" data-section-num></span>
+          <h2>Builders who shipped</h2>
+          <p id="builders-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ul id="builders-list" class="builders-grid"></ul>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">The Sunday Ship Log is for signed-in SQS members. Each edition automatically collects launches, launch updates, and progress updates posted Monday through Sunday.</p>
+  </footer>
+</div>
+<script type="module" src="/sunday.js"></script>
+</body>
+</html>

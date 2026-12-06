@@ -13,6 +13,7 @@ import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpda
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { changeTrip, createTrip, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
+import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
@@ -121,6 +122,8 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/profile.html' : '/login.html');
     case '/launches':
       return page(request, env, (await readSession(request, env)) ? '/launches.html' : '/login.html');
+    case '/sunday':
+      return page(request, env, (await readSession(request, env)) ? '/sunday.html' : '/login.html');
     case '/radar':
       return page(request, env, (await readSession(request, env)) ? '/radar.html' : '/login.html');
     case '/network':
@@ -133,6 +136,7 @@ async function route(request, env, ctx) {
     case '/network.js':
     case '/asks.js':
     case '/radar.js':
+    case '/sunday.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css': {
@@ -162,6 +166,8 @@ async function route(request, env, ctx) {
       return saving ? profileWrite(request, env, 'new-intro-request') : new Response(null, { status: 405 });
     case '/api/asks':
       return asks(request, env);
+    case '/api/sunday':
+      return sunday(request, env);
     case '/api/me/launches':
       return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
     case '/api/me/asks':
@@ -732,6 +738,51 @@ async function radar(request, env) {
   const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
   return json({
     ...feed,
+    onlyYou,
+    mine: ownId && !doc.demo ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
+  });
+}
+
+// ---------- sunday ship log ----------
+
+// One weekly Sidequest Sundays issue auto-compiled from existing launches and updates.
+async function sunday(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) {
+    const meta = sundayWeekOf(pacificTodayDate());
+    return json({
+      issue: { ...meta, number: 0, totalIssues: 0, prevWeek: null, nextWeek: null },
+      stats: { launchCount: 0, launchUpdateCount: 0, progressUpdateCount: 0, totalUpdates: 0, builderCount: 0, upvoteCount: 0, commentCount: 0 },
+      launches: [],
+      launchUpdates: [],
+      progressUpdates: [],
+      builders: [],
+      issues: [],
+      onlyYou: false,
+      mine: null,
+    });
+  }
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const db = await database(env);
+  const members = listedMembers(doc, viewer);
+  const identities = await profileIndex(doc);
+  const shared = await allSharedProfileUrls(db, identities);
+  const byline = (memberId) => {
+    const { name, discord, subjects } = members.get(memberId);
+    return {
+      author: name,
+      authorDiscord: discord,
+      subjects: subjects.slice(0, 4),
+      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    };
+  };
+  const { status, ...result } = await sundayIssue(db, ownId, members, byline, { week: asked.get('week') || '' });
+  if (status !== 200) return json(result, status);
+  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  return json({
+    ...result,
     onlyYou,
     mine: ownId && !doc.demo ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
   });
