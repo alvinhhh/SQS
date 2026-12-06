@@ -74,8 +74,9 @@ Discord profile picture from the same answer is kept in D1 (`member_avatars`) an
 ## Roles
 
 `roles.js` lists the people with a role, by Discord ID. Everyone on it is a moderator. The people who
-built the catalog get a flair such as Creator or Contributor. Academy staff get their own flair, are
-listed apart from SQS members as the Academy team above the directory, and are left out of peer matching. Change the
+built the catalog get a flair such as Creator or Contributor. Academy staff get their own flair and are
+listed apart from SQS members as the Academy team above the directory. They are still matched and
+ranked like everyone else, so they also appear in a member's "For you" order and Top 5. Change the
 list there and redeploy. The local preview (`npm run dev:preview`) gives fictional members stand-in roles
 through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
 
