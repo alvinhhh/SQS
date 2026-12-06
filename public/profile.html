@@ -49,6 +49,18 @@
   .facts .follow { color: var(--ink); font-weight: 700; padding: 0 8px; border: 1px solid var(--ink); }
   .facts .follow[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   .facts .followers { color: var(--ink); }
+  #vouches-section { padding: 22px 0 26px; border-top: 2px solid var(--ink); }
+  .small { font-size: 13px; margin: 6px 0 0; }
+  .vouches { list-style: none; margin: 0; padding: 0; }
+  .vouches > li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 2px 12px; padding: 10px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .vouches .by { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; font-size: 14px; }
+  .vouches .by .name { font-weight: 700; }
+  .vouches .day { color: var(--quiet); font-size: 13px; }
+  .vouches .text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 66ch; }
+  .vouches .actions { margin-top: 4px; }
+  #vouch-form textarea { width: 100%; max-width: 560px; min-height: 90px; padding: 6px 8px; border: 1px solid var(--quiet); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; }
+  #vouch-form .actions { margin-top: 6px; }
+  .launch .with { margin: 2px 0 0; font-size: 14px; color: var(--quiet); }
   .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
   #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
   /* Who can see the page: two words, the chosen one underlined, like the directory's ordering. */
@@ -213,6 +225,11 @@
       </div>
     </section>
   </div>
+
+  <section id="vouches-section" class="row" hidden>
+    <div class="side"><h2>Vouches</h2><p class="quiet small">What other members say about working with them.</p></div>
+    <div class="main"><ul id="vouches" class="vouches"></ul><p id="vouches-empty" class="quiet" hidden>No vouches yet.</p><div id="vouch-form"></div></div>
+  </section>
 
   <footer class="row">
     <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>

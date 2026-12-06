@@ -2,14 +2,15 @@
 //
 // A notification says that something happened to one of the member's own things: a comment on
 // their post, a mention, an upvote, an intro request or its answer, a post about to leave the open
-// board, a post a moderator hid, the week's ship log, a new follower, or a launch from someone they follow. It holds what kind it is, what it is
+// board, a post a moderator hid, the week's ship log, a new follower, a launch from someone they follow,
+// an invitation to co-author a launch or its answer, or a vouch. It holds what kind it is, what it is
 // about (by kind and number), who did it when that is already visible to the member, and when.
 // The words of posts are not copied: titles are looked up when the inbox is read.
 //
 // Unread notifications about the same thing are folded into one with a count ("3 new comments").
 // Nothing here is sent outside the site: there is no email and no Discord bot.
 
-export const NOTICE_KINDS = ['comment', 'mention', 'upvote', 'intro-request', 'intro-answer', 'ask-expiring', 'hidden', 'digest', 'follow', 'followed-launch'];
+export const NOTICE_KINDS = ['comment', 'mention', 'upvote', 'intro-request', 'intro-answer', 'ask-expiring', 'hidden', 'digest', 'follow', 'followed-launch', 'coauthor-invite', 'coauthor-answer', 'vouch'];
 export const INBOX_SIZE = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';

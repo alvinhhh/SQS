@@ -46,6 +46,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
 | `feed.js` | The home feed, follows, saved posts and the one search box, with the same visibility rules as each post's own page. |
 | `public/home.html`, `public/home.js` | Home at `/home`: Everyone, Following and Saved, and search across members, launches, asks, updates and projects. |
+| `collab.js` | Co-authors on launches (invite, accept, leave) and vouches on member pages. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
 | `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page, with the "Inbox (n)" link. |
 | `public/login.html` | The sign-in page. |
@@ -77,7 +78,7 @@ through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
 ## Moderation and the organizer view
 
 Any signed-in member can report a launch, a launch update, a progress update, an ask or offer, a
-comment or a README (`POST /api/me/reports`). Moderators work the queue at `/organizer`: reports are
+comment, a vouch or a README (`POST /api/me/reports`). Moderators work the queue at `/organizer`: reports are
 grouped by post with their reasons and notes, never with who sent them. Hiding a post
 (`POST /api/mod/actions`) keeps it from everyone but its author, who sees a note; nothing is deleted,
 and showing it again restores it as it was. Every action goes to `moderation_log`.
@@ -96,6 +97,15 @@ posts are private to the member who made them; the followed member gets a notifi
 a count. A new launch tells its author's followers. `GET /api/search` gives the best few of each
 kind: members (name, Discord username, subjects), launches, open asks and offers, progress updates
 and projects.
+
+## Co-authors and vouches
+
+The author of a launch invites up to five co-authors by name (`POST /api/me/launches/<id>/coauthors`
+with a page key, from the launch page). An invited member is named only after they accept
+(`POST /api/me/coauthors`); then the launch shows them and is listed on their page as well. They can
+leave, and the author can take anyone off; only the author edits. Members vouch for each other with a
+short note on the other's page (`POST /api/me/vouches`), one a pair. The member it is about can take
+any vouch off; vouches follow the page's "Only you" switch and can be reported and hidden.
 
 ## Notifications and scheduled upkeep
 

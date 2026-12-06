@@ -344,6 +344,25 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 10').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (10)').run();
 }
 
+// Co-authors and vouches: the walker launch names the first member (accepted), the sky launch has
+// invited the first member (waiting), and two members vouch for the first.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 11').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const launchId = (member, request) => sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(member, request)?.id;
+  const walker = launchId(fourth.id, 'preview-launch-walker'), sky = launchId(second.id, 'preview-launch-sky');
+  const coauthor = sqlite.prepare('INSERT OR IGNORE INTO launch_coauthors (launch_id, member_id, status, created) VALUES (?, ?, ?, ?)');
+  if (walker) coauthor.run(walker, first.id, 'accepted', now - 30 * hour);
+  if (sky) {
+    coauthor.run(sky, first.id, 'invited', now - 2 * hour);
+    sqlite.prepare("INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, created) VALUES (?, 'coauthor-invite', ?, 'launch', ?, ?)").run(first.id, second.id, String(sky), now - 2 * hour);
+  }
+  const vouch = sqlite.prepare('INSERT OR IGNORE INTO vouches (voucher_id, vouchee_id, body, day, created, updated) VALUES (?, ?, ?, ?, ?, ?)');
+  vouch.run(second.id, first.id, 'Explained sparse autoencoders to me in ten minutes with a whiteboard and zero jargon. Patient, precise, and ships demos people actually use.', '12/2/26', now - 90 * hour, now - 90 * hour);
+  vouch.run(fourth.id, first.id, 'Debugged my walker’s IMU drift over a weekend call. Asks the right questions before touching code.', '12/4/26', now - 40 * hour, now - 40 * hour);
+  sqlite.prepare('INSERT INTO preview_seed VALUES (11)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];

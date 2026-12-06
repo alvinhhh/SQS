@@ -24,6 +24,7 @@ import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openRepor
 import { organizerStats } from './organizer.js';
 import { askReminders, digestWanted, markRead, noticesFor, notify, pruneNotices, setDigest, unreadCount, weeklyDigest } from './notifications.js';
 import { followerIds, homeFeed, isFollowing, searchAll, setBookmark, setFollow } from './feed.js';
+import { answerCoauthor, coauthoredIds, coauthorsOf, deleteVouch, dismissVouch, saveVouch, setCoauthor, vouchesFor } from './collab.js';
 import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
@@ -88,13 +89,13 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
   const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks|trips)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
-  const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
+  const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates|coauthors)$/.exec(url.pathname) : null;
   const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
@@ -120,6 +121,7 @@ async function route(request, env, ctx) {
   if (updatingNetwork) return profileWrite(request, env, updatingNetwork[1] === 'contacts' ? 'contact' : 'wish', updatingNetwork[2]);
   if (updatingIntro) return profileWrite(request, env, 'intro-request', updatingIntro[1]);
   if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask', trips: 'trip' }[updating[1]], updating[2]);
+  if (acting && acting[2] === 'coauthors') return coauthorInvite(request, env, Number(acting[1]));
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
   const avatarAsked = AVATAR_ROUTE.exec(url.pathname);
@@ -186,6 +188,10 @@ async function route(request, env, ctx) {
       return saving ? follow(request, env) : new Response(null, { status: 405 });
     case '/api/me/bookmarks':
       return saving ? bookmark(request, env) : new Response(null, { status: 405 });
+    case '/api/me/coauthors':
+      return saving ? coauthorAnswer(request, env) : new Response(null, { status: 405 });
+    case '/api/me/vouches':
+      return saving ? vouch(request, env) : new Response(null, { status: 405 });
     case '/api/me/reports':
       return saving ? report(request, env) : new Response(null, { status: 405 });
     case '/api/mod/actions':
@@ -533,8 +539,9 @@ async function profile(request, env) {
     // The markdown itself and the page's settings go only to the member whose page it is.
     page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision, ...(pageHidden ? { hidden: true } : {}) } : { tree, layout: page.layout },
     projects: shown ? await projectsFor(db, memberId) : [],
-    // Whose they are is already known from the page; the Discord id is not sent with each.
-    launches: shown ? (await launchesBy(db, memberId, ownEntryId(doc, viewer))).map(({ memberId: owner, ...line }) => line) : [],
+    // Their own launches, then the ones they co-wrote (with whose they are).
+    launches: shown ? await pageLaunches(db, doc, viewer, env, memberId) : [],
+    ...(shown ? await pageVouches(db, doc, viewer, env, memberId, own) : { vouches: [] }),
     // Oldest first, as the entry in the directory shows them.
     updates: await updatesFor(db, memberId, own),
     status: live.status,
@@ -642,6 +649,7 @@ function describer(doc, members, identities) {
     if (target.kind === 'launch' || target.kind === 'launch-update') url = '/launches#' + target.launchId;
     else if (target.kind === 'comment') url = target.launchId ? '/launches#' + target.launchId + '-comments' : profileOf(target.pageOwner);
     else if (target.kind === 'update' || target.kind === 'page') url = profileOf(target.owner);
+    else if (target.kind === 'vouch') url = profileOf(target.pageOwner);
     else url = '/asks';
     return { author, ...(url ? { url } : {}) };
   };
@@ -716,7 +724,7 @@ async function readerContext(request, env, viewer) {
   const members = await membersFor(doc, viewer, env);
   const identities = await profileIndex(doc);
   const byline = bylineMaker(members, await allSharedProfileUrls(db, identities));
-  return { doc, ownId, db, members, byline };
+  return { doc, ownId, db, members, byline, identities };
 }
 
 // The home feed: everyone's posts, the posts of members the reader follows, or the reader's saved posts.
@@ -746,7 +754,10 @@ async function search(request, env) {
     members: result.members.map((memberId) => {
       const member = members.get(memberId);
       const by = byline(memberId);
+      // The page key names a member to invite as a co-author. It is given only where the page link
+      // already is (pages members can see), so search shows nothing new.
       return { name: member.name, discord: member.discord, subjects: (member.subjects || []).slice(0, 4), ...bylineIdentity(member),
+        ...(by.profileUrl ? { key: by.profileUrl.slice('/profile#'.length) } : {}),
         ...(by.profileUrl ? { profileUrl: by.profileUrl } : {}), ...(memberId === ownId ? { you: true } : {}) };
     }),
     launches: result.launches.map(line),
@@ -797,6 +808,115 @@ async function tellFollowers(db, memberId, launchId) {
   for (const followerId of await followerIds(db, memberId)) {
     await notify(db, { memberId: followerId, kind: 'followed-launch', actorId: memberId, targetKind: 'launch', targetId: launchId, once: true });
   }
+}
+
+// ---------- co-authors and vouches ----------
+
+// Adds who co-wrote each launch: accepted co-authors for everyone; for the author, invitations
+// still waiting too; for an invited member, that they are invited (`detail`: one launch in full).
+async function withCoauthors(db, lines, members, identities, ownId, detail = false) {
+  if (!lines.length) return lines;
+  const found = await coauthorsOf(db, lines.map((line) => line.id));
+  const shared = await allSharedProfileUrls(db, identities);
+  const person = (memberId) => {
+    const member = members.get(memberId);
+    return { name: member.name, ...bylineIdentity(member), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+      ...(detail && identities.byMember.has(memberId) ? { key: identities.byMember.get(memberId) } : {}) };
+  };
+  return lines.map((line) => {
+    const rows = (found.get(Number(line.id)) || []).filter((row) => members.has(row.memberId));
+    const accepted = rows.filter((row) => row.status === 'accepted');
+    const extra = {};
+    if (accepted.length) extra.coauthors = accepted.map((row) => ({ ...person(row.memberId), ...(row.memberId === ownId ? { you: true } : {}) }));
+    if (detail && line.you) extra.invited = rows.filter((row) => row.status === 'invited').map((row) => person(row.memberId));
+    const mine = rows.find((row) => row.memberId === ownId);
+    if (detail && mine) extra.coauthor = mine.status;
+    return { ...line, ...extra };
+  });
+}
+
+// A member's page lists their own launches and, after them, those they co-wrote.
+async function pageLaunches(db, doc, viewer, env, memberId) {
+  const readerId = ownEntryId(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
+  const identities = await profileIndex(doc);
+  const own = (await launchesBy(db, memberId, readerId)).map(({ memberId: owner, ...line }) => line);
+  const others = [];
+  for (const id of await coauthoredIds(db, memberId)) {
+    const found = await launchFor(db, id, readerId);
+    if (!found || !members.has(found.memberId) || found.memberId === memberId) continue;
+    const { body, tree, updates, links, memberId: owner, revision, voted, ...line } = found;
+    others.push({ ...line, coauthored: true, author: members.get(owner).name });
+  }
+  return withCoauthors(db, [...own, ...others], members, identities, readerId);
+}
+
+// The vouches on a member's page, and what the reader may do: write or change theirs, or (on their
+// own page) take any off.
+async function pageVouches(db, doc, viewer, env, memberId, own) {
+  const readerId = doc.demo ? null : ownEntryId(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
+  const shared = await allSharedProfileUrls(db, await profileIndex(doc));
+  const byline = bylineMaker(members, shared);
+  const rows = (await vouchesFor(db, memberId, readerId)).filter((row) => members.has(row.memberId));
+  const vouches = rows.map(({ memberId: writer, ...row }) => ({ ...row, ...byline(writer), ...(writer === readerId ? { you: true } : {}) }));
+  const page = await pageFor(db, memberId);
+  return {
+    vouches,
+    canVouch: Boolean(readerId && !own && page.visibility !== 'private'),
+    ...(own ? { canDismiss: true } : {}),
+  };
+}
+
+async function launchOwnerInput(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return { refusal };
+  if (!env.DB) return { refusal: json({ message: 'Saving is unavailable.' }, 503) };
+  const { problem, input } = await readJson(request);
+  if (problem) return { refusal: problem };
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!ownId) return { refusal: json({ message: 'You need a catalog entry of your own for this.' }, 403) };
+  return { viewer, input, doc, ownId, db: await database(env) };
+}
+
+// The author invites a member by page key ({ key, invite: true }) or takes them off ({ key, invite: false }).
+async function coauthorInvite(request, env, launchId) {
+  const { refusal, viewer, input, doc, ownId, db } = await launchOwnerInput(request, env);
+  if (refusal) return refusal;
+  if (typeof input.invite !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
+  const memberId = await resolveProfile(doc, input.key);
+  const members = await membersFor(doc, viewer, env);
+  if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
+  const { status, ...result } = await setCoauthor(db, ownId, launchId, memberId, input.invite);
+  if (status !== 200) return json(result, status);
+  const found = await launchFor(db, launchId, ownId);
+  const [line] = await withCoauthors(db, [{ id: launchId, you: true, memberId: found.memberId }], members, await profileIndex(doc), ownId, true);
+  return json({ coauthors: line.coauthors || [], invited: line.invited || [] });
+}
+
+// The invited member answers: { launchId, accept: true } to be named, false to decline or leave.
+async function coauthorAnswer(request, env) {
+  const { refusal, input, ownId, db } = await launchOwnerInput(request, env);
+  if (refusal) return refusal;
+  const { status, ...result } = await answerCoauthor(db, ownId, Number(input.launchId), input.accept);
+  return json(result, status);
+}
+
+// { key, text } writes or changes the reader's vouch; { key, remove: true } deletes it;
+// { id, dismiss: true } takes a vouch off the reader's own page.
+async function vouch(request, env) {
+  const { refusal, viewer, input, doc, ownId, db } = await launchOwnerInput(request, env);
+  if (refusal) return refusal;
+  if (input.dismiss === true) {
+    const { status, ...result } = await dismissVouch(db, ownId, Number(input.id));
+    return json(result, status);
+  }
+  const memberId = await resolveProfile(doc, input.key);
+  const members = await membersFor(doc, viewer, env);
+  if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
+  const { status, ...result } = input.remove === true ? await deleteVouch(db, ownId, memberId) : await saveVouch(db, ownId, memberId, input);
+  return json(result, status);
 }
 
 // ---------- notifications ----------
@@ -854,6 +974,7 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'intro') { url = '/network#requests'; title = introLabels.get(row.targetId) || null; }
     if (row.targetKind === 'week') url = '/sunday#' + row.targetId;
     if (row.targetKind === 'member') url = profileOf(row.targetId);
+    if (row.targetKind === 'vouch' && row.kind === 'vouch') url = profileOf(ownId);
     const actor = row.actorId ? members.get(row.actorId) : null;
     return {
       id: row.id, kind: row.kind, about: row.targetKind, count: row.count, read: row.read, created: row.created,
@@ -946,7 +1067,8 @@ async function launches(request, env) {
   const shared = await sharedProfileUrls(db, identities, found.map(line => line.memberId));
   return json({
     // Only people who are in the directory now: a launch does not outlast its author's entry.
-    launches: found.filter((line) => members.has(line.memberId)).map((line) => bylined(line, members, shared, ownId)),
+    launches: await withCoauthors(db, found.filter((line) => members.has(line.memberId)).map((line) => bylined(line, members, shared, ownId)),
+      members, identities, ownId),
     next,
     // What a member needs in order to write one: their own page, and the projects it can be about.
     mine: ownId ? { profileUrl: '/profile#' + identities.byMember.get(ownId),
@@ -966,7 +1088,9 @@ async function launch(request, env) {
   const db = await database(env);
   const found = await launchFor(db, asked.get('id'), ownId);
   if (!found || !members.has(found.memberId)) return unavailable();
-  const shown = { launch: await launchInFull(found, env, members, await profileIndex(doc), ownId) };
+  const identities = await profileIndex(doc);
+  const [full] = await withCoauthors(db, [await launchInFull(found, env, members, identities, ownId)], members, identities, ownId, true);
+  const shown = { launch: full };
   // Upvotes come from members with an entry of their own, on launches that are not theirs.
   if (found.memberId !== ownId) return json({ ...shown, canVote: Boolean(ownId) });
   // For its author: the projects it can be about, and whether their page's switch is hiding it.

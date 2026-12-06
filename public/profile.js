@@ -379,6 +379,11 @@ function paintLaunches() {
     item.append(title);
     if (launch.project) item.append(element('p', 'about', 'Project: ' + launch.project));
     if (launch.tagline) item.append(element('p', 'copy', launch.tagline));
+    const people = launch.coauthors || [];
+    if (launch.coauthored || people.length) {
+      const others = people.map((person) => person.name).filter((name) => name !== profile.person.name);
+      item.append(element('p', 'with', launch.coauthored ? 'Co-authored with ' + [launch.author, ...others].join(', ') : 'With ' + others.join(', ')));
+    }
     const facts = element('div', 'facts');
     facts.append(element('span', '', launch.day + (launch.updateDays ? ' (updated ' + launch.updateDays.at(-1) + ')' : '')));
     if (launch.votes) facts.append(element('span', '', launch.votes === 1 ? '1 upvote' : launch.votes + ' upvotes'));
@@ -388,6 +393,85 @@ function paintLaunches() {
   byId('launches-empty').hidden = !(profile.canEdit && !launches.length);
   byId('launches-tools').replaceChildren();
   if (profile.canEdit) byId('launches-tools').append(pageLink('Write a launch', '/launches#new'));
+}
+
+// ---------- vouches ----------
+
+function paintVouches() {
+  const section = byId('vouches-section');
+  const vouches = profile.vouches || [];
+  section.hidden = !vouches.length && !profile.canVouch;
+  byId('vouches-empty').hidden = vouches.length > 0;
+  byId('vouches').replaceChildren(...vouches.map((vouch) => {
+    const item = element('li');
+    item.append(avatar(vouch.author, vouch.authorAvatar));
+    const body = element('div');
+    const by = element('div', 'by');
+    by.append(vouch.profileUrl ? pageLink(vouch.author, vouch.profileUrl, 'name') : element('span', 'name', vouch.author));
+    const role = flair(vouch);
+    if (role) by.append(role);
+    by.append(element('span', 'day', vouch.day));
+    body.append(by);
+    if (vouch.hidden) body.append(hiddenNotice());
+    body.append(element('p', 'text', vouch.text));
+    const actions = element('div', 'actions');
+    if (profile.canDismiss) {
+      actions.append(button('Take off my page', async () => {
+        try {
+          await requestJSON('/api/me/vouches', { method: 'POST', body: { id: vouch.id, dismiss: true } });
+          profile.vouches = profile.vouches.filter((each) => each.id !== vouch.id);
+          paintVouches();
+        } catch (error) { notice(error.message || 'Could not save that. Try again.'); }
+      }));
+    }
+    if (!vouch.you) actions.append(reportControl('vouch', vouch.id));
+    if (actions.childNodes.length) body.append(actions);
+    item.append(body);
+    return item;
+  }));
+  paintVouchForm();
+}
+
+// The reader's own vouch for this member: write it, change it, or delete it.
+function paintVouchForm() {
+  const host = byId('vouch-form');
+  if (!profile.canVouch) return host.replaceChildren();
+  const mine = (profile.vouches || []).find((vouch) => vouch.you);
+  if (mine && !host.dataset.editing) {
+    const actions = element('div', 'actions');
+    actions.append(
+      button('Change my vouch', () => { host.dataset.editing = '1'; paintVouchForm(); }),
+      button('Delete my vouch', () => saveVouch({ remove: true })));
+    return host.replaceChildren(actions);
+  }
+  const form = element('form');
+  const text = element('textarea');
+  text.maxLength = 400;
+  text.required = true;
+  text.value = mine ? mine.text : '';
+  text.placeholder = 'What is ' + profile.person.name + ' good at? What was working with them like?';
+  text.setAttribute('aria-label', 'Your vouch for ' + profile.person.name);
+  const actions = element('div', 'actions');
+  const save = element('button', '', mine ? 'Save' : 'Vouch for ' + profile.person.name);
+  save.type = 'submit';
+  actions.append(save);
+  if (mine) actions.append(button('Cancel', () => { delete host.dataset.editing; paintVouchForm(); }));
+  form.append(text, element('p', 'quiet small', 'Up to 400 characters. It shows on their page with your name; they can take it off.'), actions);
+  form.addEventListener('submit', (event) => { event.preventDefault(); saveVouch({ text: text.value }); });
+  host.replaceChildren(form);
+}
+
+async function saveVouch(body) {
+  try {
+    await requestJSON('/api/me/vouches', { method: 'POST', body: { key, ...body } });
+    delete byId('vouch-form').dataset.editing;
+    const fresh = await requestJSON('/api/profile', { query: { key } });
+    profile.vouches = fresh.vouches;
+    paintVouches();
+    notice(body.remove ? 'Your vouch is deleted.' : 'Your vouch is saved.');
+  } catch (error) {
+    notice(error.message || 'Could not save that. Try again.');
+  }
 }
 
 // ---------- the introduction they posted in Discord, and the updates added to it since ----------
@@ -442,6 +526,7 @@ async function load() {
   key = location.hash.slice(1);
   profile = null;
   byId('profile').hidden = true;
+  byId('vouches-section').hidden = true;
   byId('who').hidden = true;
   byId('loading').hidden = false;
   byId('loading').textContent = 'Loading';
@@ -460,6 +545,7 @@ async function load() {
     paintLaunches();
     paintIntro();
     paintLayout();
+    paintVouches();
     byId('profile').hidden = false;
     byId('loading').hidden = true;
   } catch (error) {

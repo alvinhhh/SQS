@@ -22,7 +22,7 @@ function linked(text, url) {
 
 const THINGS = new Map([
   ['launch', 'your launch'], ['launch-update', 'your launch update'], ['update', 'your progress update'], ['ask', 'your ask'],
-  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'],
+  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'], ['vouch', 'your vouch'],
 ]);
 const thing = (item) => THINGS.get(item.about) || 'your post';
 
@@ -43,6 +43,9 @@ function sentence(item) {
     case 'intro-answer': return [who, (item.meta && item.meta.status === 'accepted' ? ' accepted' : ' declined') + ' your intro for ', linked(item.title || 'a contact', item.url)];
     case 'follow': return [who, others + ' started following you. ', linked(item.count > 1 ? 'See the latest' : 'See their page', item.url)];
     case 'followed-launch': return [who, ' launched ', linked(item.title ? '“' + item.title + '”' : 'something new', item.url)];
+    case 'coauthor-invite': return [who, ' invited you to be named as a co-author of ', linked(item.title ? '“' + item.title + '”' : 'a launch', item.url), '. Accept or decline on the launch.'];
+    case 'coauthor-answer': return [who, ' accepted your invitation to co-author ', linked(target, item.url)];
+    case 'vouch': return [who, others + ' vouched for you. ', linked('See it on your page', item.url)];
     case 'ask-expiring': return ['Your ask ', linked(target, item.url), ' leaves the open board within two days. Resolve it, or post it again to keep it up.'];
     case 'hidden': return ['A moderator hid ', linked(thing(item), item.url), '. Only you can see it now. Edit it, or ask a moderator on Discord.'];
     case 'digest': {

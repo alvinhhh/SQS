@@ -85,6 +85,17 @@
   .by .who { font-size: 15px; }
   .by .handle { font-weight: 400; }
   .body .by { margin-top: 10px; }
+  .with { margin: 4px 0 0; font-size: 14px; }
+  .with .avatar { margin-right: 4px; }
+  .coauthor-tools { margin-top: 18px; font-size: 14px; }
+  .coauthor-tools h3 { margin: 0 0 4px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  .coauthor-tools ul { list-style: none; margin: 0 0 8px; padding: 0; }
+  .coauthor-tools li { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 2px 0; }
+  .coauthor-tools .state { color: var(--quiet); font-size: 12px; }
+  .coauthor-tools button { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  .coauthor-tools input { width: 100%; padding: 3px 6px; border: 1px solid var(--quiet); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; }
+  .coauthor-tools .picks { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; }
+  #coauthor-invite .actions { margin-top: 6px; }
   .body .facts { margin-top: 0; }
   .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; max-width: 66ch; margin: 8px 0 0; font-size: 14px; line-height: 1.6; color: var(--quiet); overflow-wrap: anywhere; }
   .links { display: flex; flex-direction: column; align-items: flex-start; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
@@ -232,11 +243,14 @@
       <div id="post-votes"></div>
       <div id="facts" class="facts"></div>
       <p class="by"><span id="author"></span><span id="author-you" class="you" hidden>You</span></p>
+      <p id="coauthors" class="with" hidden></p>
       <div id="post-links" class="links" hidden></div>
       <div id="post-tools" class="actions"></div>
+      <div id="coauthor-tools" class="coauthor-tools" hidden></div>
     </div>
     <div class="main">
       <p id="only-you" class="issue" hidden>Only you can see this while your page is set to “Only you”.</p>
+      <div id="coauthor-invite" class="issue" hidden></div>
       <div id="post" class="post"></div>
       <div id="launch-discussion"></div>
       <ul id="post-updates" class="notes" aria-live="polite" hidden></ul>

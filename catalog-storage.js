@@ -139,6 +139,11 @@ export const catalogSchema = [
   // Who follows whom, and the posts each member saved. Both are private to the member who made them.
   'CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, followee_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (follower_id, followee_id), CHECK (follower_id <> followee_id))',
   'CREATE INDEX IF NOT EXISTS follow_followee ON follows(followee_id)',
+  // Members named on a launch besides its author, once they accept; and notes vouching for a member.
+  "CREATE TABLE IF NOT EXISTS launch_coauthors (launch_id INTEGER NOT NULL REFERENCES member_launches(id) ON DELETE CASCADE, member_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'accepted')), created INTEGER NOT NULL, PRIMARY KEY (launch_id, member_id))",
+  'CREATE INDEX IF NOT EXISTS launch_coauthor_member ON launch_coauthors(member_id, status)',
+  'CREATE TABLE IF NOT EXISTS vouches (id INTEGER PRIMARY KEY AUTOINCREMENT, voucher_id TEXT NOT NULL, vouchee_id TEXT NOT NULL, body TEXT NOT NULL, day TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(voucher_id, vouchee_id), CHECK (voucher_id <> vouchee_id))',
+  'CREATE INDEX IF NOT EXISTS vouch_vouchee ON vouches(vouchee_id, created)',
   'CREATE TABLE IF NOT EXISTS bookmarks (member_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member_id, kind, target_id))',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,

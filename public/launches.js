@@ -96,6 +96,93 @@ function authorName(launch) {
   return byline;
 }
 
+// "with Ana, Ben": the co-authors who accepted, linked to their pages.
+function withNames(launch) {
+  const people = launch.coauthors || [];
+  if (!people.length) return null;
+  const line = document.createDocumentFragment();
+  line.append('with ');
+  people.forEach((person, place) => {
+    if (place) line.append(place === people.length - 1 ? ' and ' : ', ');
+    line.append(person.profileUrl ? pageLink(person.name, person.profileUrl) : element('span', '', person.name));
+  });
+  return line;
+}
+
+// For an invited member: accept or decline. For a co-author: leave.
+function paintInvitation(launch) {
+  const host = byId('coauthor-invite');
+  host.hidden = !launch.coauthor;
+  if (!launch.coauthor) return host.replaceChildren();
+  const answer = (accept) => async () => {
+    try {
+      const after = await requestJSON('/api/me/coauthors', { method: 'POST', body: { launchId: launch.id, accept } });
+      flash = after.coauthor === 'accepted' ? 'You are named on this launch, and it is listed on your page.' : 'You are no longer named on this launch.';
+      route();
+    } catch (error) {
+      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
+    }
+  };
+  const actions = element('div', 'actions');
+  if (launch.coauthor === 'invited') {
+    host.replaceChildren(element('span', '', (launch.author || 'Its author') + ' invited you to be named as a co-author. It would be listed on your page too.'), actions);
+    actions.append(button('Accept', answer(true)), button('Decline', answer(false)));
+  } else {
+    host.replaceChildren(element('span', '', 'You are named as a co-author.'), actions);
+    actions.append(button('Leave', answer(false)));
+  }
+}
+
+// For the author: who is named or invited, and a box to invite someone by name.
+function paintCoauthorTools(launch) {
+  const host = byId('coauthor-tools');
+  host.hidden = !launch.you;
+  if (!launch.you) return host.replaceChildren();
+  const list = element('ul');
+  const people = [...(launch.coauthors || []).map((person) => ({ ...person, state: '' })), ...(launch.invited || []).map((person) => ({ ...person, state: 'invited' }))];
+  const change = async (key, invite) => {
+    try {
+      const after = await requestJSON('/api/me/launches/' + launch.id + '/coauthors', { method: 'POST', body: { key, invite } });
+      launch.coauthors = after.coauthors;
+      launch.invited = after.invited;
+      paintCoauthorTools(launch);
+      const names = withNames(launch);
+      byId('coauthors').replaceChildren(...(names ? [names] : []));
+      byId('coauthors').hidden = !names;
+    } catch (error) {
+      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
+    }
+  };
+  for (const person of people) {
+    const item = element('li');
+    item.append(element('span', '', person.name));
+    if (person.state) item.append(element('span', 'state', 'invited'));
+    if (person.key) item.append(button('Remove', () => change(person.key, false)));
+    list.append(item);
+  }
+  const box = element('input');
+  box.type = 'search';
+  box.placeholder = 'Name or @username';
+  box.setAttribute('aria-label', 'Invite a co-author by name');
+  const picks = element('div', 'picks');
+  let typing = 0;
+  box.addEventListener('input', () => {
+    clearTimeout(typing);
+    const words = box.value.trim();
+    if (words.length < 2) return picks.replaceChildren();
+    typing = setTimeout(async () => {
+      try {
+        const found = await requestJSON('/api/search', { query: { q: words } });
+        const choices = found.members.filter((person) => person.key && !person.you);
+        picks.replaceChildren(...(choices.length ? choices.map((person) => button('Invite ' + person.name, () => { box.value = ''; picks.replaceChildren(); change(person.key, true); }))
+          : [element('span', 'state', 'No member with a page members can see matches.')]));
+      } catch { picks.replaceChildren(); }
+    }, 300);
+  });
+  host.replaceChildren(element('h3', '', 'Co-authors'), ...(people.length ? [list] : []),
+    element('p', 'state', 'Up to 5. Each one is named after they accept.'), box, picks);
+}
+
 // ---------- everyone's launches ----------
 
 function listItem(launch) {
@@ -116,6 +203,8 @@ function listItem(launch) {
   for (const subject of launch.subjects || []) meta.append(element('span', '', subject));
   const by = element('p', 'by');
   by.append(authorName(launch));
+  const names = withNames(launch);
+  if (names) { const span = element('span', 'with'); span.append(names); by.append(span); }
   if (launch.you) by.append(element('span', 'you', 'You'));
   meta.append(pageLink(commentLabel(launch.commentCount), '#' + launch.id + '-comments'));
   main.append(meta, by);
@@ -219,6 +308,11 @@ function paintOne(launch, projects, onlyYou, canVote) {
   for (const subject of launch.subjects || []) facts.append(element('span', '', subject));
   byId('author').replaceChildren(authorName(launch));
   byId('author-you').hidden = !launch.you;
+  const names = withNames(launch);
+  byId('coauthors').replaceChildren(...(names ? [names] : []));
+  byId('coauthors').hidden = !names;
+  paintInvitation(launch);
+  paintCoauthorTools(launch);
   // Where the thing itself is: the links of the project the launch is about.
   const links = byId('post-links');
   links.replaceChildren(...(launch.links || []).map((link) => externalLink(link.label, link.url)));

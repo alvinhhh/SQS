@@ -163,6 +163,7 @@ export async function changeLaunch(db, memberId, id, input, deleting) {
     // Its updates and its upvotes go with it.
     await db.prepare('DELETE FROM launch_updates WHERE launch_id = ?').bind(launchId).run();
     await db.prepare('DELETE FROM launch_votes WHERE launch_id = ?').bind(launchId).run();
+    await db.prepare('DELETE FROM launch_coauthors WHERE launch_id = ?').bind(launchId).run();
     return { status: 200, ok: true };
   }
   const launch = await cleanLaunch(db, memberId, input);

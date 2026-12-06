@@ -6,7 +6,7 @@ wireChrome(byId('theme'), byId('logout'), notice);
 
 const KIND_LABELS = {
   launch: 'Launch', 'launch-update': 'Launch update', update: 'Progress update', ask: 'Ask or offer',
-  comment: 'Comment', 'ask-comment': 'Comment on an ask', page: 'README',
+  comment: 'Comment', 'ask-comment': 'Comment on an ask', page: 'README', vouch: 'Vouch',
 };
 const REASON_LABELS = {
   spam: 'spam', harassment: 'harassment', 'personal-info': 'personal information', inappropriate: 'not appropriate', other: 'other',
