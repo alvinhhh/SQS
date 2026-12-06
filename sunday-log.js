@@ -3,6 +3,7 @@
 // Read-only over existing D1 tables; zero new storage tables.
 
 import { commentCount } from './comments.js';
+import { notHidden } from './moderation.js';
 import { linkedUpdate } from './profiles.js';
 
 const SHORT_DAY = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/;
@@ -111,7 +112,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes
        FROM member_launches l
        LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id
-       WHERE ${SHOWN_LAUNCH}
+       WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')}
        ORDER BY l.id DESC`
     ).bind(who).all(),
     db.prepare(
@@ -119,14 +120,14 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
         ${commentCount('launch-update', 'u.id')} AS commentCount
        FROM launch_updates u
        JOIN member_launches l ON l.id = u.launch_id AND l.member_id = u.member_id
-       WHERE ${SHOWN_LAUNCH}
+       WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')} AND ${notHidden('launch-update', 'u.id')}
        ORDER BY u.id DESC`
     ).bind(who).all(),
     db.prepare(
       `SELECT u.seq AS id, u.member_id AS memberId, u.day, u.body,
         ${commentCount('update', 'u.seq')} AS commentCount
        FROM profile_updates u
-       WHERE u.deleted = 0 AND ${SHOWN_UPDATE}
+       WHERE u.deleted = 0 AND ${SHOWN_UPDATE} AND ${notHidden('update', 'u.seq')}
        ORDER BY u.seq DESC`
     ).bind(who).all(),
   ]);

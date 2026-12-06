@@ -49,3 +49,13 @@
 .team li .handle { margin-left: 6px; color: var(--quiet); font-size: 13px; }
 .facts .flair, .by > .flair:first-child { margin-left: 0; }
 .side > .avatar.large { display: flex; }
+
+/* Reporting a post, and the note on a post a moderator hid. */
+.report { display: inline; font: 13px/1.4 var(--sans); }
+.report-open { color: var(--quiet); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.report-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
+.report-form select, .report-form input { max-width: 100%; padding: 3px 6px; border: 1px solid var(--quiet); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; }
+.report-form input { flex: 1 1 220px; }
+.report-form button { font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.report-done { color: var(--quiet); font-size: 12px; }
+.hidden-notice { margin: 6px 0; padding: 3px 7px; border-left: 3px solid var(--mark); color: var(--ink); font: 13px/1.45 var(--sans); }

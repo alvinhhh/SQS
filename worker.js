@@ -19,7 +19,9 @@ import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
 import { proxiedImagePath, serveImage } from './image-proxy.js';
 import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
-import { rolesFor } from './roles.js';
+import { canOrganize, isModerator, rolesFor } from './roles.js';
+import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
+import { organizerStats } from './organizer.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
   createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
@@ -76,7 +78,8 @@ async function route(request, env, ctx) {
   // Everything is read-only except saving additions and deliberately ending a session.
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
-      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips'].includes(url.pathname);
+      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
+      '/api/me/reports', '/api/mod/actions'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -134,6 +137,8 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/network.html' : '/login.html');
     case '/asks':
       return page(request, env, (await readSession(request, env)) ? '/asks.html' : '/login.html');
+    case '/organizer':
+      return page(request, env, (await readSession(request, env)) ? '/organizer.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
     case '/launches.js':
@@ -141,6 +146,7 @@ async function route(request, env, ctx) {
     case '/asks.js':
     case '/radar.js':
     case '/sunday.js':
+    case '/organizer.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css':
@@ -151,6 +157,12 @@ async function route(request, env, ctx) {
     }
     case '/api/comments':
       return readComments(request, env);
+    case '/api/organizer':
+      return organizer(request, env);
+    case '/api/me/reports':
+      return saving ? report(request, env) : new Response(null, { status: 405 });
+    case '/api/mod/actions':
+      return saving ? modAction(request, env) : new Response(null, { status: 405 });
     case '/api/profile':
       return profile(request, env);
     case '/api/launches':
@@ -451,7 +463,11 @@ async function directory(request, env) {
       own.subjectRevision = row ? Number(row.revision) : 0;
     }
   }
-  return json({ version, canEdit, editProfileUrl, subjectChoices, ...page });
+  // Staff and moderators get a link to the organizer view; moderators also see how many posts wait.
+  const roles = rolesFor(env);
+  const organizing = canOrganize(viewer.id, roles);
+  const openReports = organizing && isModerator(viewer.id, roles) && env.DB ? await openReportCount(await database(env)).catch(() => 0) : 0;
+  return json({ version, canEdit, editProfileUrl, subjectChoices, ...(organizing ? { organizer: true, openReports } : {}), ...page });
 }
 
 async function resolveProfile(doc, key) {
@@ -480,13 +496,15 @@ async function profile(request, env) {
   const own = Boolean(person.you);
   const page = await pageFor(db, memberId);
   const shown = own || page.visibility !== 'private';
-  const tree = shown ? await proxied(page.tree, env) : [];
+  // A README a moderator hid is shown to its author only, with a note saying so.
+  const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
+  const tree = shown && (own || !pageHidden) ? await proxied(page.tree, env) : [];
   const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
   return json({
     person,
     canEdit: own && !doc.demo,
     // The markdown itself and the page's settings go only to the member whose page it is.
-    page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision } : { tree, layout: page.layout },
+    page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision, ...(pageHidden ? { hidden: true } : {}) } : { tree, layout: page.layout },
     projects: shown ? await projectsFor(db, memberId) : [],
     // Whose they are is already known from the page; the Discord id is not sent with each.
     launches: shown ? (await launchesBy(db, memberId, ownEntryId(doc, viewer))).map(({ memberId: owner, ...line }) => line) : [],
@@ -540,6 +558,91 @@ async function avatar(request, env, ctx, key, hash) {
   if (!memberId) return new Response(null, { status: 404 });
   const path = await proxiedImagePath(avatarAddress(memberId, hash), env.SESSION_SECRET);
   return image(new Request(new URL(path, request.url), { headers: request.headers }), env, ctx);
+}
+
+// ---------- reports, moderation and the organizer view ----------
+
+async function readJson(request) {
+  if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return { problem: json({ message: 'Send it as JSON.' }, 415) };
+  const raw = await limitedText(request, 8 * 1024);
+  if (raw === null) return { problem: json({ message: 'That is too much to send.' }, 413) };
+  try {
+    const input = JSON.parse(raw);
+    if (input && typeof input === 'object' && !Array.isArray(input)) return { input };
+  } catch { /* answered below */ }
+  return { problem: json({ message: 'Could not read that.' }, 400) };
+}
+
+// A page is reported and moderated by its page key, never by the member's Discord ID.
+async function withPageMember(doc, input) {
+  if (input.kind !== 'page') return input;
+  const memberId = await resolveProfile(doc, String(input.id || ''));
+  return memberId ? { ...input, id: memberId } : { ...input, id: null };
+}
+
+// Any signed-in member can report a post. Who sent a report is kept for counting each member once
+// and for erasure; moderators are never shown it.
+async function report(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Reporting is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc } = await storedDirectory(request, env);
+  if (doc.demo) return json({ message: 'Demo entries cannot be reported.' }, 403);
+  const { status, ...body } = await fileReport(await database(env), viewer.id, await withPageMember(doc, input));
+  return json(body, status);
+}
+
+// Where a moderator can see a post, and whose it is, from the server's own records.
+function describer(doc, members, identities) {
+  const profileOf = (memberId) => (identities.byMember.has(memberId) ? '/profile#' + identities.byMember.get(memberId) : null);
+  return (target) => {
+    const author = members.get(target.owner)?.name || 'Someone no longer listed';
+    let url = null;
+    if (target.kind === 'launch' || target.kind === 'launch-update') url = '/launches#' + target.launchId;
+    else if (target.kind === 'comment') url = target.launchId ? '/launches#' + target.launchId + '-comments' : profileOf(target.pageOwner);
+    else if (target.kind === 'update' || target.kind === 'page') url = profileOf(target.owner);
+    else url = '/asks';
+    return { author, ...(url ? { url } : {}) };
+  };
+}
+
+// The organizer view: community totals for staff and moderators, and the report queue for moderators.
+async function organizer(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const roles = rolesFor(env);
+  if (!canOrganize(viewer.id, roles)) return json({ message: 'The organizer view is for Academy staff and moderators.' }, 403);
+  const { doc } = await storedDirectory(request, env);
+  const members = await membersFor(doc, viewer, env);
+  const db = env.DB && !doc.demo ? await database(env) : null;
+  const stats = await organizerStats(db, members);
+  const moderator = isModerator(viewer.id, roles);
+  if (!moderator || !db) return json({ stats, moderator, reasons: REASONS });
+  const identities = await profileIndex(doc);
+  const queue = await moderationQueue(db, describer(doc, members, identities));
+  // Posts are named to the page by kind and number; a README by its page key.
+  const keyed = (item) => (item.kind === 'page' ? { ...item, id: identities.byMember.get(item.id) || '' } : item);
+  const actorName = (id) => members.get(id)?.name || roles.get(id)?.flair || 'A moderator';
+  return json({
+    stats, moderator, reasons: REASONS, kinds: REPORT_KINDS,
+    reports: queue.reports.map(keyed),
+    hidden: queue.hidden.map(keyed),
+    log: queue.log.map(({ actor_id, target_id, id, ...row }) => keyed({ ...row, id: target_id, logId: id, actor: actorName(actor_id) })),
+  });
+}
+
+async function modAction(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!isModerator(viewer.id, rolesFor(env))) return json({ message: 'Only moderators can do that.' }, 403);
+  if (!env.DB) return json({ message: 'Moderation is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc } = await storedDirectory(request, env);
+  const { status, ...body } = await moderate(await database(env), viewer.id, await withPageMember(doc, input));
+  return json(body, status);
 }
 
 // ---------- launches ----------

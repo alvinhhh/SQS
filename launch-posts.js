@@ -7,6 +7,7 @@
 // a tree of plain data, never sent to a browser as HTML.
 
 import { commentCount } from './comments.js';
+import { hiddenFlag, notHidden } from './moderation.js';
 import { linkedUpdate } from './profiles.js';
 import { MAX_README, README_VERSION, renderReadme } from './readme.js';
 
@@ -32,16 +33,21 @@ const treeOf = (body) => renderReadme(body, { videos: true }).tree;
 const select = (more = '') => `SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline, l.revision,${more} l.project_id AS projectId, p.title AS project,
   ${commentCount('launch', 'l.id')} AS commentCount,
   (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes,
-  EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted
+  EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted,
+  ${hiddenFlag('launch', 'l.id')} AS hidden
   FROM member_launches l LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id`;
 const SELECTED = select();
-const SHOWN = `(l.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private'))
+// A launch a moderator hid is kept from everyone but its author, like a page set to "only me".
+const SHOWN = `(l.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private')
+    AND ${notHidden('launch', 'l.id')}))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = l.member_id)`;
 
 // What a list shows of a launch: everything but its body.
 function readLine(row) {
-  const { projectId, project, revision, votes, voted, ...line } = row;
-  return { ...line, revision: Number(revision), votes: Number(votes), voted: Boolean(Number(voted)), ...(project ? { projectId, project } : {}) };
+  const { projectId, project, revision, votes, voted, hidden, ...line } = row;
+  return { ...line, revision: Number(revision), votes: Number(votes), voted: Boolean(Number(voted)), ...(project ? { projectId, project } : {}),
+    // Only its author can be sent a hidden launch, so only they are told.
+    ...(Number(hidden) ? { hidden: true } : {}) };
 }
 
 // The same lines, each with the dates of its updates, oldest first.
@@ -56,7 +62,8 @@ async function withUpdateDays(db, lines) {
 
 // One member's launches, newest first.
 export async function launchesBy(db, memberId, readerId) {
-  const { results } = await db.prepare(`${SELECTED} WHERE l.member_id = ? ORDER BY l.id DESC`).bind(readerId || '', memberId).all();
+  const { results } = await db.prepare(`${SELECTED} WHERE l.member_id = ? AND (l.member_id = ? OR ${notHidden('launch', 'l.id')}) ORDER BY l.id DESC`)
+    .bind(readerId || '', memberId, readerId || '').all();
   return withUpdateDays(db, results.map(readLine));
 }
 
@@ -108,7 +115,7 @@ export async function launchFor(db, id, readerId) {
     try { tree = JSON.parse(stored); } catch { /* rebuilt below */ }
   }
   if (!Array.isArray(tree)) tree = treeOf(body);
-  return { ...readLine(line), body, tree, links, updates: await launchUpdates(db, launchId) };
+  return { ...readLine(line), body, tree, links, updates: await launchUpdates(db, launchId, readerId) };
 }
 
 // { title, tagline, body, projectId } checked, or { problem } saying why not.
@@ -196,9 +203,12 @@ export async function voteOnLaunch(db, memberId, id, input) {
 // Short dated notes its author adds below it, in the way updates are added to an introduction:
 // plain text with links, numbered oldest first by whoever shows them.
 
-export async function launchUpdates(db, launchId) {
-  const { results } = await db.prepare(`SELECT id, day, body, revision, ${commentCount('launch-update', 'launch_updates.id')} AS commentCount FROM launch_updates WHERE launch_id = ? ORDER BY id`).bind(launchId).all();
-  return results.map(({ revision, ...update }) => linkedUpdate({ ...update, revision: Number(revision) }));
+// An update a moderator hid is left out for everyone but its author (`readerId`).
+export async function launchUpdates(db, launchId, readerId = null) {
+  const { results } = await db.prepare(`SELECT id, day, body, revision, ${commentCount('launch-update', 'launch_updates.id')} AS commentCount,
+    ${hiddenFlag('launch-update', 'launch_updates.id')} AS hidden FROM launch_updates
+    WHERE launch_id = ? AND (member_id = ? OR ${notHidden('launch-update', 'launch_updates.id')}) ORDER BY id`).bind(launchId, readerId || '').all();
+  return results.map(({ revision, hidden, ...update }) => linkedUpdate({ ...update, revision: Number(revision), ...(Number(hidden) ? { hidden: true } : {}) }));
 }
 
 const updateText = (input) => (typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim() : '');
@@ -219,7 +229,7 @@ export async function postLaunchUpdate(db, memberId, id, input) {
   const saved = await db.prepare('SELECT launch_id AS launchId, body FROM launch_updates WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `A launch can have up to ${MAX_LAUNCH_UPDATES} updates.` };
   if (saved.launchId !== launchId || saved.body !== body) return { status: 409, message: 'An earlier version was posted. Reload to see it.' };
-  return { status: 200, updates: await launchUpdates(db, launchId) };
+  return { status: 200, updates: await launchUpdates(db, launchId, memberId) };
 }
 
 export async function changeLaunchUpdate(db, memberId, id, input, deleting) {
@@ -235,5 +245,5 @@ export async function changeLaunchUpdate(db, memberId, id, input, deleting) {
     : await db.prepare(`UPDATE launch_updates SET body = ?, revision = revision + 1 WHERE id = ? AND member_id = ? AND revision = ? AND ${NOT_OMITTED}`)
       .bind(body, updateId, memberId, input.revision, memberId).run();
   if (!changed(result)) return conflict;
-  return { status: 200, updates: await launchUpdates(db, found.launchId) };
+  return { status: 200, updates: await launchUpdates(db, found.launchId, memberId) };
 }

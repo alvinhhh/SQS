@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { withoutOmissions } from '../omissions.js';
 import { catalogSchema } from '../catalog-storage.js';
+import { ownedTargets } from '../moderation.js';
 import { acquireMaintenanceLock } from './maintenance-lock.mjs';
 
 const args = process.argv.slice(2);
@@ -157,6 +158,16 @@ try {
     d1('DELETE FROM intro_requests WHERE requester_id = ' + value + ' OR connector_id = ' + value);
     const [introCheck] = d1('SELECT COUNT(*) AS remaining FROM intro_requests WHERE requester_id = ' + value + ' OR connector_id = ' + value);
     if (introCheck.remaining !== 0) throw new Error('D1 removal could not be verified in intro_requests');
+    // Reports this member sent, and every report, hide and log line about one of their posts. A
+    // moderator's own name is taken off the actions they took, which stay in the log.
+    for (const [kind, owned] of Object.entries(ownedTargets(value))) {
+      for (const table of ['reports', 'moderation_hides', 'moderation_log']) d1(`DELETE FROM ${table} WHERE kind = '${kind}' AND target_id IN (${owned})`);
+    }
+    d1('DELETE FROM reports WHERE reporter_id = ' + value);
+    d1("UPDATE moderation_log SET actor_id = '' WHERE actor_id = " + value);
+    d1("UPDATE moderation_hides SET hidden_by = '' WHERE hidden_by = " + value);
+    const [reportCheck] = d1('SELECT COUNT(*) AS remaining FROM reports WHERE reporter_id = ' + value);
+    if (reportCheck.remaining !== 0) throw new Error('D1 removal could not be verified in reports');
     // Comments other members left on this member's asks & offers go with the posts.
     d1('DELETE FROM ask_comments WHERE ask_id IN (SELECT id FROM member_asks WHERE member_id = ' + value + ')');
     const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars')");
@@ -166,7 +177,7 @@ try {
       if (check.remaining !== 0) throw new Error('D1 removal could not be verified in ' + name);
     }
   }
-  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, and member additions removed from D1.');
+  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, reports they sent and moderation records about their posts, and member additions removed from D1.');
 } catch {
   failures.push('D1 deletion could not be verified. Rerun the command with the Discord ID.');
 }

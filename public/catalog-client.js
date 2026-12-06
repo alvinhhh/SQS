@@ -62,6 +62,48 @@ export function flair(who) {
 // The picture that goes before a byline's name.
 export const authorAvatar = (item, size = '') => avatar(item && item.author, item && item.authorAvatar, size);
 
+// ---------- reporting a post to the moderators ----------
+
+const REASON_LABELS = {
+  spam: 'Spam or self-promotion',
+  harassment: 'Harassment or bullying',
+  'personal-info': 'Shares someone’s personal information',
+  inappropriate: 'Not appropriate for SQS',
+  other: 'Something else',
+};
+
+// A small "Report" button that opens a reason and an optional note in place. `kind` and `id` name
+// the post as the server knows it (a page is named by its page key). Not for the reader's own posts.
+export function reportControl(kind, id) {
+  const wrap = element('span', 'report');
+  const form = element('form', 'report-form');
+  const open = button('Report', () => { open.hidden = true; form.hidden = false; reason.focus(); }, 'report-open');
+  const reason = element('select');
+  reason.required = true;
+  reason.setAttribute('aria-label', 'Why are you reporting this?');
+  reason.append(new Option('Why are you reporting this?', ''), ...Object.entries(REASON_LABELS).map(([value, label]) => new Option(label, value)));
+  const note = element('input');
+  note.type = 'text';
+  note.maxLength = 500;
+  note.placeholder = 'Anything a moderator should know (optional)';
+  note.setAttribute('aria-label', 'Note for the moderators');
+  const issue = issueLine();
+  const close = () => { form.hidden = true; open.hidden = false; showMessage(issue); open.focus(); };
+  form.append(reason, note, submitButton('Send report'), button('Cancel', close), issue);
+  form.hidden = true;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const done = await sending(form, issue, () => requestJSON('/api/me/reports', { method: 'POST', body: { kind, id, reason: reason.value, note: note.value } }),
+      () => wrap.isConnected);
+    if (done) wrap.replaceChildren(element('span', 'report-done', 'Reported. A moderator will look at it. Who sent it is not shown to them.'));
+  });
+  wrap.append(open, form);
+  return wrap;
+}
+
+// Shown to an author on their own post when a moderator has hidden it from everyone else.
+export const hiddenNotice = () => element('p', 'hidden-notice', 'A moderator hid this. Only you can see it. Edit or delete it, or ask a moderator about it.');
+
 // A link to another page of this site.
 export function pageLink(text, path, className = '') {
   const link = element('a', className, text);
@@ -79,9 +121,8 @@ export function setBusy(form, busy) {
   form.setAttribute('aria-busy', String(busy));
 }
 
-// The pages someone can be taken back to after signing in again: a member's page, launches, the network or asks.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/;
-// The pages someone can be taken back to after signing in again: a member's page, launches, or the ship log.
+// The pages someone can be taken back to after signing in again: a member's page, launches, the network, the ship log, radar, asks or the organizer view.
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -173,7 +214,11 @@ export function updateItem(update, place, at) {
   function show() {
     const line = element('p', 'update');
     line.append(element('em', '', 'update #' + number + ' (' + update.day + ')'), ' - ', linkedText(update));
-    item.replaceChildren(line, commentThread(at.path.endsWith('/launch-updates') ? 'launch-update' : 'update', update));
+    const kind = at.path.endsWith('/launch-updates') ? 'launch-update' : 'update';
+    item.replaceChildren(line);
+    if (update.hidden) item.append(hiddenNotice());
+    if (!at.canEdit) item.append(reportControl(kind, update.id));
+    item.append(commentThread(kind, update));
     if (!at.canEdit) return;
     const actions = element('div', 'actions');
     actions.append(button('Edit', edit), button('Delete', () => confirming(actions, 'Delete this update? Later updates are renumbered.', 'Delete update', async () => {
@@ -445,6 +490,7 @@ export function commentThread(kind, parent, expanded = false) {
     if (role) by.append(role);
     by.append(time);
     if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
+    if (!comment.mine) by.append(reportControl(kind === 'ask' ? 'ask-comment' : 'comment', comment.id));
     if (comment.canDelete) {
       by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
         if (busy) return;

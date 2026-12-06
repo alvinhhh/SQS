@@ -1,4 +1,4 @@
-import { avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, issueLine, pageLink, renderTree, requestJSON, sending as sendingWhile, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const MAX_PROJECTS = 12;
@@ -203,7 +203,8 @@ function paintReadme() {
   byId('readme-section').hidden = empty && !profile.canEdit;
   byId('readme-editor').replaceChildren();
   byId('readme').hidden = empty;
-  byId('readme').replaceChildren(renderTree(profile.page.tree));
+  byId('readme').replaceChildren(...(profile.page.hidden ? [hiddenNotice()] : []), renderTree(profile.page.tree),
+    ...(!empty && !profile.person.you ? [reportControl('page', key)] : []));
   byId('readme-empty').hidden = !(empty && profile.canEdit);
   byId('readme-tools').replaceChildren();
   if (profile.canEdit) byId('readme-tools').append(button(empty ? 'Write a README' : 'Edit README', editReadme));

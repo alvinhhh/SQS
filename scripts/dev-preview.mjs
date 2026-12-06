@@ -291,6 +291,17 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 7').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (7)').run();
 }
 
+// Two fictional reports on another member's launch, so the moderator (the first member) has a queue.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 8').get()) {
+  const sky = sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-launch-sky')?.id;
+  if (sky) {
+    const report = sqlite.prepare("INSERT OR IGNORE INTO reports (kind, target_id, reporter_id, reason, note, created, status) VALUES ('launch', ?, ?, ?, ?, ?, 'open')");
+    report.run(String(sky), directory.students[4].id, 'spam', 'Looks like an ad.', Date.now() - 3600000);
+    report.run(String(sky), directory.students[5].id, 'other', '', Date.now() - 600000);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (8)').run();
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
@@ -304,7 +315,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -331,7 +342,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

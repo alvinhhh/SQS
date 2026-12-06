@@ -3,6 +3,7 @@
 // Every write takes the member id from the verified session, never from the browser.
 
 import { commentCount } from './comments.js';
+import { hiddenFlag, notHidden } from './moderation.js';
 import { linkedUpdate } from './profiles.js';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -22,7 +23,9 @@ export const MAX_ASK_TITLE = 140;
 export const MAX_ASK_BODY = 2000;
 export const MAX_ASK_SEARCH = 80;
 
-const SHOWN = `(a.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = a.member_id AND g.visibility = 'private'))
+// A post a moderator hid is kept from everyone but its author.
+const SHOWN = `(a.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = a.member_id AND g.visibility = 'private')
+    AND ${notHidden('ask', 'a.id')}))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = a.member_id)`;
 
 const fold = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
@@ -71,13 +74,14 @@ function readAskRow(row, now) {
     commentCount: Number(row.commentCount || 0),
     revision: Number(row.revision),
     ...(row.project ? { projectId: Number(row.projectId), project: row.project } : {}),
+    ...(Number(row.hidden) ? { hidden: true } : {}),
   });
   return base;
 }
 
 const SELECT_ASK = `SELECT a.id, a.member_id, a.day, a.created, a.expires, a.kind, a.title, a.body, a.resolved, a.revision,
   a.project_id AS projectId, p.title AS project,
-  ${commentCount('ask', 'a.id')} AS commentCount
+  ${commentCount('ask', 'a.id')} AS commentCount, ${hiddenFlag('ask', 'a.id')} AS hidden
   FROM member_asks a LEFT JOIN member_projects p ON p.id = a.project_id AND p.member_id = a.member_id`;
 
 // All visible asks and offers for members currently in the directory.

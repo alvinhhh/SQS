@@ -1,6 +1,7 @@
 import { introductionFields, MAX_SUBJECTS, reviewedSubjects, subjectNames } from './introduction-fields.js';
 import { linkedUpdate } from './profiles.js';
 import { commentCount } from './comments.js';
+import { hiddenFlag, notHidden } from './moderation.js';
 
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
@@ -118,6 +119,19 @@ export const catalogSchema = [
   // The hash that names a member's Discord profile picture, kept when they sign in (member-avatars.js).
   'CREATE TABLE IF NOT EXISTS member_avatars (member_id TEXT PRIMARY KEY, profile_key TEXT NOT NULL, avatar TEXT NOT NULL, updated TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS member_avatar_key ON member_avatars(profile_key)',
+  // Reports members send about posts, posts moderators have hidden, and what moderators did (moderation.js).
+  `CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target_id TEXT NOT NULL, reporter_id TEXT NOT NULL,
+    reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'actioned')),
+    UNIQUE(kind, target_id, reporter_id))`,
+  'CREATE INDEX IF NOT EXISTS report_status ON reports(status, created)',
+  `CREATE TABLE IF NOT EXISTS moderation_hides (
+    kind TEXT NOT NULL, target_id TEXT NOT NULL, hidden_by TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+    PRIMARY KEY (kind, target_id))`,
+  `CREATE TABLE IF NOT EXISTS moderation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
+    target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text
@@ -271,8 +285,10 @@ export async function saveChosenSubjects(db, memberId, input, current = []) {
   return { status: 200, subjects, revision: revision + 1 };
 }
 
-// A page set to "only me" keeps its updates from everyone but its owner.
-const SHOWN = "(member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility = 'private'))";
+// A page set to "only me" keeps its updates from everyone but its owner, and so does a moderator
+// hiding one update.
+const SHOWN = `(member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility = 'private')
+  AND ${notHidden('update', 'profile_updates.seq')}))`;
 
 // The posting dates of each member's updates, oldest first. `ownId` is the reader's own entry.
 export async function updateDates(db, memberIds, ownId = null) {
@@ -291,7 +307,8 @@ export async function updateDates(db, memberIds, ownId = null) {
 // One member's updates, oldest first, as their entry in the directory shows them.
 export async function updatesFor(db, memberId, own = false) {
   if (!db) return [];
-  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision, ${commentCount('update', 'profile_updates.seq')} AS commentCount FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
+  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision, ${commentCount('update', 'profile_updates.seq')} AS commentCount,
+    ${hiddenFlag('update', 'profile_updates.seq')} AS hidden FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
     .bind(memberId, own ? memberId : '').all();
-  return results.map(linkedUpdate);
+  return results.map(({ hidden, ...update }) => linkedUpdate({ ...update, ...(Number(hidden) ? { hidden: true } : {}) }));
 }

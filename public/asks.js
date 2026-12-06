@@ -1,4 +1,4 @@
-import { authorAvatar, button, commentThread, confirming, element, field, flair, issueLine, linkedText, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, three hashes:
 //   nothing / #     open asks & offers
@@ -205,6 +205,8 @@ function askCard(ask) {
     const body = element('p', 'ask-body');
     body.append(linkedText(ask));
     main.append(body);
+    if (ask.hidden) main.append(hiddenNotice());
+    if (!ask.you) main.append(reportControl('ask', ask.id));
 
     if (ask.you) {
       const cardIssue = issueLine();

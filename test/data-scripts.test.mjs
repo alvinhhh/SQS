@@ -232,6 +232,8 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM member_trips WHERE member_id = '1'/);
     assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_trips/);
     assert.match(queries, /DELETE FROM member_avatars WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM reports WHERE reporter_id = '1'/);
+    assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'launch' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_launches WHERE member_id = '1'\)/);
     assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips.*removed from D1/);
   } finally { box.cleanup(); }
 });

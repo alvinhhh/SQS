@@ -40,7 +40,10 @@ intro in full, searchable by subject, with their links and any contact details t
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `roles.js` | Who has a role, by Discord ID: moderators (Creator, Contributor) and Academy staff, each with a forum-style flair. |
 | `member-avatars.js` | Keeps the hash of a member's Discord profile picture at sign-in; pictures are served at `/avatar/<page key>/<hash>` through the image proxy. |
-| `public/identity.css` | Shared styles for profile pictures, flairs and the Academy team strip. |
+| `public/identity.css` | Shared styles for profile pictures, flairs, the Academy team strip and the Report control. |
+| `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
+| `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
+| `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals for staff and moderators, and the report queue for moderators. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -66,6 +69,18 @@ get a flair such as Creator or Contributor. Academy staff get their own flair, a
 SQS members as the Academy team above the directory, and are left out of peer matching. Change the
 list there and redeploy. The local preview (`npm run dev:preview`) gives fictional members stand-in roles
 through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
+
+## Moderation and the organizer view
+
+Any signed-in member can report a launch, a launch update, a progress update, an ask or offer, a
+comment or a README (`POST /api/me/reports`). Moderators work the queue at `/organizer`: reports are
+grouped by post with their reasons and notes, never with who sent them. Hiding a post
+(`POST /api/mod/actions`) keeps it from everyone but its author, who sees a note; nothing is deleted,
+and showing it again restores it as it was. Every action goes to `moderation_log`.
+
+The same page shows Academy staff and moderators community totals: members, posts per week, subjects,
+asks, the warm-intro network, Radar and the most upvoted recent launches. They are counted from what
+any member can see, so pages set to "Only you", hidden posts and private intro requests stay out.
 
 ## Against scraping
 

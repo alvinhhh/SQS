@@ -1,4 +1,4 @@
-import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, issueLine, pageLink, renderTree, requestJSON, sending, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -119,6 +119,7 @@ function listItem(launch) {
   if (launch.you) by.append(element('span', 'you', 'You'));
   meta.append(pageLink(commentLabel(launch.commentCount), '#' + launch.id + '-comments'));
   main.append(meta, by);
+  if (launch.hidden) main.append(hiddenNotice());
   item.append(side, main);
   return item;
 }
@@ -224,7 +225,8 @@ function paintOne(launch, projects, onlyYou, canVote) {
   links.hidden = !links.childNodes.length;
   byId('post-votes').replaceChildren(voteControl(launch, canVote));
   byId('only-you').hidden = !onlyYou;
-  byId('post').replaceChildren(renderTree(launch.tree));
+  byId('post').replaceChildren(...(launch.hidden ? [hiddenNotice()] : []), renderTree(launch.tree),
+    ...(launch.you ? [] : [reportControl('launch', launch.id)]));
   byId('launch-discussion').replaceChildren(commentThread('launch', launch, true));
   const restore = () => paintOne(launch, projects, onlyYou, canVote);
   const at = paintUpdates(launch);

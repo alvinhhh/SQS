@@ -1,4 +1,5 @@
 import { bylineIdentity } from './public-view.js';
+import { notHidden } from './moderation.js';
 
 // The launch ID on a launch-update comment also ties its lifetime to the whole launch.
 const targets = {
@@ -24,7 +25,9 @@ const targets = {
     source: 'SELECT member_id AS owner, NULL AS launchId FROM member_asks WHERE id = ?',
   },
 };
-const visibleAuthor = `c.body <> '' AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = c.member_id)`;
+// A comment a moderator hid is left out for everyone, as a deleted one is.
+const visibleAuthor = (table) => `c.body <> '' AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = c.member_id)
+  AND ${notHidden(table === 'ask_comments' ? 'ask-comment' : 'comment', 'c.id')}`;
 const missing = { status: 404, message: 'This discussion is unavailable.' };
 const validId = n => Number.isSafeInteger(n) && n > 0;
 const pageSize = 30;
@@ -34,7 +37,7 @@ function match(kind, id) {
 }
 
 export function commentCount(kind, id) {
-  return `(SELECT COUNT(*) FROM ${targets[kind].table} c WHERE ${match(kind, id)} AND ${visibleAuthor})`;
+  return `(SELECT COUNT(*) FROM ${targets[kind].table} c WHERE ${match(kind, id)} AND ${visibleAuthor(targets[kind].table)})`;
 }
 
 // A second check in each mutation makes a privacy change or erasure effective even for an
@@ -48,7 +51,8 @@ export async function commentsFor(db, members, reader, username, method, params)
   const { table, source } = targets[kind];
   const visible = `SELECT * FROM (${source}) t WHERE NOT EXISTS
     (SELECT 1 FROM catalog_omissions o WHERE o.member_id = t.owner)
-    AND (t.owner = ? OR NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = t.owner AND p.visibility = 'private'))`;
+    AND (t.owner = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = t.owner AND p.visibility = 'private')
+      AND ${notHidden(kind, String(id))}))`;
   const who = reader || '';
   const parent = await db.prepare(visible).bind(id, who).first();
   if (!parent || !members.has(parent.owner)) return missing;
@@ -86,7 +90,7 @@ export async function commentsFor(db, members, reader, username, method, params)
     }
   }
   const { results } = await db.prepare(`SELECT c.id, c.member_id, c.username, c.body, c.created, c.member_id = ? AS mine
-    FROM ${table} c WHERE ${thread} AND ${visibleAuthor} AND EXISTS (${allowed})
+    FROM ${table} c WHERE ${thread} AND ${visibleAuthor(table)} AND EXISTS (${allowed})
     ${before ? 'AND c.id < ?' : ''} ORDER BY c.id DESC LIMIT ${pageSize + 1}`)
     .bind(who, id, ...scope, ...(before ? [before] : [])).all();
   const count = await db.prepare(`SELECT ${commentCount(kind, '?')} AS n FROM (${allowed})`).bind(id, ...scope).first();
