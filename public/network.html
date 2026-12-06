@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+<title>Network · SQS Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<style>
+  /* The same register as the directory, profiles and launches: the narrow left column holds the
+     record and context, the wide right column holds the people, notes and actions. Ink on paper,
+     heavy rules, one highlighter. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, .actions button, footer button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) {
+    a:hover, button:hover { background: var(--mark); color: var(--on-mark); }
+    button:hover sup { color: inherit; }
+  }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- top: site navigation on the left, page title, tabs and filters on the right ---------- */
+  .top { padding-bottom: 32px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; margin-top: 12px; font-size: 14px; }
+  .tools a[aria-current="page"] { font-weight: 700; }
+  .tools button { color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.98; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .lede { max-width: 46ch; margin: 14px 0 0; font-size: 20px; line-height: 1.35; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+  .you, .badge { display: inline-block; padding: 1px 6px; font-size: 13px; font-weight: 700; line-height: 1.35; }
+  .you { background: var(--mark); color: var(--on-mark); }
+  .badge { background: var(--ink); color: var(--paper); }
+
+  /* ---------- tabs and primary actions ---------- */
+  .nav-bar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 24px; margin-top: 22px; }
+  .tabs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 20px; font-size: 16px; }
+  .tabs a { text-decoration: none; color: var(--quiet); padding: 1px 0; }
+  .tabs a[aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .tabs a.has-pending { color: var(--ink); }
+  .tabs .pending-count { display: inline-block; margin-left: 4px; padding: 0 5px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  .write-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 14px; }
+  .write-links a { font-weight: 700; }
+
+  /* ---------- search and category filter strip ---------- */
+  #controls { margin-top: 18px; }
+  #q { width: 100%; max-width: 66ch; padding: 4px 0 10px; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit;
+    font: inherit; font-size: 21px; letter-spacing: -0.01em; outline: none; -webkit-appearance: none; appearance: none; }
+  #q::placeholder { color: var(--quiet); opacity: 1; }
+  #q:focus { box-shadow: 0 2px 0 var(--ink); }
+  .filter-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-top: 16px; }
+  #categories { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .subject { margin: 0 -3px; padding: 0 3px; text-align: left; font-size: 15px; }
+  .subject sup { margin-left: 2px; font-size: 0.65em; line-height: 0; color: var(--quiet); }
+  .subject[aria-pressed="true"], .toggle[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); }
+  .subject[aria-pressed="true"] sup { color: inherit; }
+  .toggle { margin: 0 -3px; padding: 0 4px; font-size: 14px; color: var(--quiet); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  .toggle[aria-pressed="true"] { text-decoration: none; font-weight: 700; }
+
+  /* ---------- main views ---------- */
+  #loading, .view { margin: 0; border-top: 5px solid var(--ink); padding: 24px 0 36px; }
+  #loading .quiet { display: block; margin: 0; }
+  .list { margin: 0; padding: 0; list-style: none; }
+  .entry { padding: 22px 0 28px; }
+  .entry:first-child { padding-top: 4px; }
+  .entry + .entry { border-top: 2px solid var(--ink); }
+  .entry h2, .entry h3 { margin: 0; font-size: 23px; font-weight: 700; line-height: 1.18; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+  .entry h2 .handle-link { margin-left: 8px; font-size: 16px; font-weight: 400; letter-spacing: 0; color: var(--quiet); }
+  .about { max-width: 66ch; margin: 4px 0 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; font-size: 14px; line-height: 1.45; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts .cat { font-weight: 700; color: var(--ink); }
+  .facts .ext { margin-top: 4px; color: var(--ink); }
+  .warm-match { display: inline-block; margin-top: 4px; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); text-decoration: none; }
+  .warm-match:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ---------- wishlist warm-paths callout ---------- */
+  .callout { margin: 0 0 28px; padding: 18px 20px; border: 2px solid var(--ink); }
+  .callout-title { display: inline-block; margin: 0 0 12px; padding: 1px 7px; font-size: 14px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  .match-list { margin: 0; padding: 0; list-style: none; }
+  .match-group + .match-group { margin-top: 16px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); }
+  .match-wish { margin: 0 0 8px; font-size: 15px; color: var(--quiet); }
+  .match-wish strong { color: var(--ink); }
+  .path-list { margin: 0; padding: 0; list-style: none; }
+  .path-item + .path-item { margin-top: 10px; }
+  .path-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
+  .path-note { margin: 3px 0 0; font-size: 14px; color: var(--quiet); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* ---------- connectors inside a target card ---------- */
+  .connectors { margin: 14px 0 0; padding: 0; list-style: none; }
+  .connector { padding-top: 12px; margin-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .connector:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+  .connector-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
+  .who { font-weight: 700; letter-spacing: -0.01em; }
+  .handle { color: var(--quiet); font-size: 14px; }
+  .day { color: var(--quiet); font-size: 13px; }
+  .pill { display: inline-block; padding: 0 6px; font-size: 12px; font-weight: 700; line-height: 1.5; text-transform: uppercase; letter-spacing: 0.03em; }
+  .pill.close, .pill.pending { background: var(--mark); color: var(--on-mark); }
+  .pill.warm { border: 1px solid var(--ink); color: var(--ink); }
+  .pill.met, .pill.declined, .pill.withdrawn { border: 1px solid var(--quiet); color: var(--quiet); }
+  .pill.accepted { background: var(--ink); color: var(--paper); }
+  .copy { max-width: 66ch; margin: 6px 0 0; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .by .who { color: var(--ink); font-size: 15px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; }
+
+  /* ---------- inbox sections ---------- */
+  .privacy-banner { margin: 0 0 22px; font-size: 14px; color: var(--quiet); }
+  .inbox-section + .inbox-section { margin-top: 36px; padding-top: 24px; border-top: 2px solid var(--ink); }
+  .section-title { margin: 0 0 14px; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--quiet); }
+  .reply-note { max-width: 66ch; margin: 10px 0 0; padding-left: 12px; border-left: 3px solid var(--ink); font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .followup { margin: 10px 0 0; font-size: 14px; color: var(--quiet); }
+
+  /* ---------- forms: full-page and inline ---------- */
+  form { max-width: 66ch; margin: 0; font-size: 15px; }
+  form label { display: block; margin: 14px 0 4px; font-size: 14px; font-weight: 700; }
+  form label:first-child { margin-top: 0; }
+  form input, form select { width: 100%; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: inherit; outline: none; }
+  form select, form option { background-color: var(--paper); color: var(--ink); }
+  form input:focus, form select:focus { box-shadow: 0 2px 0 var(--ink); }
+  form textarea { display: block; width: 100%; min-height: 6em; resize: vertical; padding: 8px; border: 1px solid var(--ink); border-radius: 0; color: inherit; background: var(--paper); font: inherit; }
+  form .note { margin: 10px 0 0; font-size: 14px; color: var(--quiet); }
+  form .actions { margin-top: 12px; font-size: 15px; }
+  form .actions button[type="submit"], form .actions .primary { font-weight: 700; }
+  form .issue { margin: 10px 0 0; }
+  .form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; margin-top: 14px; }
+  .form-pair .cell label { margin-top: 0; }
+  .inline-box { margin-top: 12px; padding: 6px 0 6px 16px; border-left: 4px solid var(--ink); }
+  .inline-box form textarea { min-height: 4.5em; }
+  .reply-form { margin-top: 12px; }
+  .reply-form input { max-width: 52ch; }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 24px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; margin-bottom: 24px; }
+    .tools { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; margin-top: 0; }
+    h1 { font-size: 40px; }
+    .lede { font-size: 18px; }
+    #q { font-size: 19px; }
+    #loading, .view { padding: 20px 0 28px; }
+    .entry { padding: 18px 0 24px; }
+    .entry .side { margin-bottom: 10px; }
+    .facts { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+    .facts .ext, .warm-match { margin-top: 0; }
+    .callout { padding: 14px 14px; }
+    .form-pair { display: block; margin-top: 0; }
+    .form-pair .cell label { margin-top: 14px; }
+    #editor-view .side { margin-bottom: 18px; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <div class="tools">
+        <a href="/">Directory</a>
+        <a href="/launches">Launches</a>
+        <a href="/network" aria-current="page">Network</a>
+        <button type="button" id="theme"></button>
+      </div>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <h1 id="heading">Network</h1>
+      <p id="lede" class="lede">Who SQS members know, who they want to meet, and warm intros between them.</p>
+      <nav class="nav-bar" aria-label="Network sections">
+        <div class="tabs">
+          <a href="#" id="tab-network">Network</a>
+          <a href="#wishlist" id="tab-wishlist">Want to meet</a>
+          <a href="#requests" id="tab-requests">Intros</a>
+        </div>
+        <div class="write-links">
+          <a href="#add-contact" id="action-add-contact" hidden>Add someone I know</a>
+          <a href="#add-wish" id="action-add-wish" hidden>Add to wishlist</a>
+        </div>
+      </nav>
+      <div id="controls" hidden>
+        <input id="q" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Search people, orgs, handles, notes" aria-label="Search the network">
+        <div class="filter-row">
+          <div id="categories" role="group" aria-label="Filter by category"></div>
+          <button type="button" id="mine-only" class="toggle" aria-pressed="false" hidden>Mine only</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <p id="loading" class="row" aria-live="polite"><span class="side"></span><span class="main quiet" id="loading-text">Loading</span></p>
+
+  <!-- Cohort warm-intro graph -->
+  <section id="network-view" class="view" hidden>
+    <p id="only-you" class="issue" hidden>Only you can see your contacts while your page is set to “Only you”.</p>
+    <div id="wishlist-matches" class="callout" hidden></div>
+    <ol id="network-list" class="list"></ol>
+    <p id="network-empty" class="row" hidden><span class="side"></span><span class="main quiet" id="network-empty-text"></span></p>
+  </section>
+
+  <!-- Cohort wishlist -->
+  <section id="wishlist-view" class="view" hidden>
+    <ol id="wishlist-list" class="list"></ol>
+    <p id="wishlist-empty" class="row" hidden><span class="side"></span><span class="main quiet" id="wishlist-empty-text"></span></p>
+  </section>
+
+  <!-- Private intro requests and offers -->
+  <section id="requests-view" class="view" hidden>
+    <p class="privacy-banner">Private to you — only you and the other member see these.</p>
+    <div id="requests-body"></div>
+  </section>
+
+  <!-- Add contact or add wishlist item -->
+  <section id="editor-view" class="view row" hidden>
+    <div class="side"><p id="editor-note" class="quiet"></p></div>
+    <div id="editor" class="main"></div>
+  </section>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">The network is for signed-in SQS members. Intro requests and offers are private between you and the other member.</p>
+  </footer>
+</div>
+<script type="module" src="/network.js"></script>
+</body>
+</html>

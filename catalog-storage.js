@@ -40,6 +40,37 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS comment_profile_update ON comments(profile_update_id, id)',
   `CREATE TRIGGER IF NOT EXISTS erase_profile_update_comments AFTER UPDATE OF deleted ON profile_updates
     WHEN NEW.deleted = 1 BEGIN DELETE FROM comments WHERE profile_update_id = NEW.seq; END`,
+  // People and organizations a member can warm-intro other members to.
+  `CREATE TABLE IF NOT EXISTS network_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, name TEXT NOT NULL, handle TEXT NOT NULL DEFAULT '', org TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'other', warmth TEXT NOT NULL DEFAULT 'warm',
+    url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS network_contact_member ON network_contacts(member_id, id)',
+  'CREATE INDEX IF NOT EXISTS network_contact_handle ON network_contacts(handle)',
+  // People or archetypes a member would like to meet.
+  `CREATE TABLE IF NOT EXISTS network_wishlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, target TEXT NOT NULL, handle TEXT NOT NULL DEFAULT '', org TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'other', why TEXT NOT NULL DEFAULT '', fulfilled INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1, UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS network_wishlist_member ON network_wishlist(member_id, id)',
+  // Private double opt-in warm intro requests and offers between two members.
+  `CREATE TABLE IF NOT EXISTS intro_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, day TEXT NOT NULL, updated_day TEXT NOT NULL,
+    requester_id TEXT NOT NULL, connector_id TEXT NOT NULL, initiated_by TEXT NOT NULL,
+    contact_id INTEGER REFERENCES network_contacts(id) ON DELETE CASCADE,
+    wishlist_id INTEGER REFERENCES network_wishlist(id) ON DELETE CASCADE,
+    target_label TEXT NOT NULL, blurb TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    response_note TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+    CHECK ((contact_id IS NULL) <> (wishlist_id IS NULL)),
+    CHECK (requester_id <> connector_id),
+    CHECK (initiated_by IN ('requester', 'connector')),
+    CHECK (status IN ('pending', 'accepted', 'declined', 'withdrawn')),
+    UNIQUE(requester_id, connector_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS intro_request_requester ON intro_requests(requester_id, id)',
+  'CREATE INDEX IF NOT EXISTS intro_request_connector ON intro_requests(connector_id, id)',
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text

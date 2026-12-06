@@ -211,6 +211,7 @@
       </p>
       <div class="tools">
         <a href="/launches" class="theme go">Launches</a>
+        <a href="/network" class="theme go">Network</a>
         <a id="edit-profile" class="theme go" hidden>Edit my profile</a>
         <button type="button" id="theme" class="theme"></button>
         <button type="button" id="shot" class="theme" hidden>Screenshot top 5 matches</button>
@@ -250,10 +251,10 @@ import { commentThread } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
-  // Someone who followed a link to a profile or a launch and had to sign in first is taken on to it.
+  // Someone who followed a link to a profile, a launch or the network and had to sign in first is taken on to it.
   try {
     var returnTo = sessionStorage.getItem('sqs-return');
-    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
+    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
   } catch (e) {}
 
   // What the reader has asked for. An empty sort lets the server choose: "For you" when the

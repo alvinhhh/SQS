@@ -26,8 +26,10 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public-view.js` | Decides what may leave the server: a page of summaries, or one person's details. |
 | `public/index.html` | The directory page. |
 | `public/profile.html`, `public/profile.js` | A member's page: README, projects and updates, with the editors for each. |
+| `public/network.html`, `public/network.js` | The warm-intro network: who members know, who they want to meet, and private intro requests. |
 | `public/catalog-client.js` | Builds a README from the tree the server sends; API requests. Member content never enters the page as HTML. |
 | `profiles.js` | Storage and checks for pages, projects and updates. Every write belongs to the signed-in member. |
+| `network.js` | Storage, grouping, wishlist matching and double opt-in intro requests for the warm-intro network. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `public/login.html` | The sign-in page. |

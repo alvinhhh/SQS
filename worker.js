@@ -16,6 +16,8 @@ import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
 import { proxiedImagePath, serveImage } from './image-proxy.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
+import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
+  createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
 
 const SESSION_COOKIE = 'sqs_session';
 const STATE_COOKIE = 'sqs_oauth_state';
@@ -68,15 +70,20 @@ async function route(request, env, ctx) {
   const url = new URL(request.url);
   // Everything is read-only except saving additions and deliberately ending a session.
   const saving = request.method === 'POST'
-    && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches', '/api/me/readme-preview'].includes(url.pathname);
+    && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
+      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests'].includes(url.pathname);
   // One update, project, launch or update to a launch of the member's own, changed or deleted.
   const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
   const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
   const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
-  if (request.method !== 'GET' && !saving && !updating && !acting && !writingComment && !loggingOut && !interaction) return new Response('Method not allowed.', { status: 405 });
+  if (request.method !== 'GET' && !saving && !updating && !updatingNetwork && !updatingIntro && !acting && !writingComment && !loggingOut && !interaction) {
+    return new Response('Method not allowed.', { status: 405 });
+  }
   if (url.pathname !== '/robots.txt' && isCrawler(request.headers.get('User-Agent') || '')) {
     return new Response('Not found.', { status: 404 });
   }
@@ -94,6 +101,8 @@ async function route(request, env, ctx) {
   }
   if (writingComment) return profileWrite(request, env, 'comment');
   if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update' }[updating[1]], updating[2]);
+  if (updatingNetwork) return profileWrite(request, env, updatingNetwork[1] === 'contacts' ? 'contact' : 'wish', updatingNetwork[2]);
+  if (updatingIntro) return profileWrite(request, env, 'intro-request', updatingIntro[1]);
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
   switch (url.pathname) {
@@ -110,9 +119,12 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/profile.html' : '/login.html');
     case '/launches':
       return page(request, env, (await readSession(request, env)) ? '/launches.html' : '/login.html');
+    case '/network':
+      return page(request, env, (await readSession(request, env)) ? '/network.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
     case '/launches.js':
+    case '/network.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css': {
@@ -128,6 +140,18 @@ async function route(request, env, ctx) {
       return launches(request, env);
     case '/api/launch':
       return launch(request, env);
+    case '/api/network':
+      return networkDirectory(request, env);
+    case '/api/network/wishlist':
+      return networkWishlist(request, env);
+    case '/api/network/requests':
+      return networkRequests(request, env);
+    case '/api/me/network/contacts':
+      return saving ? profileWrite(request, env, 'new-contact') : new Response(null, { status: 405 });
+    case '/api/me/network/wishlist':
+      return saving ? profileWrite(request, env, 'new-wish') : new Response(null, { status: 405 });
+    case '/api/me/network/requests':
+      return saving ? profileWrite(request, env, 'new-intro-request') : new Response(null, { status: 405 });
     case '/api/me/launches':
       return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
     case '/api/me/page':
@@ -505,6 +529,137 @@ async function launch(request, env) {
     onlyYou: (await pageFor(db, ownId)).visibility === 'private' });
 }
 
+// ---------- warm-intro network ----------
+
+function networkByline(members, shared) {
+  return (memberId) => {
+    const member = members.get(memberId);
+    if (!member) return { author: 'A member', authorDiscord: '' };
+    return {
+      author: member.name,
+      authorDiscord: member.discord,
+      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    };
+  };
+}
+
+async function networkDirectory(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const empty = { contacts: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), totalContacts: 0,
+    wishlistMatches: [], pendingInboxCount: 0, onlyYou: false, mine: null, choices: { categories: CATEGORIES, warmths: WARMTHS } };
+  if (!env.DB) return json(empty);
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const members = listedMembers(doc, viewer);
+  const db = await database(env);
+  const allContacts = await visibleContacts(db, ownId, members);
+  const allWishlist = await visibleWishlist(db, ownId, members);
+  const ownWishlist = ownId ? allWishlist.filter((w) => w.memberId === ownId) : [];
+  const memberIds = [...new Set([...allContacts.map((c) => c.memberId), ...allWishlist.map((w) => w.memberId)])];
+  const identities = await profileIndex(doc);
+  const shared = await sharedProfileUrls(db, identities, memberIds);
+  const byline = networkByline(members, shared);
+
+  const mineOnly = asked.get('mine') === '1' && Boolean(ownId);
+  const contacts = groupContacts(allContacts, byline, {
+    q: asked.get('q') || '',
+    category: asked.get('category') || '',
+    mine: mineOnly,
+    ownId,
+  });
+  const baseForCounts = mineOnly ? allContacts.filter((c) => c.memberId === ownId) : allContacts;
+  const inboxCount = ownId && !doc.demo ? await pendingInboxCount(db, ownId, members) : 0;
+  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  return json({
+    contacts,
+    categories: categoryCounts(baseForCounts),
+    totalContacts: allContacts.length,
+    wishlistMatches: ownId ? wishlistPathsFor(ownWishlist, allContacts, byline) : [],
+    pendingInboxCount: inboxCount,
+    onlyYou,
+    mine: ownId && !doc.demo ? {
+      profileUrl: '/profile#' + identities.byMember.get(ownId),
+      contactCount: allContacts.filter((c) => c.memberId === ownId).length,
+      wishlistCount: ownWishlist.length,
+    } : null,
+    choices: { categories: CATEGORIES, warmths: WARMTHS },
+  });
+}
+
+async function networkWishlist(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ wishlist: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), pendingInboxCount: 0, mine: null });
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const members = listedMembers(doc, viewer);
+  const db = await database(env);
+  const allWishlist = await visibleWishlist(db, ownId, members);
+  const allContacts = await visibleContacts(db, ownId, members);
+  const identities = await profileIndex(doc);
+  const shared = await sharedProfileUrls(db, identities, [...new Set(allWishlist.map((w) => w.memberId))]);
+  const byline = networkByline(members, shared);
+
+  const mineOnly = asked.get('mine') === '1' && Boolean(ownId);
+  const category = CATEGORIES.includes(asked.get('category')) ? asked.get('category') : '';
+  const words = String(asked.get('q') || '').trim().toLowerCase().slice(0, 80).split(/\s+/).filter(Boolean);
+  const baseForCounts = mineOnly ? allWishlist.filter((w) => w.memberId === ownId) : allWishlist;
+  const filtered = baseForCounts.filter((wish) => {
+    if (category && wish.category !== category) return false;
+    if (!words.length) return true;
+    const who = byline(wish.memberId);
+    const hay = [wish.target, wish.handle, wish.org, wish.category, wish.why, who.author, who.authorDiscord].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+
+  const wishlist = filtered.map((wish) => {
+    const own = wish.memberId === ownId;
+    const matchCount = wish.fulfilled ? 0 : allContacts.filter((c) => contactMatchesWish(c, wish)).length;
+    return {
+      id: wish.id,
+      day: wish.day,
+      target: wish.target,
+      handle: wish.handle,
+      org: wish.org,
+      category: wish.category,
+      why: wish.why,
+      fulfilled: wish.fulfilled,
+      matchCount,
+      ...byline(wish.memberId),
+      ...(own ? { you: true, revision: wish.revision } : {}),
+    };
+  });
+
+  const inboxCount = ownId && !doc.demo ? await pendingInboxCount(db, ownId, members) : 0;
+  return json({
+    wishlist,
+    categories: categoryCounts(baseForCounts),
+    pendingInboxCount: inboxCount,
+    mine: ownId && !doc.demo ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
+  });
+}
+
+async function networkRequests(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  if (!ownId || doc.demo) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
+  const members = listedMembers(doc, viewer);
+  const db = await database(env);
+  const identities = await profileIndex(doc);
+  const { results: involved } = await db.prepare(
+    'SELECT requester_id, connector_id FROM intro_requests WHERE requester_id = ? OR connector_id = ?'
+  ).bind(ownId, ownId).all();
+  const ids = [...new Set(involved.flatMap((r) => [r.requester_id, r.connector_id]).filter((id) => members.has(id)))];
+  const shared = await sharedProfileUrls(db, identities, ids);
+  const { incoming, outgoing } = await requestsFor(db, ownId, members, networkByline(members, shared));
+  const pending = incoming.filter((item) => item.status === 'pending').length;
+  return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending });
+}
+
 const proxied = (tree, env) => withProxiedImages(tree, (address) => proxiedImagePath(address, env.SESSION_SECRET));
 
 // Everything a member changes on their own page comes through here. Whose page it is comes from
@@ -550,6 +705,12 @@ async function profileWrite(request, env, action, id) {
     case 'vote': result = await voteOnLaunch(db, memberId, id, input); break;
     case 'new-launch-update': result = await postLaunchUpdate(db, memberId, id, input); break;
     case 'launch-update': result = await changeLaunchUpdate(db, memberId, id, input, deleting); break;
+    case 'new-contact': result = await createContact(db, memberId, input); break;
+    case 'contact': result = await changeContact(db, memberId, id, input, deleting); break;
+    case 'new-wish': result = await createWish(db, memberId, input); break;
+    case 'wish': result = await changeWish(db, memberId, id, input, deleting); break;
+    case 'new-intro-request': result = await createIntroRequest(db, memberId, listedMembers(doc, viewer), input); break;
+    case 'intro-request': result = await updateIntroRequest(db, memberId, id, input); break;
     case 'post':
     case 'update':
       result = action === 'post' ? await postUpdate(db, memberId, input) : await changeUpdate(db, memberId, id, input, deleting);

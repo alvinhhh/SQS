@@ -148,6 +148,45 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 4').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (4)').run();
 }
 
+// Warm-intro network: sample contacts (including shared connectors), wishlists, and an intro request.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 5').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const contact = sqlite.prepare(
+    'INSERT OR IGNORE INTO network_contacts (member_id, request_id, day, name, handle, org, role, category, warmth, url, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  contact.run(second.id, 'preview-net-1', '12/1/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'Seed Partner', 'investor', 'close', 'https://x.com/elenavance', 'Advised my robotics club and backs technical student founders in AI + hardware.');
+  contact.run(fourth.id, 'preview-net-2', '12/2/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'Seed Partner', 'investor', 'warm', 'https://x.com/elenavance', 'Met at a hardware demo night; super responsive to crisp prototypes.');
+  contact.run(third.id, 'preview-net-3', '12/2/26', 'Kenji Sato', 'kenjisato', 'Anthropic', 'Research Scientist', 'researcher', 'close', 'https://x.com/kenjisato', 'Worked on mech interp tooling together last summer. Loves clean visualizers.');
+  contact.run(first.id, 'preview-net-4', '12/3/26', 'Devon Brooks', 'devonb', 'Foundry Labs', 'Co-founder & CTO', 'founder', 'warm', '', 'Built embedded Rust firmware from scratch; happy to jam with folks doing robotics.');
+  contact.run(fourth.id, 'preview-net-5', '12/3/26', 'Nadia Patel', 'nadiapatel', 'Orbital Optics', 'Lead Mechanical Engineer', 'engineer', 'close', '', 'Former mentor on precision mounts and stepper drive control.');
+
+  const wish = sqlite.prepare(
+    'INSERT OR IGNORE INTO network_wishlist (member_id, request_id, day, target, handle, org, category, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  wish.run(first.id, 'preview-wish-1', '12/2/26', 'Interpretability researcher', 'kenjisato', 'Anthropic', 'researcher', 'Want candid feedback on my Feature Tracer diagrams before demo day.');
+  wish.run(second.id, 'preview-wish-2', '12/3/26', 'Stepper motor / precision mount engineer', '', 'Orbital Optics', 'engineer', 'Trying to cut tracking backlash on the $300 astrophotography rig.');
+  wish.run(third.id, 'preview-wish-3', '12/4/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'investor', 'Exploring summer grants and early feedback for our developer tools sidequest.');
+
+  const elenaId = sqlite.prepare('SELECT id FROM network_contacts WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-net-1')?.id;
+  const devonId = sqlite.prepare('SELECT id FROM network_contacts WHERE member_id = ? AND request_id = ?').get(first.id, 'preview-net-4')?.id;
+  const intro = sqlite.prepare(
+    'INSERT OR IGNORE INTO intro_requests (request_id, day, updated_day, requester_id, connector_id, initiated_by, contact_id, wishlist_id, target_label, blurb, status, response_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  if (devonId) {
+    intro.run('preview-intro-1', '12/4/26', '12/4/26', fourth.id, first.id, 'requester', devonId, null,
+      'Devon Brooks @devonb — Co-founder & CTO @ Foundry Labs',
+      'Hey! I am moving Walker Mk IV onto embedded Rust and would love 15 minutes with Devon on real-time motor loops. Happy to send a 2-sentence forwardable blurb + demo video.',
+      'pending', '');
+  }
+  if (elenaId) {
+    intro.run('preview-intro-2', '12/3/26', '12/4/26', first.id, second.id, 'requester', elenaId, null,
+      'Elena Vance @elenavance — Seed Partner @ Northstar Ventures',
+      'Would love to share Feature Tracer with Elena — we have 400 students using the interactive walkthrough and would appreciate her take on developer education tools.',
+      'accepted', 'Happy to intro! DM me your email on Discord and I will send the double opt-in note tonight.');
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (5)').run();
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
@@ -155,7 +194,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -182,7 +221,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);
