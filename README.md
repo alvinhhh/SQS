@@ -38,6 +38,9 @@ intro in full, searchable by subject, with their links and any contact details t
 | `sunday-log.js` | Weekly issue grouping and summary compiler over existing launches, launch updates, and progress updates. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
+| `roles.js` | Who has a role, by Discord ID: moderators (Creator, Contributor) and Academy staff, each with a forum-style flair. |
+| `member-avatars.js` | Keeps the hash of a member's Discord profile picture at sign-in; pictures are served at `/avatar/<page key>/<hash>` through the image proxy. |
+| `public/identity.css` | Shared styles for profile pictures, flairs and the Academy team strip. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -53,7 +56,16 @@ token. The visitor gets a signed cookie that lasts 24 hours, after which the che
 who leaves or loses the role keeps access for at most a day. The cookie also carries their Discord id,
 which is how the server knows which entry is theirs, plus a random session id so signing out can revoke
 that exact cookie. A stable Discord id decides whose entry is whose even after a rename; entries filed
-without one stay read-only until they are linked to it.
+without one stay read-only until they are linked to it. For a member with an entry, the hash of their
+Discord profile picture from the same answer is kept in D1 (`member_avatars`) and shown with their name.
+
+## Roles
+
+`roles.js` lists the people with a role, by Discord ID. Moderators (the people who built the catalog)
+get a flair such as Creator or Contributor. Academy staff get their own flair, are listed apart from
+SQS members as the Academy team above the directory, and are left out of peer matching. Change the
+list there and redeploy. The local preview (`npm run dev:preview`) gives fictional members stand-in roles
+through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
 
 ## Against scraping
 
@@ -306,8 +318,8 @@ is, whether each is someone the other says they want to meet (asked in both dire
 could help with what the other is doing (both directions), and whether they share a pastime. A
 person's ranking weights what they asked for and the specific overlap most. A pair can gain up to
 8 points on a 100-point scale when one person can help the other across different topics.
-When both entries have the Academy Staff badge, their final score is halved so organizers see
-more people outside their team. The badge is used locally. The scoring request
+Academy staff (the staff roles in `roles.js`, or an entry with the Academy Staff badge) are left out:
+they are never scored, get no ranking and are dropped from everyone else's. The scoring request
 sends the pair's subject tags and bulk-imported intro text to TypeSafe AI. Members added only through the Discord command participate with tags alone. Each pair is scored
 once, so a first run on N people makes N×(N−1)/2 requests and later runs only cover new or edited
 entries. Without it the site works the same, just without the "For you" order.

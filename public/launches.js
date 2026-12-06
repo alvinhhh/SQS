@@ -1,5 +1,4 @@
-import { button, commentLabel, commentThread, confirming, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending, setBusy, showMessage,
-  submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, issueLine, pageLink, renderTree, requestJSON, sending, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -89,7 +88,10 @@ const dated = (day, updateDays) => day + (updateDays && updateDays.length ? ' (u
 
 function authorName(launch) {
   const name = launch.author || 'A member';
-  const byline = launch.profileUrl ? pageLink(name, launch.profileUrl, 'who') : element('span', 'who', name);
+  const byline = document.createDocumentFragment();
+  byline.append(authorAvatar(launch), launch.profileUrl ? pageLink(name, launch.profileUrl, 'who') : element('span', 'who', name));
+  const role = flair(launch);
+  if (role) byline.append(role);
   if (launch.authorDiscord) byline.append(' ', element('span', 'handle', '@' + launch.authorDiscord));
   return byline;
 }

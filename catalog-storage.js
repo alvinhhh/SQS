@@ -115,6 +115,9 @@ export const catalogSchema = [
   )`,
   'CREATE INDEX IF NOT EXISTS member_trip_owner ON member_trips(member_id, start_day)',
   'CREATE INDEX IF NOT EXISTS member_trip_city ON member_trips(city_key, end_day)',
+  // The hash that names a member's Discord profile picture, kept when they sign in (member-avatars.js).
+  'CREATE TABLE IF NOT EXISTS member_avatars (member_id TEXT PRIMARY KEY, profile_key TEXT NOT NULL, avatar TEXT NOT NULL, updated TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS member_avatar_key ON member_avatars(profile_key)',
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text

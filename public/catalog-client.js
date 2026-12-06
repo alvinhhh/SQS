@@ -25,6 +25,43 @@ export function externalLink(text, address) {
   return link;
 }
 
+// A member's Discord profile picture, or their initials when they have none or it cannot load.
+// Only this site's own /avatar/ addresses are used. Decorative: the name always stands beside it.
+const AVATAR = /^\/avatar\/[0-9a-f]{64}\/(?:a_)?[0-9a-f]{32}$/;
+export function avatar(name, address, size = '') {
+  const holder = element('span', 'avatar' + (size ? ' ' + size : ''));
+  holder.setAttribute('aria-hidden', 'true');
+  const initials = String(name || '').trim().split(/\s+/).slice(0, 2).map((word) => [...word][0] || '').join('') || '?';
+  if (typeof address === 'string' && AVATAR.test(address)) {
+    const picture = element('img');
+    picture.alt = '';
+    picture.loading = 'lazy';
+    picture.decoding = 'async';
+    picture.addEventListener('error', () => { holder.textContent = initials; }, { once: true });
+    picture.src = address;
+    holder.append(picture);
+  } else {
+    holder.textContent = initials;
+  }
+  return holder;
+}
+
+// A role's flair beside a name, as on a forum: { flair, mod, staff } from a directory entry, or
+// { authorFlair, authorMod, authorStaff } from a byline. Academy staff without a role are shown as
+// "Academy team". Returns null for everyone else.
+export function flair(who) {
+  if (!who) return null;
+  const text = who.flair || who.authorFlair || ((who.staff || who.authorStaff) ? 'Academy team' : '');
+  if (!text) return null;
+  const kind = (who.staff || who.authorStaff) ? ' staff' : (who.mod || who.authorMod) ? ' mod' : '';
+  const tag = element('span', 'flair' + kind, String(text).slice(0, 40));
+  tag.title = kind === ' staff' ? 'Horowitz Andreessen Academy team' : kind === ' mod' ? 'Catalog moderator' : '';
+  return tag;
+}
+
+// The picture that goes before a byline's name.
+export const authorAvatar = (item, size = '') => avatar(item && item.author, item && item.authorAvatar, size);
+
 // A link to another page of this site.
 export function pageLink(text, path, className = '') {
   const link = element('a', className, text);
@@ -403,7 +440,10 @@ export function commentThread(kind, parent, expanded = false) {
     const by = element('div', 'byline');
     const time = element('time', '', commentTime.format(comment.created));
     time.dateTime = new Date(comment.created).toISOString();
-    by.append(element('strong', '', '@' + comment.username), time);
+    by.append(avatar(comment.username, comment.authorAvatar), element('strong', '', '@' + comment.username));
+    const role = flair(comment);
+    if (role) by.append(role);
+    by.append(time);
     if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
     if (comment.canDelete) {
       by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {

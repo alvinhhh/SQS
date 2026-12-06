@@ -49,7 +49,7 @@ if (args[1] === 'd1') {
   if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -231,6 +231,7 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_status/);
     assert.match(queries, /DELETE FROM member_trips WHERE member_id = '1'/);
     assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_trips/);
+    assert.match(queries, /DELETE FROM member_avatars WHERE member_id = '1'/);
     assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips.*removed from D1/);
   } finally { box.cleanup(); }
 });

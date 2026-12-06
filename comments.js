@@ -1,3 +1,5 @@
+import { bylineIdentity } from './public-view.js';
+
 // The launch ID on a launch-update comment also ties its lifetime to the whole launch.
 const targets = {
   launch: {
@@ -83,14 +85,15 @@ export async function commentsFor(db, members, reader, username, method, params)
       if (!removed.meta.changes) return missing;
     }
   }
-  const { results } = await db.prepare(`SELECT c.id, c.username, c.body, c.created, c.member_id = ? AS mine
+  const { results } = await db.prepare(`SELECT c.id, c.member_id, c.username, c.body, c.created, c.member_id = ? AS mine
     FROM ${table} c WHERE ${thread} AND ${visibleAuthor} AND EXISTS (${allowed})
     ${before ? 'AND c.id < ?' : ''} ORDER BY c.id DESC LIMIT ${pageSize + 1}`)
     .bind(who, id, ...scope, ...(before ? [before] : [])).all();
   const count = await db.prepare(`SELECT ${commentCount(kind, '?')} AS n FROM (${allowed})`).bind(id, ...scope).first();
   if (!count) return missing;
-  const comments = results.slice(0, pageSize).reverse().map(({ mine, ...row }) =>
-    ({ ...row, mine: Boolean(mine), canDelete: Boolean(mine) || reader === parent.owner }));
+  // The member ID stays here; the flair and picture of whoever wrote it go out with the comment.
+  const comments = results.slice(0, pageSize).reverse().map(({ mine, member_id: author, ...row }) =>
+    ({ ...row, ...(row.body ? bylineIdentity(members.get(author)) : {}), mine: Boolean(mine), canDelete: Boolean(mine) || reader === parent.owner }));
   return { status: 200, comments, count: count.n, canPost: Boolean(reader && username),
     before: results.length > pageSize ? comments[0].id : null };
 }

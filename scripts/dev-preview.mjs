@@ -295,10 +295,16 @@ const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
   DISCORD_GUILD_ID: 'local-preview', SESSION_SECRET: secret, DB: db,
+  // Fictional members stand in for the real roles in roles.js: one moderator and two Academy staff.
+  PREVIEW_ROLES: {
+    [directory.students[0].id]: { flair: 'Contributor', group: 'mod' },
+    [directory.students[2].id]: { flair: 'Guide', group: 'staff' },
+    [directory.students[3].id]: { flair: 'CEO, The Academy', group: 'staff' },
+  },
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };

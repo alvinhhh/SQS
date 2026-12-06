@@ -21,13 +21,9 @@ test('different interests alone earn no bonus and specific shared interests stil
   near(matchScore(first, second, { ...general, topic: 1, firstHelped: 1 }), 0.32 + 0.16);
 });
 
-test('only a pair of Academy Staff gets the 50% reduction, in either direction', () => {
+test('a badge does not change a score: Academy staff are left out before scoring', () => {
   const staffA = { ...first, badge: 'Academy Staff' };
   const staffB = { ...second, badge: ' academy staff ' };
-  near(matchScore(staffA, staffB, answers), matchScore(first, second, answers) / 2);
-  near(matchScore(staffB, staffA, answers), matchScore(second, first, answers) / 2);
-  near(matchScore(staffA, second, answers), matchScore(first, second, answers));
-  near(matchScore(first, staffB, answers), matchScore(first, second, answers));
-  const other = { badge: 'Volunteer', subjects: ['Academy Staff'] };
-  near(matchScore({ ...first, ...other }, { ...second, ...other }, answers), matchScore(first, second, answers));
+  near(matchScore(staffA, staffB, answers), matchScore(first, second, answers));
+  near(matchScore(staffB, staffA, answers), matchScore(second, first, answers));
 });

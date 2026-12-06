@@ -1,4 +1,4 @@
-import { commentLabel, element, linkedText, pageLink, requestJSON, showMessage, wireChrome } from './catalog-client.js';
+import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, requestJSON, showMessage, wireChrome } from './catalog-client.js';
 
 // Weekly Sidequest Sundays ship log:
 //   #              latest compiled weekly issue
@@ -31,7 +31,9 @@ function authorByline(entry) {
   const wrap = element('span', 'byline');
   const name = entry.author || 'A member';
   const profileUrl = safeProfileUrl(entry.profileUrl);
-  wrap.append(profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  wrap.append(authorAvatar(entry), profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  const role = flair(entry);
+  if (role) wrap.append(role);
   if (entry.authorDiscord) wrap.append(element('span', 'handle', '@' + entry.authorDiscord));
   if (entry.you) wrap.append(element('span', 'you', 'You'));
   return wrap;
@@ -221,7 +223,9 @@ function builderCard(builder) {
   const top = element('div', 'builder-top');
   const name = builder.author || 'A member';
   const profileUrl = safeProfileUrl(builder.profileUrl);
-  top.append(profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  top.append(authorAvatar(builder, 'large'), profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  const role = flair(builder);
+  if (role) top.append(role);
   if (builder.you) top.append(element('span', 'you', 'You'));
   item.append(top);
   if (builder.authorDiscord) item.append(element('span', 'builder-handle', '@' + builder.authorDiscord));

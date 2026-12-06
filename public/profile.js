@@ -1,5 +1,4 @@
-import { button, confirming as confirmingWhile, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending as sendingWhile,
-  setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, issueLine, pageLink, renderTree, requestJSON, sending as sendingWhile, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const MAX_PROJECTS = 12;
@@ -50,8 +49,11 @@ function paintWho() {
   document.title = person.name + ' · SQS Catalog';
   byId('owner').hidden = !person.you;
   byId('name').textContent = person.name;
+  byId('face').replaceChildren(avatar(person.name, person.avatar, 'huge'));
   const facts = byId('facts');
   facts.replaceChildren();
+  const role = flair(person);
+  if (role) facts.append(role);
   if (person.discord) facts.append(element('span', 'handle', '@' + person.discord));
   for (const fact of [person.age ? person.age + ' years old' : '', person.grade, person.location]) {
     if (fact) facts.append(element('span', '', fact));

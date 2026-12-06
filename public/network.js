@@ -1,5 +1,4 @@
-import { button, confirming, element, externalLink, field, issueLine, pageLink, requestJSON, sending, showMessage,
-  submitButton, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, confirming, element, externalLink, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, five views chosen by the hash:
 //   (empty)        cohort warm-intro network
@@ -117,7 +116,9 @@ function memberByline(person) {
   const frag = document.createDocumentFragment();
   const name = (person && person.author) || 'A member';
   const node = person && person.profileUrl ? pageLink(name, person.profileUrl, 'who') : element('span', 'who', name);
-  frag.append(node);
+  frag.append(authorAvatar(person), node);
+  const role = flair(person);
+  if (role) frag.append(role);
   if (person && person.authorDiscord) frag.append(element('span', 'handle', '@' + person.authorDiscord));
   return frag;
 }

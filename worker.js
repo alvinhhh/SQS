@@ -4,7 +4,7 @@
 // they are a member of the server. The directory itself lives in Workers KV, never
 // in this repository.
 
-import { HIDEABLE, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
+import { HIDEABLE, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
 import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
@@ -18,6 +18,8 @@ import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
 import { proxiedImagePath, serveImage } from './image-proxy.js';
+import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
+import { rolesFor } from './roles.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
   createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
@@ -108,6 +110,8 @@ async function route(request, env, ctx) {
   if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask', trips: 'trip' }[updating[1]], updating[2]);
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
+  const avatarAsked = AVATAR_ROUTE.exec(url.pathname);
+  if (avatarAsked) return avatar(request, env, ctx, avatarAsked[1], avatarAsked[2]);
   switch (url.pathname) {
     case '/':
       return page(request, env, (await readSession(request, env)) ? '/index.html' : '/login.html');
@@ -139,9 +143,10 @@ async function route(request, env, ctx) {
     case '/sunday.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
-    case '/comments.css': {
+    case '/comments.css':
+    case '/identity.css': {
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
-      const asset = await env.ASSETS.fetch(new URL('/comments.css', request.url));
+      const asset = await env.ASSETS.fetch(new URL(url.pathname, request.url));
       return new Response(asset.body, { status: asset.status, headers: { 'Content-Type': 'text/css; charset=utf-8' } });
     }
     case '/api/comments':
@@ -403,31 +408,34 @@ async function directory(request, env) {
     subject: asked.get('s'),
     sort: asked.get('sort'),
     page: asked.get('page'),
-  }, await hiddenChoices(env));
-  const additions = await additionsFor(env, list.memberIds);
+  }, await hiddenChoices(env), rolesFor(env));
+  // Everyone on this page: the list's entries, then the Academy team shown above the first page.
+  const ids = [...list.memberIds, ...list.teamIds];
+  const additions = await additionsFor(env, ids);
   // A member can add to their entry only if they have one of their own and there is somewhere to keep it.
   const ownId = ownEntryId(doc, viewer);
   const canEdit = Boolean(env.DB && ownId);
-  const page = list.build(additions);
+  const page = list.build(additions, await avatarPaths(doc, env));
+  const people = [...page.entries, ...page.team];
   const identities = await profileIndex(doc);
-  const shared = await sharedProfileUrls(env.DB, identities, list.memberIds);
-  page.entries.forEach((person, index) => {
-    const url = shared.get(list.memberIds[index]);
+  const shared = await sharedProfileUrls(env.DB, identities, ids);
+  people.forEach((person, index) => {
+    const url = shared.get(ids[index]);
     if (url) person.catalogProfileUrl = url;
   });
-  const dates = await updateDates(env.DB, list.memberIds, ownId).catch(() => {
+  const dates = await updateDates(env.DB, ids, ownId).catch(() => {
     console.error('Could not load progress update dates.');
     return null;
   });
-  page.entries.forEach((person, i) => {
+  people.forEach((person, i) => {
     if (!dates) { person.more = true; return; }
-    const days = dates.get(list.memberIds[i]);
+    const days = dates.get(ids[i]);
     if (days?.length) person.updateDates = days;
   });
   if (env.DB && !doc.demo) {
-    const statuses = await statusesFor(await database(env), list.memberIds, ownId).catch(() => new Map());
-    page.entries.forEach((person, i) => {
-      const live = statuses.get(list.memberIds[i]);
+    const statuses = await statusesFor(await database(env), ids, ownId).catch(() => new Map());
+    people.forEach((person, i) => {
+      const live = statuses.get(ids[i]);
       if (live) person.now = live;
     });
   }
@@ -463,7 +471,7 @@ async function profile(request, env) {
   const memberId = await resolveProfile(doc, asked.get('key'));
   if (!memberId) return unavailable();
   const additions = await additionsFor(env, [memberId]);
-  const person = memberProfile(doc, viewer, memberId, await hiddenChoices(env), additions.get(memberId));
+  const person = memberProfile(doc, viewer, memberId, await hiddenChoices(env), additions.get(memberId), rolesFor(env), await avatarPaths(doc, env));
   if (!person) return unavailable();
   if (!env.DB) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [], status: null, trips: [] });
   const db = await database(env);
@@ -494,9 +502,44 @@ async function readComments(request, env) {
   if (refusal) return refusal;
   if (!env.DB) return json({ message: 'This discussion is unavailable.' }, 404);
   const { doc } = await storedDirectory(request, env);
-  const { status, ...result } = await commentsFor(await database(env), listedMembers(doc, viewer),
+  const { status, ...result } = await commentsFor(await database(env), await membersFor(doc, viewer, env),
     doc.demo ? null : ownEntryId(doc, viewer), viewer.username, 'GET', Object.fromEntries(asked));
   return json(result, status);
+}
+
+// ---------- who someone is: role flairs and Discord profile pictures ----------
+
+// Map of member ID -> the page's address for their profile picture, for listed members who have one.
+async function avatarPaths(doc, env) {
+  const paths = new Map();
+  if (!env.DB || doc.demo) return paths;
+  const [hashes, identities] = await Promise.all([
+    database(env).then(allAvatars).catch(() => new Map()),
+    profileIndex(doc),
+  ]);
+  for (const [id, hash] of hashes) {
+    const key = identities.byMember.get(id);
+    if (key) paths.set(id, avatarPath(key, hash));
+  }
+  return paths;
+}
+
+// Byline fields for everyone listed, with their flair and picture.
+async function membersFor(doc, viewer, env) {
+  return listedMembers(doc, viewer, rolesFor(env), await avatarPaths(doc, env));
+}
+
+// A member's Discord profile picture, fetched through the image proxy. Only for signed-in members,
+// and only a member's current picture: an old or made-up address gets "Not found". Pages only ever
+// hold addresses for people who are listed (see avatarPaths), and scripts/forget.mjs deletes the row.
+async function avatar(request, env, ctx, key, hash) {
+  const session = await readSession(request, env, false);
+  if (!session) return new Response(null, { status: 401 });
+  if (!env.DB) return new Response(null, { status: 404 });
+  const memberId = await avatarOwner(await database(env), key, hash).catch(() => null);
+  if (!memberId) return new Response(null, { status: 404 });
+  const path = await proxiedImagePath(avatarAddress(memberId, hash), env.SESSION_SECRET);
+  return image(new Request(new URL(path, request.url), { headers: request.headers }), env, ctx);
 }
 
 // ---------- launches ----------
@@ -504,7 +547,7 @@ async function readComments(request, env) {
 // Byline fields come from the current directory even for launches written before a handle changed.
 function bylined({ memberId, revision, ...line }, members, shared, ownId) {
   const { name, discord, subjects } = members.get(memberId);
-  return { ...line, author: name, authorDiscord: discord, subjects: subjects.slice(0, 4), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+  return { ...line, author: name, authorDiscord: discord, ...bylineIdentity(members.get(memberId)), subjects: subjects.slice(0, 4), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     ...(memberId === ownId ? { you: true, revision } : {}) };
 }
 
@@ -525,7 +568,7 @@ async function launches(request, env) {
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
   const db = await database(env);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   // A search also finds launches by the name of who wrote them.
   const q = (asked.get('q') || '').trim().slice(0, MAX_SEARCH);
   const authors = q ? [...members].filter(([, member]) => member.name.toLowerCase().includes(q.toLowerCase())).map(([id]) => id) : [];
@@ -551,7 +594,7 @@ async function launch(request, env) {
   if (!env.DB) return unavailable();
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const db = await database(env);
   const found = await launchFor(db, asked.get('id'), ownId);
   if (!found || !members.has(found.memberId)) return unavailable();
@@ -572,6 +615,7 @@ function networkByline(members, shared) {
     return {
       author: member.name,
       authorDiscord: member.discord,
+      ...bylineIdentity(member),
       ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     };
   };
@@ -585,7 +629,7 @@ async function networkDirectory(request, env) {
   if (!env.DB) return json(empty);
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const db = await database(env);
   const allContacts = await visibleContacts(db, ownId, members);
   const allWishlist = await visibleWishlist(db, ownId, members);
@@ -627,7 +671,7 @@ async function networkWishlist(request, env) {
   if (!env.DB) return json({ wishlist: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), pendingInboxCount: 0, mine: null });
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const db = await database(env);
   const allWishlist = await visibleWishlist(db, ownId, members);
   const allContacts = await visibleContacts(db, ownId, members);
@@ -681,7 +725,7 @@ async function networkRequests(request, env) {
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
   if (!ownId || doc.demo) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const db = await database(env);
   const identities = await profileIndex(doc);
   const { results: involved } = await db.prepare(
@@ -718,7 +762,7 @@ async function radar(request, env) {
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
   const db = await database(env);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const identities = await profileIndex(doc);
   const shared = await allSharedProfileUrls(db, identities);
   const byline = (memberId) => {
@@ -726,6 +770,7 @@ async function radar(request, env) {
     return {
       author: name,
       authorDiscord: discord,
+      ...bylineIdentity(members.get(memberId)),
       subjects: subjects.slice(0, 4),
       ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     };
@@ -766,7 +811,7 @@ async function sunday(request, env) {
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
   const db = await database(env);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const identities = await profileIndex(doc);
   const shared = await allSharedProfileUrls(db, identities);
   const byline = (memberId) => {
@@ -774,6 +819,7 @@ async function sunday(request, env) {
     return {
       author: name,
       authorDiscord: discord,
+      ...bylineIdentity(members.get(memberId)),
       subjects: subjects.slice(0, 4),
       ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     };
@@ -826,7 +872,7 @@ async function asks(request, env) {
   const { doc } = await storedDirectory(request, env);
   const ownId = ownEntryId(doc, viewer);
   const db = await database(env);
-  const members = listedMembers(doc, viewer);
+  const members = await membersFor(doc, viewer, env);
   const identities = await profileIndex(doc);
   const shared = await allSharedProfileUrls(db, identities);
   const byline = (memberId) => {
@@ -834,6 +880,7 @@ async function asks(request, env) {
     return {
       author: name,
       authorDiscord: discord,
+      ...bylineIdentity(members.get(memberId)),
       subjects: subjects.slice(0, 4),
       ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
     };
@@ -881,7 +928,7 @@ async function profileWrite(request, env, action, id) {
   let result;
   switch (action) {
     case 'comment':
-      result = await commentsFor(db, listedMembers(doc, viewer), memberId, viewer.username, request.method, input);
+      result = await commentsFor(db, await membersFor(doc, viewer, env), memberId, viewer.username, request.method, input);
       break;
     case 'preview':
       // Shows a README (or the body of a launch, where videos play) as it would look, without saving it.
@@ -896,12 +943,12 @@ async function profileWrite(request, env, action, id) {
     case 'new-launch':
     case 'launch':
       result = action === 'new-launch' ? await createLaunch(db, memberId, input) : await changeLaunch(db, memberId, id, input, deleting);
-      if (result.launch) result.launch = await launchInFull(result.launch, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
+      if (result.launch) result.launch = await launchInFull(result.launch, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
       break;
     case 'new-ask':
     case 'ask':
       result = action === 'new-ask' ? await createAsk(db, memberId, input) : await changeAsk(db, memberId, id, input, deleting);
-      if (result.ask) result.ask = await askBylined(result.ask, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
+      if (result.ask) result.ask = await askBylined(result.ask, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
       break;
     case 'status': result = await saveStatus(db, memberId, input); break;
     case 'new-trip': result = await createTrip(db, memberId, input); break;
@@ -913,7 +960,7 @@ async function profileWrite(request, env, action, id) {
     case 'contact': result = await changeContact(db, memberId, id, input, deleting); break;
     case 'new-wish': result = await createWish(db, memberId, input); break;
     case 'wish': result = await changeWish(db, memberId, id, input, deleting); break;
-    case 'new-intro-request': result = await createIntroRequest(db, memberId, listedMembers(doc, viewer), input); break;
+    case 'new-intro-request': result = await createIntroRequest(db, memberId, await membersFor(doc, viewer, env), input); break;
     case 'intro-request': result = await updateIntroRequest(db, memberId, id, input); break;
     case 'post':
     case 'update':
@@ -1145,6 +1192,20 @@ async function callback(request, url, env) {
   if (member.pending) return deny('pending');
   // Optionally, being in the server is not enough: they must also hold one particular role.
   if (env.DISCORD_ROLE_ID && !(member.roles || []).includes(env.DISCORD_ROLE_ID)) return deny('no_role');
+
+  // A member with an entry: keep the hash of their Discord profile picture so it can be shown with
+  // their name. Signing in never fails because of this.
+  try {
+    const memberId = member.user && String(member.user.id || '');
+    if (memberId && env.DB) {
+      const { doc } = await storedDirectory(request, env);
+      if (!doc.demo && ownEntryId(doc, { id: memberId })) {
+        await saveAvatar(await database(env), memberId, (await profileIndex(doc)).byMember.get(memberId), member.user.avatar);
+      }
+    }
+  } catch (error) {
+    console.error('Could not keep the profile picture.');
+  }
 
   // The Discord token is not kept: it was only needed for the one check above.
   // The session carries who they are (to find their own entry) and what was checked (so that

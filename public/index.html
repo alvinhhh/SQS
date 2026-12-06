@@ -7,6 +7,7 @@
 <title>SQS Catalog</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/comments.css">
+<link rel="stylesheet" href="/identity.css">
 <style>
   /* Layout: one two-column register, top to bottom. The narrow left column is the record
      (who they are), the wide right column is their own words. Ink on paper, heavy rules,
@@ -252,6 +253,7 @@
     </div>
   </header>
 
+  <section id="team" class="team" aria-label="Academy team" hidden></section>
   <div class="sort" role="group" aria-label="Order">
     <button type="button" data-sort="you" hidden>For you</button>
     <button type="button" data-sort="new">Newest</button>
@@ -275,7 +277,7 @@
 </div>
 
 <script type="module">
-import { commentThread } from '/catalog-client.js';
+import { avatar, commentThread, flair } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
@@ -363,6 +365,8 @@ import { commentThread } from '/catalog-client.js';
       if (data.version !== view.version) { details.clear(); open.clear(); }
       data.entries.forEach(function (person) { person._version = data.version; });
       data.entries = fromTheTop ? data.entries : view.entries.concat(data.entries);
+      // The Academy team comes with the first page only.
+      data.team = fromTheTop ? (data.team || []) : (view.team || []);
       view = data;
       render();
       return true;
@@ -545,6 +549,7 @@ import { commentThread } from '/catalog-client.js';
 
     // Left: the record.
     var side = el('div', 'side');
+    side.append(avatar(person.name, person.avatar, 'large'));
     if (person.you) side.append(el('span', 'you', 'You'));
     if (person.badge) side.append(el('span', 'badge', person.badge));
     var name = el('h2');
@@ -560,6 +565,8 @@ import { commentThread } from '/catalog-client.js';
     side.append(name);
 
     var facts = el('div', 'facts');
+    var role = flair(person);
+    if (role) facts.append(role);
     if (person.discord) {
       var handle = el('span', 'handle');
       handle.append(highlight('@' + person.discord, terms));
@@ -1060,6 +1067,32 @@ import { commentThread } from '/catalog-client.js';
     return li;
   }
 
+  // The Academy team: founders and staff of the Horowitz Andreessen Academy, listed above the
+  // register and apart from it. They are not ranked as anyone's peer.
+  function renderTeam() {
+    var host = $('team');
+    var people = view.team || [];
+    host.hidden = !people.length;
+    var list = el('ul');
+    people.forEach(function (person) {
+      var li = el('li');
+      li.append(avatar(person.name, person.avatar));
+      if (person.catalogProfileUrl) {
+        var link = el('a', 'who', person.name);
+        link.href = person.catalogProfileUrl;
+        li.append(link);
+      } else {
+        li.append(el('span', 'who', person.name));
+      }
+      var role = flair(person);
+      if (role) li.append(role);
+      if (person.discord) li.append(el('span', 'handle', '@' + person.discord));
+      list.append(li);
+    });
+    host.replaceChildren(el('h2', '', 'Academy team'),
+      el('p', '', 'Founders and staff of the Horowitz Andreessen Academy. Not part of peer matching.'), list);
+  }
+
   // Shown first to a signed-in member who has no entry.
   function notListedRow() {
     var li = el('li', 'entry row');
@@ -1080,6 +1113,7 @@ import { commentThread } from '/catalog-client.js';
     index.textContent = '';
     view.subjects.forEach(function (pair) { index.append(subjectButton(pair[0], pair[1])); });
 
+    renderTeam();
     var list = $('list');
     list.textContent = '';
     if (!filtered && !view.listed && view.total) list.append(notListedRow());

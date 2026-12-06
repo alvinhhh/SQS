@@ -1,4 +1,4 @@
-import { button, confirming, element, field, issueLine, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const PROFILE_URL = /^\/profile#[0-9a-f]{64}$/;
@@ -194,7 +194,7 @@ function paintCityPills() {
 
 function peerChip(peer, metaText) {
   const chip = element('span', 'peer-chip');
-  chip.append(safeProfileLink(peer.author, peer.profileUrl));
+  chip.append(authorAvatar(peer), safeProfileLink(peer.author, peer.profileUrl));
   if (metaText) chip.append(element('span', 'meta-note', metaText));
   return chip;
 }
@@ -279,9 +279,12 @@ function nowRow(item) {
 
   const side = element('div', 'side');
   if (item.you) side.append(element('span', 'you', 'You'));
+  side.append(authorAvatar(item, 'large'));
   const heading = element('h2');
   heading.append(safeProfileLink(item.author, item.profileUrl));
   side.append(heading);
+  const role = flair(item);
+  if (role) side.append(role);
 
   const facts = element('div', 'facts');
   if (item.authorDiscord) facts.append(element('span', 'handle', '@' + item.authorDiscord));
@@ -380,7 +383,9 @@ function cityRow(cluster) {
     for (const resident of cluster.residents) {
       const person = element('li', 'cluster-person');
       const head = element('div', 'person-head');
-      head.append(safeProfileLink(resident.author, resident.profileUrl, 'who'));
+      head.append(authorAvatar(resident), safeProfileLink(resident.author, resident.profileUrl, 'who'));
+      const residentRole = flair(resident);
+      if (residentRole) head.append(residentRole);
       if (resident.authorDiscord) head.append(element('span', 'handle', '@' + resident.authorDiscord));
       if (resident.you) head.append(element('span', 'you', 'You'));
       if (resident.openToMeet) head.append(element('span', 'badge-mark', 'Open to meet'));
@@ -409,7 +414,9 @@ function cityRow(cluster) {
     for (const traveler of cluster.travelers) {
       const person = element('li', 'cluster-person');
       const head = element('div', 'person-head');
-      head.append(safeProfileLink(traveler.author, traveler.profileUrl, 'who'));
+      head.append(authorAvatar(traveler), safeProfileLink(traveler.author, traveler.profileUrl, 'who'));
+      const travelerRole = flair(traveler);
+      if (travelerRole) head.append(travelerRole);
       if (traveler.authorDiscord) head.append(element('span', 'handle', '@' + traveler.authorDiscord));
       head.append(element('span', 'dates', formatDayRange(traveler.startDay, traveler.endDay)));
       if (data && data.today && traveler.startDay <= data.today && traveler.endDay >= data.today) {
@@ -457,7 +464,9 @@ function tripRow(trip) {
   main.append(heading);
 
   const by = element('p', 'by');
-  by.append(safeProfileLink(trip.author, trip.profileUrl, 'who'));
+  by.append(authorAvatar(trip), safeProfileLink(trip.author, trip.profileUrl, 'who'));
+  const role = flair(trip);
+  if (role) by.append(role);
   if (trip.authorDiscord) by.append(element('span', 'handle', '@' + trip.authorDiscord));
   if (trip.you) by.append(element('span', 'you', 'You'));
   main.append(by);
