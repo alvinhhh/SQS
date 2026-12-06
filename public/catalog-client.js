@@ -340,7 +340,9 @@ export const PRIMARY_LINKS = [
   ['/asks', 'Asks', ['/asks']],
   ['/network', 'Networking', ['/network', '/guests']],
 ];
-const FEED_PATHS = ['/feed', '/home'];
+// Pages that already have their own prominent search box omit the top-nav search box so no page
+// ever shows a double search bar.
+const OWN_SEARCH_PATHS = ['/', '/feed', '/home', '/local', '/radar', '/launches', '/asks', '/network'];
 const MY_PAGE = /^\/profile#[0-9a-f]{64}$/;
 
 // Which of the five a path belongs to, by the href of its link; null for pages outside them.
@@ -414,7 +416,7 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   meta.append(...kept.filter((node) => !placed.has(node)));
 
   const bar = element('div', 'nav-bar');
-  if (!FEED_PATHS.includes(path)) {
+  if (!OWN_SEARCH_PATHS.includes(path)) {
     const form = element('form', 'nav-search');
     form.setAttribute('role', 'search');
     const input = element('input');

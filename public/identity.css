@@ -26,6 +26,8 @@
 
 .flair {
   display: inline-block;
+  align-self: flex-start;
+  width: fit-content;
   margin: 0 0 0 6px;
   padding: 0 4px;
   border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
@@ -42,15 +44,8 @@
 /* Founders and staff of the Academy. */
 .flair.staff { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 
-/* The Academy team, listed above the register and apart from it. */
-.team { margin: 0 0 18px; padding: 12px 0 14px; border-top: 2px solid var(--ink); border-bottom: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
-.team h2 { margin: 0 0 4px; font: 700 13px/1.4 "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; }
-.team p { margin: 0 0 10px; color: var(--quiet); font-size: 14px; }
-.team ul { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 0; padding: 0; list-style: none; }
-.team li { display: flex; align-items: center; gap: 2px; font-size: 15px; }
-.team li .who { font-weight: 700; }
-.team li .handle { margin-left: 6px; color: var(--quiet); font-size: 13px; }
-.facts .flair, .by > .flair:first-child { margin-left: 0; }
+.facts .flair { margin: 0 0 3px; }
+.by > .flair:first-child { margin-left: 0; }
 .side > .avatar.large { display: flex; }
 
 /* Reporting a post, and the note on a post a moderator hid. */

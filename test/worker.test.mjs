@@ -410,16 +410,17 @@ test('an entry can carry a label such as Academy Staff, which is shown and searc
   const load = async (query = '') => (await get(env, '/api/directory' + query, cookies)).json();
 
   const all = await load();
-  // Academy staff are listed apart, as the Academy team, and not counted among the students.
-  assert.deepEqual(all.entries.map((person) => [person.name, person.badge]), [['Member', undefined], ['Odd', undefined]]);
-  assert.deepEqual(all.team.map((person) => [person.name, person.badge, person.staff]), [['Organizer', 'Academy Staff', true]]);
-  assert.equal(all.total, 2);
-  assert.equal(all.teamTotal, 1);
+  // Academy staff appear in the main directory with their badge and staff flag (no separate team strip).
+  assert.deepEqual(all.entries.map((person) => [person.name, person.badge, person.staff]), [
+    ['Organizer', 'Academy Staff', true], ['Member', undefined, undefined], ['Odd', undefined, undefined],
+  ]);
+  assert.deepEqual(all.team, []);
+  assert.equal(all.total, 3);
   // Searching for the label finds the people who carry it, and still finds ordinary uses of the word.
   const label = await load('?q=academy%20staff');
-  assert.deepEqual([label.team.map((person) => person.name), label.entries.map((person) => person.name)], [['Organizer'], []]);
+  assert.deepEqual(label.entries.map((person) => person.name), ['Organizer']);
   const word = await load('?q=staff');
-  assert.deepEqual([word.team.map((person) => person.name), word.entries.map((person) => person.name)], [['Organizer'], ['Member']]);
+  assert.deepEqual(word.entries.map((person) => person.name), ['Organizer', 'Member']);
   // It is a label, not a subject: it never shows up in the subject index.
   assert.deepEqual(all.subjects, [['Education', 2]]);
 });

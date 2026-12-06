@@ -447,12 +447,10 @@ const linksOf = (student) => {
 // One page of the list: who matches the search, in the order asked for, as summaries.
 // query: { q, subject, sort: 'you' | 'new' | 'az', page }
 // choices: who hides their age or location (see hiddenFor).
-// roles: who has a role (roles.js). Academy staff are listed apart, as the Academy team, above the
-// list. They are still ranked like everyone else, so in "For you" order and in the Top 5 they appear
-// where the viewer's ranking puts them. The viewer's own entry stays in the list either way.
+// roles: who has a role (roles.js). Everyone — including Academy staff and moderators — appears in
+// the main register with their role flair and is ranked like everyone else.
 export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
-  const staff = new Set(kept.map((student, index) => (index !== mine && isStaffEntry(student, roles) ? index : -1)).filter((index) => index !== -1));
 
   // The viewer's own ranking, best first, as positions. It is only ever used for (and so only
   // ever shapes what is sent to) the person it belongs to.
@@ -472,7 +470,6 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
   for (const student of kept) for (const name of student.subjects || []) counts[name] = (counts[name] || 0) + 1;
 
   let found = [];
-  const team = [];
   kept.forEach((student, index) => {
     if (subject && !(student.subjects || []).includes(subject)) return;
     if (terms.length) {
@@ -483,9 +480,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
         introOf(student, hides), linksOf(student).map((link) => link.label).join(' '), badgeOf(student)].join(' '));
       if (!terms.every((term) => everything.includes(term))) return;
     }
-    if (staff.has(index)) team.push(index);
-    // In "For you" order staff take their place in the ranking too.
-    if (!staff.has(index) || (sort === 'you' && place.has(index))) found.push(index);
+    found.push(index);
   });
 
   const rank = (index) => (place.has(index) ? place.get(index) : ranked.length + index);
@@ -496,14 +491,12 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
 
   const page = Math.max(0, Math.floor(Number(query.page) || 0));
   const slice = found.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  // The Academy team is shown once, above the first page, in name order.
-  const teamSlice = page === 0 ? team.sort((a, b) => String(kept[a].name).localeCompare(String(kept[b].name))) : [];
 
   const around = {
     demo: Boolean(doc && doc.demo),
-    total: kept.length - staff.size,
-    teamTotal: staff.size,
-    matched: new Set([...found, ...team]).size,
+    total: kept.length,
+    teamTotal: 0,
+    matched: found.length,
     subjects: Object.keys(counts).sort((a, b) => a.localeCompare(b)).map((name) => [name, counts[name]]),
     canRank,
     // The first five people of the viewer's own ranking, for the picture they can save of it:
@@ -524,7 +517,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
     // The Discord ids of the people on this page, for the server to look up what they added to
     // their entries. These stay on the server.
     memberIds: slice.map((index) => kept[index].id),
-    teamIds: teamSlice.map((index) => kept[index].id),
+    teamIds: [],
     // additions: Map of Discord id -> { links, contact } that the member added themselves.
     // avatars: Map of Discord id -> the page's address for their profile picture.
     build(additions = new Map(), avatars = new Map()) {
@@ -534,7 +527,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
           addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
           hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars));
       };
-      return { ...around, entries: slice.map(one), team: teamSlice.map(one) };
+      return { ...around, entries: slice.map(one), team: [] };
     },
   };
 }
