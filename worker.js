@@ -11,6 +11,7 @@ import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
+import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
@@ -71,11 +72,11 @@ async function route(request, env, ctx) {
   // Everything is read-only except saving additions and deliberately ending a session.
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
-      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests'].includes(url.pathname);
-  // One update, project, launch or update to a launch of the member's own, changed or deleted.
-  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  // One update, project, launch, launch update or ask/offer of the member's own, changed or deleted.
+  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
   const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
   const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
@@ -100,9 +101,9 @@ async function route(request, env, ctx) {
     return redirect(url.toString(), [], 308);
   }
   if (writingComment) return profileWrite(request, env, 'comment');
-  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update' }[updating[1]], updating[2]);
   if (updatingNetwork) return profileWrite(request, env, updatingNetwork[1] === 'contacts' ? 'contact' : 'wish', updatingNetwork[2]);
   if (updatingIntro) return profileWrite(request, env, 'intro-request', updatingIntro[1]);
+  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask' }[updating[1]], updating[2]);
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
   switch (url.pathname) {
@@ -121,10 +122,13 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/launches.html' : '/login.html');
     case '/network':
       return page(request, env, (await readSession(request, env)) ? '/network.html' : '/login.html');
+    case '/asks':
+      return page(request, env, (await readSession(request, env)) ? '/asks.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
     case '/launches.js':
     case '/network.js':
+    case '/asks.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css': {
@@ -152,8 +156,12 @@ async function route(request, env, ctx) {
       return saving ? profileWrite(request, env, 'new-wish') : new Response(null, { status: 405 });
     case '/api/me/network/requests':
       return saving ? profileWrite(request, env, 'new-intro-request') : new Response(null, { status: 405 });
+    case '/api/asks':
+      return asks(request, env);
     case '/api/me/launches':
       return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
+    case '/api/me/asks':
+      return saving ? profileWrite(request, env, 'new-ask') : new Response(null, { status: 405 });
     case '/api/me/page':
       return saving ? profileWrite(request, env, 'page') : new Response(null, { status: 405 });
     case '/api/me/readme-preview':
@@ -660,6 +668,74 @@ async function networkRequests(request, env) {
   return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending });
 }
 
+// ---------- asks & offers ----------
+
+async function allSharedProfileUrls(db, identities) {
+  const urls = new Map();
+  if (!db) return urls;
+  const { results } = await db.prepare(`SELECT p.member_id FROM member_pages p
+    WHERE p.visibility = 'sqs'
+    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)`).all();
+  for (const row of results || []) {
+    const key = identities.byMember.get(row.member_id);
+    if (key) urls.set(row.member_id, '/profile#' + key);
+  }
+  return urls;
+}
+
+async function askBylined(ask, env, members, identities, ownId) {
+  const shared = await sharedProfileUrls(env.DB, identities, [ask.memberId]);
+  return bylined(ask, members, shared, ownId);
+}
+
+// Open or archived asks and offers from members currently in the directory.
+async function asks(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) {
+    return json({
+      asks: [],
+      counts: Object.fromEntries(ASK_KINDS.map((k) => [k, 0])),
+      openTotal: 0,
+      archiveTotal: 0,
+      onlyYou: false,
+      mine: null,
+      choices: { kinds: ASK_KINDS },
+    });
+  }
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const db = await database(env);
+  const members = listedMembers(doc, viewer);
+  const identities = await profileIndex(doc);
+  const shared = await allSharedProfileUrls(db, identities);
+  const byline = (memberId) => {
+    const { name, discord, subjects } = members.get(memberId);
+    return {
+      author: name,
+      authorDiscord: discord,
+      subjects: subjects.slice(0, 4),
+      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    };
+  };
+  const feed = await asksFeed(db, ownId, members, byline, {
+    kind: asked.get('kind') || '',
+    q: asked.get('q') || '',
+    state: asked.get('state') || 'open',
+    mine: asked.get('mine') === '1',
+  });
+  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  return json({
+    ...feed,
+    onlyYou,
+    mine: ownId && !doc.demo ? {
+      profileUrl: '/profile#' + identities.byMember.get(ownId),
+      projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })),
+    } : null,
+    choices: { kinds: ASK_KINDS },
+  });
+}
+
 const proxied = (tree, env) => withProxiedImages(tree, (address) => proxiedImagePath(address, env.SESSION_SECRET));
 
 // Everything a member changes on their own page comes through here. Whose page it is comes from
@@ -701,6 +777,11 @@ async function profileWrite(request, env, action, id) {
     case 'launch':
       result = action === 'new-launch' ? await createLaunch(db, memberId, input) : await changeLaunch(db, memberId, id, input, deleting);
       if (result.launch) result.launch = await launchInFull(result.launch, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
+      break;
+    case 'new-ask':
+    case 'ask':
+      result = action === 'new-ask' ? await createAsk(db, memberId, input) : await changeAsk(db, memberId, id, input, deleting);
+      if (result.ask) result.ask = await askBylined(result.ask, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
       break;
     case 'vote': result = await voteOnLaunch(db, memberId, id, input); break;
     case 'new-launch-update': result = await postLaunchUpdate(db, memberId, id, input); break;

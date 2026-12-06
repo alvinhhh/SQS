@@ -187,6 +187,53 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 5').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (5)').run();
 }
 
+// And later still: sample asks & offers with a couple of replies and one resolved post.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 6').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const projectId = (member, requestId) => sqlite.prepare('SELECT id FROM member_projects WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id ?? null;
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const insertAsk = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_asks (member_id, request_id, day, created, expires, kind, title, body, project_id, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertAsk.run(
+    first.id, 'preview-ask-feedback', '12/4/26', now - 2 * dayMs, now + 12 * dayMs, 'feedback',
+    'Roast the onboarding flow on Feature Tracer',
+    'I rewrote the first two interactive steps so you do not need to read the paper first. Looking for 2–3 people to click through and tell me the exact spot where it stops making sense.\n\nDemo: https://github.com/',
+    projectId(first.id, 'preview-guide'), 0
+  );
+  insertAsk.run(
+    second.id, 'preview-ask-collab', '12/3/26', now - 3 * dayMs, now + 11 * dayMs, 'collaborator',
+    'Looking for someone who knows stepper drivers for a $35 star tracker',
+    'The printed mount works, but the stepper hums at low speeds and blurs exposures past 45 seconds. Would love to pair for an hour with anyone who has tuned TMC2209 microstepping.',
+    projectId(second.id, 'preview-sky'), 0
+  );
+  insertAsk.run(
+    third.id, 'preview-ask-offer', '12/5/26', now - dayMs, now + 13 * dayMs, 'offer',
+    'Happy to review cold emails, demo scripts, or 60-second pitch videos',
+    'I have spent the last year editing launch videos and founder decks. Drop a link in the thread or DM me and I will leave concrete notes within a day.',
+    null, 0
+  );
+  insertAsk.run(
+    fourth.id, 'preview-ask-intro', '12/5/26', now - dayMs, now + 13 * dayMs, 'intro',
+    'Intro to anyone building small quadrupeds or legged robotics in Rust',
+    'Walker Mk IV takes six steps now, and I want to compare notes on actuator backlash and cheap IMUs with someone who has shipped hardware.',
+    null, 0
+  );
+  insertAsk.run(
+    first.id, 'preview-ask-resolved', '11/28/26', now - 7 * dayMs, now + 7 * dayMs, 'other',
+    'Found a venue for Sunday study session — thanks everyone',
+    'We booked a quiet room near the library. Marking this closed so it stays out of the active board.',
+    projectId(first.id, 'preview-group'), 1
+  );
+  const feedbackAskId = sqlite.prepare('SELECT id FROM member_asks WHERE member_id = ? AND request_id = ?').get(first.id, 'preview-ask-feedback')?.id;
+  if (feedbackAskId) {
+    sqlite.prepare('INSERT OR IGNORE INTO ask_comments (ask_id, member_id, request_id, username, body, created) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(feedbackAskId, second.id, 'preview-ask-comment-1', second.discord, 'Tried step 1 — the color scale makes total sense, though I missed the reset button at first.', now - dayMs);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (6)').run();
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
@@ -194,7 +241,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -221,7 +268,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

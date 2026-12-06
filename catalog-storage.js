@@ -71,6 +71,23 @@ export const catalogSchema = [
     UNIQUE(requester_id, connector_id, request_id))`,
   'CREATE INDEX IF NOT EXISTS intro_request_requester ON intro_requests(requester_id, id)',
   'CREATE INDEX IF NOT EXISTS intro_request_connector ON intro_requests(connector_id, id)',
+  // Short, auto-expiring (14-day) asks and offers posted by members.
+  `CREATE TABLE IF NOT EXISTS member_asks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('feedback', 'intro', 'collaborator', 'offer', 'other')),
+    title TEXT NOT NULL, body TEXT NOT NULL, project_id INTEGER,
+    resolved INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS member_ask_owner ON member_asks(member_id, id)',
+  'CREATE INDEX IF NOT EXISTS member_ask_active ON member_asks(resolved, expires, id)',
+  // Discussions under asks and offers, kept separate from `comments` so live D1 constraints stay untouched.
+  `CREATE TABLE IF NOT EXISTS ask_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    username TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+    ask_id INTEGER NOT NULL REFERENCES member_asks(id) ON DELETE CASCADE,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS ask_comment_ask ON ask_comments(ask_id, id)',
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text

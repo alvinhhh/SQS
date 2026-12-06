@@ -42,8 +42,8 @@ export function setBusy(form, busy) {
   form.setAttribute('aria-busy', String(busy));
 }
 
-// The pages someone can be taken back to after signing in again: a member's page, launches, or the network.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?)$/;
+// The pages someone can be taken back to after signing in again: a member's page, launches, the network or asks.
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -363,7 +363,7 @@ export function commentThread(kind, parent, expanded = false) {
   input.required = true;
   input.maxLength = 1000;
   input.rows = 2;
-  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : 'Comment on update');
+  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : kind === 'ask' ? 'Comment on post' : 'Comment on update');
   const post = submitButton('Post');
   const cancel = button('Cancel', () => closeEditor(true));
   form.append(input, post, cancel);

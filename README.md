@@ -30,6 +30,8 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/catalog-client.js` | Builds a README from the tree the server sends; API requests. Member content never enters the page as HTML. |
 | `profiles.js` | Storage and checks for pages, projects and updates. Every write belongs to the signed-in member. |
 | `network.js` | Storage, grouping, wishlist matching and double opt-in intro requests for the warm-intro network. |
+| `public/asks.html`, `public/asks.js` | The Asks & Offers board: short, auto-expiring posts for feedback, intros, collaborators and help. |
+| `asks.js` | Storage, filtering and 14-day expiry for the Asks & Offers board. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `public/login.html` | The sign-in page. |
