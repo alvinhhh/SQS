@@ -74,16 +74,16 @@ test('a member can have only so many open reports', async (t) => {
   assert.equal((await f.reportIt({ kind: 'launch', id: posted.id, reason: 'spam' })).status, 429);
 });
 
-test('only moderators act, and only staff and moderators open the organizer view', async (t) => {
+test('moderators and Academy staff act and open the organizer view; members do not', async (t) => {
   const f = await fixture(t);
   const posted = await f.launch();
   assert.equal((await f.act({ action: 'hide', kind: 'launch', id: posted.id }, '42')).status, 403);
-  assert.equal((await f.act({ action: 'hide', kind: 'launch', id: posted.id }, ZELDA)).status, 403);
   assert.equal((await f.request('/api/organizer', { member: '42' })).status, 403);
   const staff = await f.request('/api/organizer', { member: ZELDA });
   assert.equal(staff.status, 200);
-  assert.equal(staff.body.moderator, false);
-  assert.equal(staff.body.reports, undefined);
+  assert.equal(staff.body.moderator, true);
+  assert.deepEqual(staff.body.reports, []);
+  assert.equal((await f.act({ action: 'hide', kind: 'launch', id: posted.id }, ZELDA)).status, 200);
   const mod = await f.request('/api/organizer', { member: JB });
   assert.equal(mod.body.moderator, true);
   assert.deepEqual(mod.body.reports, []);

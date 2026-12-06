@@ -38,14 +38,14 @@ intro in full, searchable by subject, with their links and any contact details t
 | `sunday-log.js` | Weekly issue grouping and summary compiler over existing launches, launch updates, and progress updates. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
-| `roles.js` | Who has a role, by Discord ID: moderators (Creator, Contributor) and Academy staff, each with a forum-style flair. |
+| `roles.js` | Who has a role, by Discord ID: the catalog's builders (Creator, Contributor) and Academy staff, each with a forum-style flair. Everyone with a role moderates. |
 | `member-avatars.js` | Keeps the hash of a member's Discord profile picture at sign-in; pictures are served at `/avatar/<page key>/<hash>` through the image proxy. |
 | `public/identity.css` | Shared styles for profile pictures, flairs, the Academy team strip and the Report control. |
 | `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
 | `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
-| `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals for staff and moderators, and the report queue for moderators. |
+| `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
-| `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`; `mountInbox()` in `catalog-client.js` adds the "Inbox (n)" link to every page. |
+| `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page, with the "Inbox (n)" link. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -66,9 +66,9 @@ Discord profile picture from the same answer is kept in D1 (`member_avatars`) an
 
 ## Roles
 
-`roles.js` lists the people with a role, by Discord ID. Moderators (the people who built the catalog)
-get a flair such as Creator or Contributor. Academy staff get their own flair, are listed apart from
-SQS members as the Academy team above the directory, and are left out of peer matching. Change the
+`roles.js` lists the people with a role, by Discord ID. Everyone on it is a moderator. The people who
+built the catalog get a flair such as Creator or Contributor. Academy staff get their own flair, are
+listed apart from SQS members as the Academy team above the directory, and are left out of peer matching. Change the
 list there and redeploy. The local preview (`npm run dev:preview`) gives fictional members stand-in roles
 through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
 
@@ -80,7 +80,7 @@ grouped by post with their reasons and notes, never with who sent them. Hiding a
 (`POST /api/mod/actions`) keeps it from everyone but its author, who sees a note; nothing is deleted,
 and showing it again restores it as it was. Every action goes to `moderation_log`.
 
-The same page shows Academy staff and moderators community totals: members, posts per week, subjects,
+The same page shows the moderators community totals: members, posts per week, subjects,
 asks, the warm-intro network, Radar and the most upvoted recent launches. They are counted from what
 any member can see, so pages set to "Only you", hidden posts and private intro requests stay out.
 
