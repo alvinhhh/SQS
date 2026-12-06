@@ -89,6 +89,13 @@ export const catalogSchema = [
     ask_id INTEGER NOT NULL REFERENCES member_asks(id) ON DELETE CASCADE,
     UNIQUE(member_id, request_id))`,
   'CREATE INDEX IF NOT EXISTS ask_comment_ask ON ask_comments(ask_id, id)',
+  // Discussions under playbooks and bounties. `kind` says which; the post's own delete removes them.
+  `CREATE TABLE IF NOT EXISTS post_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    username TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('playbook', 'bounty')), target_id INTEGER NOT NULL,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS post_comment_target ON post_comments(kind, target_id, id)',
   // Opt-in live "Now" status and current city for the Radar page (separate from intro location).
   `CREATE TABLE IF NOT EXISTS member_status (
     member_id TEXT PRIMARY KEY,

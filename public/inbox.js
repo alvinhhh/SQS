@@ -22,7 +22,7 @@ function linked(text, url) {
 
 const THINGS = new Map([
   ['launch', 'your launch'], ['launch-update', 'your launch update'], ['update', 'your progress update'], ['ask', 'your ask'],
-  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'], ['vouch', 'your vouch'], ['playbook', 'your playbook'], ['bounty', 'your bounty'],
+  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'], ['vouch', 'your vouch'], ['playbook', 'your playbook'], ['bounty', 'your bounty'], ['post-comment', 'your comment'],
 ]);
 const thing = (item) => THINGS.get(item.about) || 'your post';
 

@@ -518,7 +518,7 @@ export function commentThread(kind, parent, expanded = false) {
   input.required = true;
   input.maxLength = 1000;
   input.rows = 2;
-  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : kind === 'ask' ? 'Comment on post' : 'Comment on update');
+  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : kind === 'playbook' ? 'Comment on playbook' : kind === 'bounty' ? 'Comment on bounty' : kind === 'ask' ? 'Comment on post' : 'Comment on update');
   const post = submitButton('Post');
   const cancel = button('Cancel', () => closeEditor(true));
   form.append(input, post, cancel);
@@ -562,7 +562,7 @@ export function commentThread(kind, parent, expanded = false) {
     if (role) by.append(role);
     by.append(time);
     if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
-    if (!comment.mine) by.append(reportControl(kind === 'ask' ? 'ask-comment' : 'comment', comment.id));
+    if (!comment.mine) by.append(reportControl(kind === 'ask' ? 'ask-comment' : kind === 'playbook' || kind === 'bounty' ? 'post-comment' : 'comment', comment.id));
     if (comment.canDelete) {
       by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
         if (busy) return;

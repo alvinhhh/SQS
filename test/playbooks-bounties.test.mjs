@@ -228,3 +228,31 @@ test('playbooks and open bounties show up in the home feed and in search', async
   assert.equal(found.playbooks.length, 1);
   assert.equal(found.bounties.length, 1);
 });
+
+test('comments on playbooks and bounties: post, notify, report, and go with the post', async (t) => {
+  const f = await fixture(t);
+  const guide = (await f.write('44')).body.playbook;
+  const { bounty } = (await f.post('44')).body;
+  const say = (kind, id, text, member = '42') => f.request('/api/me/comments', { member, method: 'POST', body: { kind, id, text, requestId: randomUUID() } });
+  const onGuide = await say('playbook', guide.id, 'This saved me a week. @three should read it.');
+  assert.equal(onGuide.status, 200);
+  assert.equal(onGuide.body.count, 1);
+  assert.equal((await say('bounty', bounty.id, 'Is mobile in scope?')).body.count, 1);
+  assert.equal((await f.read('46', guide.id)).body.playbook.commentCount, 1);
+  assert.equal((await f.board('46')).body.bounties[0].commentCount, 1);
+  const notices = (await f.inbox('44')).body.notices.filter((item) => item.kind === 'comment');
+  assert.deepEqual(notices.map((item) => item.url).sort(), ['/bounties#' + bounty.id, '/playbooks#' + guide.id]);
+  assert.equal((await f.inbox('46')).body.notices.find((item) => item.kind === 'mention').url, '/playbooks#' + guide.id);
+  // A comment can be reported and hidden like any other.
+  const id = onGuide.body.comments[0].id;
+  assert.equal((await f.request('/api/me/reports', { member: '46', method: 'POST', body: { kind: 'post-comment', id, reason: 'spam' } })).status, 200);
+  assert.equal((await f.request('/api/mod/actions', { member: JB, method: 'POST', body: { action: 'hide', kind: 'post-comment', id } })).status, 200);
+  assert.equal((await f.read('46', guide.id)).body.playbook.commentCount, 0);
+  assert.equal((await f.inbox('42')).body.notices.find((item) => item.kind === 'hidden').url, '/playbooks#' + guide.id);
+  // A playbook's comments never show under a bounty with the same number, and go when the post goes.
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM post_comments WHERE kind = 'bounty'").get().n, 1);
+  const revision = (await f.read('44', guide.id)).body.playbook.revision;
+  await f.request('/api/me/playbooks/' + guide.id, { member: '44', method: 'DELETE', body: { revision } });
+  await f.request('/api/me/bounties/' + bounty.id, { member: '44', method: 'DELETE', body: { revision: bounty.revision } });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM post_comments').get().n, 0);
+});

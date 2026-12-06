@@ -25,16 +25,29 @@ const targets = {
     column: 'ask_id',
     source: 'SELECT member_id AS owner, NULL AS launchId FROM member_asks WHERE id = ?',
   },
+  playbook: {
+    table: 'post_comments',
+    column: 'target_id',
+    source: 'SELECT member_id AS owner, NULL AS launchId FROM member_playbooks WHERE id = ?',
+  },
+  bounty: {
+    table: 'post_comments',
+    column: 'target_id',
+    source: 'SELECT member_id AS owner, NULL AS launchId FROM member_bounties WHERE id = ?',
+  },
 };
+// The kind a moderator hides a comment as, by the table it is in.
+const HIDE_KINDS = { comments: 'comment', ask_comments: 'ask-comment', post_comments: 'post-comment' };
 // A comment a moderator hid is left out for everyone, as a deleted one is.
 const visibleAuthor = (table) => `c.body <> '' AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = c.member_id)
-  AND ${notHidden(table === 'ask_comments' ? 'ask-comment' : 'comment', 'c.id')}`;
+  AND ${notHidden(HIDE_KINDS[table], 'c.id')}`;
 const missing = { status: 404, message: 'This discussion is unavailable.' };
 const validId = n => Number.isSafeInteger(n) && n > 0;
 const pageSize = 30;
 
 function match(kind, id) {
-  return 'c.' + targets[kind].column + ' = ' + id + (kind === 'launch' ? ' AND c.launch_update_id IS NULL' : '');
+  return 'c.' + targets[kind].column + ' = ' + id + (kind === 'launch' ? ' AND c.launch_update_id IS NULL' : '')
+    + (targets[kind].table === 'post_comments' ? ` AND c.kind = '${kind}'` : '');
 }
 
 export function commentCount(kind, id) {
@@ -68,7 +81,12 @@ export async function commentsFor(db, members, reader, username, method, params)
       if (!body || body.length > 1000) return { status: 400, message: 'Write a comment of up to 1,000 characters.' };
       if (typeof params.requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(params.requestId)) return { status: 400, message: 'Reload and try again.' };
       let inserted;
-      if (kind === 'ask') {
+      if (table === 'post_comments') {
+        inserted = await db.prepare(`INSERT INTO post_comments (member_id, request_id, username, body, created, kind, target_id)
+          SELECT ?, ?, ?, ?, ?, ?, ? FROM (${permitted}) WHERE 1
+          ON CONFLICT(member_id, request_id) DO NOTHING`)
+          .bind(reader, params.requestId, username, body, Date.now(), kind, id, ...scope, reader).run();
+      } else if (kind === 'ask') {
         inserted = await db.prepare(`INSERT INTO ask_comments (member_id, request_id, username, body, created, ask_id)
           SELECT ?, ?, ?, ?, ?, ? FROM (${permitted}) WHERE 1
           ON CONFLICT(member_id, request_id) DO NOTHING`)

@@ -1,4 +1,4 @@
-import { authorAvatar, button, confirming, element, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, several hashes:
 //   nothing / #     every playbook, newest first
@@ -177,7 +177,7 @@ async function showDetail(id, current, signal) {
   }
   const post = element('div', 'post');
   post.append(renderTree(item.tree));
-  main.append(actions, issue, post);
+  main.append(actions, issue, post, commentThread('playbook', item, true));
   const side = sideFacts(item);
   side.querySelector('.count').replaceWith(count);
   view.replaceChildren(side, main);

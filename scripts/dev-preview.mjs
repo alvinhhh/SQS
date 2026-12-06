@@ -405,6 +405,27 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 12').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (12)').run();
 }
 
+// Comments under the first member's playbook and bounty, with the notices they send.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 13').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const own = (table, request) => sqlite.prepare(`SELECT id FROM ${table} WHERE member_id = ? AND request_id = ?`).get(first.id, request)?.id;
+  const guide = own('member_playbooks', '00000000-0000-4000-8000-000000001201');
+  const landing = own('member_bounties', '00000000-0000-4000-8000-000000001211');
+  const say = sqlite.prepare('INSERT OR IGNORE INTO post_comments (member_id, request_id, username, body, created, kind, target_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const tell = sqlite.prepare("INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, count, created) VALUES (?, 'comment', ?, ?, ?, ?, ?)");
+  if (guide) {
+    say.run(second.id, 'preview-post-comment-1', second.discord, 'The names-not-personas step is the whole thing. I did 12 and got 5 users.', now - 6 * hour, 'playbook', guide);
+    say.run(fourth.id, 'preview-post-comment-2', fourth.discord, 'What did your 3-line message say? Would love the template.', now - 3 * hour, 'playbook', guide);
+    tell.run(first.id, fourth.id, 'playbook', String(guide), 2, now - 3 * hour);
+  }
+  if (landing) {
+    say.run(third.id, 'preview-post-comment-3', third.discord, 'Is the pricing table in scope, or just the hero?', now - hour, 'bounty', landing);
+    tell.run(first.id, third.id, 'bounty', String(landing), 1, now - hour);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (13)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];

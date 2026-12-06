@@ -9,6 +9,7 @@ import { notHidden, hiddenFlag } from './moderation.js';
 import { notify } from './notifications.js';
 import { MAX_README, README_VERSION, renderReadme } from './readme.js';
 import { subjectNames } from './introduction-fields.js';
+import { commentCount } from './comments.js';
 
 export const MAX_PLAYBOOKS = 30;
 export const MAX_PLAYBOOK_TITLE = 140;
@@ -28,6 +29,7 @@ const oneLine = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' 
 const SELECT = `SELECT b.id, b.member_id AS memberId, b.day, b.title, b.summary, b.subjects, b.revision,
   (SELECT COUNT(*) FROM playbook_votes v WHERE v.playbook_id = b.id) AS helpful,
   EXISTS (SELECT 1 FROM playbook_votes v WHERE v.playbook_id = b.id AND v.member_id = ?) AS marked,
+  ${commentCount('playbook', 'b.id')} AS commentCount,
   ${hiddenFlag('playbook', 'b.id')} AS hidden
   FROM member_playbooks b`;
 const SHOWN = `(b.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = b.member_id AND g.visibility = 'private')
@@ -39,7 +41,7 @@ function readLine(row) {
   try { subjects = JSON.parse(row.subjects || '[]'); } catch { /* shown without */ }
   return {
     id: Number(row.id), memberId: row.memberId, day: row.day, title: row.title, summary: row.summary, subjects,
-    helpful: Number(row.helpful || 0), marked: Boolean(Number(row.marked)), revision: Number(row.revision),
+    helpful: Number(row.helpful || 0), marked: Boolean(Number(row.marked)), commentCount: Number(row.commentCount || 0), revision: Number(row.revision),
     ...(Number(row.hidden) ? { hidden: true } : {}),
   };
 }
@@ -125,6 +127,7 @@ export async function changePlaybook(db, memberId, id, input, deleting, now = Da
     const removed = await db.prepare('DELETE FROM member_playbooks WHERE id = ? AND member_id = ? AND revision = ?').bind(playbookId, memberId, input.revision).run();
     if (!changed(removed)) return conflict;
     await db.prepare('DELETE FROM playbook_votes WHERE playbook_id = ?').bind(playbookId).run();
+    await db.prepare("DELETE FROM post_comments WHERE kind = 'playbook' AND target_id = ?").bind(playbookId).run();
     return { status: 200, ok: true };
   }
   const playbook = cleanPlaybook(input);

@@ -1,4 +1,4 @@
-import { authorAvatar, button, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, a few hashes:
 //   nothing / #     open and taken bounties
@@ -226,7 +226,7 @@ function card(bounty) {
     if (bounty.hidden) main.append(hiddenNotice());
     if (bounty.you) posterTools(main);
     else memberTools(main);
-    main.append(cardIssue);
+    main.append(cardIssue, commentThread('bounty', bounty, false));
     item.replaceChildren(side, main);
   }
 

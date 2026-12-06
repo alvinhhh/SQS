@@ -672,6 +672,7 @@ function describer(doc, members, identities) {
     else if (target.kind === 'vouch') url = profileOf(target.pageOwner);
     else if (target.kind === 'playbook') url = '/playbooks#' + target.id;
     else if (target.kind === 'bounty') url = '/bounties#' + target.id;
+    else if (target.kind === 'post-comment') url = (target.postKind === 'bounty' ? '/bounties#' : '/playbooks#') + target.postId;
     else url = '/asks';
     return { author, ...(url ? { url } : {}) };
   };
@@ -1044,6 +1045,7 @@ async function inbox(request, env, saving) {
   const askTitles = new Map((await lookup(`SELECT a.id, a.title FROM member_asks a WHERE a.id IN (?) AND ${visibleTo('a', 'ask')}`, ids('ask'), ownId)).map((r) => [String(r.id), r.title]));
   const playbookTitles = new Map((await lookup(`SELECT b.id, b.title, b.member_id FROM member_playbooks b WHERE b.id IN (?) AND ${visibleTo('b', 'playbook')}`, ids('playbook'), ownId)).map((r) => [String(r.id), r.title]));
   const bountyTitles = new Map((await lookup(`SELECT t.id, t.title, t.member_id FROM member_bounties t WHERE t.id IN (?) AND ${visibleTo('t', 'bounty')}`, ids('bounty'), ownId)).map((r) => [String(r.id), r.title]));
+  const postComments = new Map((await lookup('SELECT id, kind, target_id FROM post_comments WHERE id IN (?)', ids('post-comment'))).map((r) => [String(r.id), r]));
   const updateOwners = new Map((await lookup('SELECT seq, member_id FROM profile_updates WHERE seq IN (?)', ids('update'))).map((r) => [String(r.seq), r.member_id]));
   const introLabels = new Map((await lookup('SELECT id, target_label FROM intro_requests WHERE id IN (?) AND (requester_id = ? OR connector_id = ?)', ids('intro'), ownId, ownId))
     .map((r) => [String(r.id), r.target_label]));
@@ -1066,6 +1068,10 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'playbook') { url = '/playbooks#' + row.targetId; title = playbookTitles.get(row.targetId) || null; }
     if (row.targetKind === 'bounty') { url = '/bounties#' + row.targetId; title = bountyTitles.get(row.targetId) || null; }
     if (row.targetKind === 'vouch' && row.kind === 'vouch') url = profileOf(ownId);
+    if (row.targetKind === 'post-comment' && postComments.has(row.targetId)) {
+      const { kind, target_id: postId } = postComments.get(row.targetId);
+      url = (kind === 'bounty' ? '/bounties#' : '/playbooks#') + postId;
+    }
     const actor = row.actorId ? members.get(row.actorId) : null;
     return {
       id: row.id, kind: row.kind, about: row.targetKind, count: row.count, read: row.read, created: row.created,

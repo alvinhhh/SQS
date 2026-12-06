@@ -11,7 +11,7 @@
 
 import { notify } from './notifications.js';
 
-export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch', 'playbook', 'bounty'];
+export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch', 'playbook', 'bounty', 'post-comment'];
 export const REASONS = ['spam', 'harassment', 'personal-info', 'inappropriate', 'other'];
 export const MAX_REPORT_NOTE = 500;
 export const MAX_ACTION_NOTE = 300;
@@ -33,6 +33,7 @@ const TARGETS = {
   comment: `SELECT c.member_id AS owner, c.body AS text, COALESCE(c.launch_id, (SELECT u.launch_id FROM launch_updates u WHERE u.id = c.launch_update_id)) AS launchId,
     (SELECT u.member_id FROM profile_updates u WHERE u.seq = c.profile_update_id) AS pageOwner FROM comments c WHERE c.id = ? AND c.body <> ''`,
   'ask-comment': 'SELECT member_id AS owner, body AS text FROM ask_comments WHERE id = ? AND body <> \'\'',
+  'post-comment': "SELECT member_id AS owner, body AS text, kind AS postKind, target_id AS postId FROM post_comments WHERE id = ? AND body <> ''",
   page: 'SELECT member_id AS owner, readme AS text FROM member_pages WHERE member_id = ? AND readme <> \'\'',
   vouch: 'SELECT voucher_id AS owner, body AS text, vouchee_id AS pageOwner FROM vouches WHERE id = ?',
   playbook: "SELECT member_id AS owner, title || ': ' || summary AS text FROM member_playbooks WHERE id = ?",
@@ -155,6 +156,7 @@ export const ownedTargets = (member) => ({
   ask: `SELECT CAST(id AS TEXT) FROM member_asks WHERE member_id = ${member}`,
   comment: `SELECT CAST(id AS TEXT) FROM comments WHERE member_id = ${member}`,
   'ask-comment': `SELECT CAST(id AS TEXT) FROM ask_comments WHERE member_id = ${member}`,
+  'post-comment': `SELECT CAST(id AS TEXT) FROM post_comments WHERE member_id = ${member}`,
   page: `SELECT ${member}`,
   vouch: `SELECT CAST(id AS TEXT) FROM vouches WHERE voucher_id = ${member}`,
   playbook: `SELECT CAST(id AS TEXT) FROM member_playbooks WHERE member_id = ${member}`,

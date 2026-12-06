@@ -10,6 +10,7 @@
 
 import { notHidden, hiddenFlag } from './moderation.js';
 import { notify } from './notifications.js';
+import { commentCount } from './comments.js';
 
 export const BOUNTY_STATES = ['open', 'taken', 'done', 'closed'];
 export const MAX_BOUNTIES = 30;
@@ -31,6 +32,7 @@ const multiLine = (value) => (typeof value === 'string' ? value.replace(/\r\n?/g
 
 const SELECT = `SELECT t.id, t.member_id AS memberId, t.day, t.title, t.body, t.reward, t.due_day AS due, t.status, t.taker_id AS takerId, t.revision,
   (SELECT COUNT(*) FROM bounty_offers o WHERE o.bounty_id = t.id) AS offers,
+  ${commentCount('bounty', 't.id')} AS commentCount,
   ${hiddenFlag('bounty', 't.id')} AS hidden
   FROM member_bounties t`;
 // One ? (the reader).
@@ -42,7 +44,7 @@ function readLine(row) {
   return {
     id: Number(row.id), memberId: row.memberId, day: row.day, title: row.title, body: row.body, reward: row.reward,
     ...(row.due ? { due: row.due } : {}), status: row.status, ...(row.takerId ? { takerId: row.takerId } : {}),
-    offers: Number(row.offers || 0), revision: Number(row.revision), ...(Number(row.hidden) ? { hidden: true } : {}),
+    offers: Number(row.offers || 0), commentCount: Number(row.commentCount || 0), revision: Number(row.revision), ...(Number(row.hidden) ? { hidden: true } : {}),
   };
 }
 
@@ -123,6 +125,7 @@ export async function changeBounty(db, memberId, id, input, deleting, now = Date
     const removed = await db.prepare('DELETE FROM member_bounties WHERE id = ? AND member_id = ? AND revision = ?').bind(bountyId, memberId, input.revision).run();
     if (!changed(removed)) return conflict;
     await db.prepare('DELETE FROM bounty_offers WHERE bounty_id = ?').bind(bountyId).run();
+    await db.prepare("DELETE FROM post_comments WHERE kind = 'bounty' AND target_id = ?").bind(bountyId).run();
     return { status: 200, ok: true };
   }
   const current = await db.prepare('SELECT * FROM member_bounties WHERE id = ? AND member_id = ?').bind(bountyId, memberId).first();
