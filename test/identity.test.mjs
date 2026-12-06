@@ -57,7 +57,7 @@ test('only the local preview replaces the roles, and only with mod or staff grou
 
 const student = (id, name, posted, more = {}) => ({ id, name, discord: name.toLowerCase(), intro: 'Hi.', subjects: ['AI'], posted, ...more });
 
-test('Academy staff are listed apart and never ranked as anyone\'s peer', () => {
+test('Academy staff are listed apart, and ranked like everyone else', () => {
   const peers = ['11', '12', '13', '14', '15', '16'];
   const doc = { students: [
     student('10', 'Viewer', '2026-01-10', { matches: [ZELDA, ...peers, GAGAN] }),
@@ -68,13 +68,15 @@ test('Academy staff are listed apart and never ranked as anyone\'s peer', () => 
   ] };
   const page = listView(doc, { id: '10' }).build();
   assert.deepEqual(page.team.map((p) => [p.name, p.flair, p.staff]), [['Gagan', 'CEO, The Academy', true], ['Zelda', 'Guide', true]]);
-  assert.ok(page.entries.every((p) => !p.staff));
   assert.equal(page.total, 8);
   assert.equal(page.teamTotal, 2);
-  // "For you": the viewer first, then their ranking without staff. Top 5 names no staff either.
+  // "For you": the viewer first, then their ranking, staff included where it puts them. Top 5 too.
   assert.equal(page.sort, 'you');
-  assert.deepEqual(page.entries.slice(0, 7).map((p) => p.name), ['Viewer', 'Peer0', 'Peer1', 'Peer2', 'Peer3', 'Peer4', 'Peer5']);
-  assert.deepEqual(page.top5.peers.map((p) => p.name), ['Peer0', 'Peer1', 'Peer2', 'Peer3', 'Peer4']);
+  assert.deepEqual(page.entries.slice(0, 9).map((p) => p.name), ['Viewer', 'Zelda', 'Peer0', 'Peer1', 'Peer2', 'Peer3', 'Peer4', 'Peer5', 'Gagan']);
+  assert.equal(page.entries[1].staff, true);
+  assert.deepEqual(page.top5.peers.map((p) => p.name), ['Zelda', 'Peer0', 'Peer1', 'Peer2', 'Peer3']);
+  // In the other orders staff are only in the team strip.
+  assert.ok(listView(doc, { id: '10' }, { sort: 'new' }).build().entries.every((p) => !p.staff));
   // A moderator stays in the list, with their flair.
   const jb = page.entries.find((p) => p.name === 'JB');
   assert.deepEqual([jb.flair, jb.mod, jb.staff], ['Contributor', true, undefined]);
