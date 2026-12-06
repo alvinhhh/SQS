@@ -26,10 +26,28 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public-view.js` | Decides what may leave the server: a page of summaries, or one person's details. |
 | `public/index.html` | The directory page. |
 | `public/profile.html`, `public/profile.js` | A member's page: README, projects and updates, with the editors for each. |
-| `public/catalog-client.js` | Builds a README from the tree the server sends; API requests. Member content never enters the page as HTML. |
+| `public/network.html`, `public/network.js` | Networking at `/network`: who members know, who they want to meet, and private intro requests. |
+| `public/catalog-client.js` | Builds a README from the tree the server sends; shared navigation (`mountNav()`) and API requests. Member content never enters the page as HTML. |
+| `public/nav.css` | Shared styles for the five-place site navigation, global search box, and masthead switchers. |
 | `profiles.js` | Storage and checks for pages, projects and updates. Every write belongs to the signed-in member. |
+| `network.js` | Storage, grouping, wishlist matching and double opt-in intro requests for Networking. |
+| `public/asks.html`, `public/asks.js` | The Asks & Offers board at `/asks`: short, auto-expiring posts for feedback, intros, collaborators and help. |
+| `asks.js` | Storage, filtering and 14-day expiry for the Asks & Offers board. |
+| `public/radar.html`, `public/radar.js` | Local at `/local` (alias `/radar`): live "Now" status board and opt-in city / travel overlap matching. |
+| `radar.js` | Storage, region-preserving city normalization, trip validation, and overlap matching for Local. |
+| `public/sunday.html`, `public/sunday.js` | The Sidequest Times at `/times` (alias `/sunday`): weekly edition auto-compiled from launches and updates. |
+| `sunday-log.js` | Weekly issue grouping and summary compiler over existing launches, launch updates, and progress updates. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
+| `roles.js` | Reads operator-configured roles from `CATALOG_ROLES` (and `PREVIEW_ROLES` locally): moderators and Academy staff, each with a flair. Everyone with a role moderates. |
+| `member-avatars.js` | Keeps the hash of a member's Discord profile picture at sign-in; pictures are served at `/avatar/<page key>/<hash>` through the image proxy. |
+| `public/identity.css` | Shared styles for profile pictures, flairs, the Academy team strip and the Report control. |
+| `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
+| `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
+| `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
+| `feed.js` | The Feed, follows, saved posts and site-wide search, with the same visibility rules as each post's own page. |
+| `public/home.html`, `public/home.js` | Feed at `/feed` (alias `/home`): Everyone, Following and Saved, and search across members, launches, asks, updates and projects. |
+| `collab.js` | Co-authors on launches (invite, accept, leave) and vouches on member pages. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -45,7 +63,56 @@ token. The visitor gets a signed cookie that lasts 24 hours, after which the che
 who leaves or loses the role keeps access for at most a day. The cookie also carries their Discord id,
 which is how the server knows which entry is theirs, plus a random session id so signing out can revoke
 that exact cookie. A stable Discord id decides whose entry is whose even after a rename; entries filed
-without one stay read-only until they are linked to it.
+without one stay read-only until they are linked to it. For a member with an entry, the hash of their
+Discord profile picture from the same answer is kept in D1 (`member_avatars`) and shown with their name.
+
+## Roles
+
+Operator-configured roles live in the `CATALOG_ROLES` Worker secret (JSON mapping Discord IDs to
+`{ "flair": "...", "group": "mod" | "staff" }`; see `.dev.vars.example`). No Discord IDs are committed
+to public source. Everyone with a role is a moderator and sees `/organizer`. Academy staff get their
+own flair and are listed apart from SQS members as the Academy team above the directory, while still
+being matched and ranked like everyone else (with the 50% staff-to-staff discount) in "For you" and
+Top 5. The local preview (`npm run dev:preview`) gives fictional members stand-in roles through
+`PREVIEW_ROLES`.
+
+## Moderation and the organizer view
+
+Any signed-in member can report a launch, a launch update, a progress update, an ask or offer, a
+comment, a vouch or a README (`POST /api/me/reports`) that they can currently see. Moderators work the
+queue at `/organizer`: reports are grouped by post with their reasons and notes, never with who sent
+them, and excerpts from pages currently set to "Only you" stay hidden. Hiding a post
+(`POST /api/mod/actions`) keeps it from everyone but its author, who sees a note; nothing is deleted,
+and showing it again restores it as it was. Every action goes to `moderation_log`.
+
+The same page shows moderators and staff community totals: members, posts per week, subjects,
+asks, Networking, Local and the most upvoted recent launches. They are counted from what
+any member can see, so pages set to "Only you", hidden posts and private intro requests stay out.
+
+## Feed, search, following and saving
+
+`/feed` (alias `/home`; `GET /api/feed` / `GET /api/home`) lists launches, launch updates, progress
+updates and open asks and offers, newest first, read with the same visibility rules as their own pages.
+"Following" narrows it to members the reader follows (`POST /api/me/follows` with a page key, from the
+Follow button on a member's page); "Saved" to the posts the reader saved (`POST /api/me/bookmarks`).
+Follows and saved posts are private to the member who made them; on their own page a member sees only
+their follower and following counts. `GET /api/search` gives the best few of each kind: members (name,
+Discord username, subjects), launches, open asks and offers, progress updates and projects.
+
+## Co-authors and vouches
+
+The author of a launch invites up to five co-authors by name (`POST /api/me/launches/<id>/coauthors`
+with a page key, from the launch page). An invited member is named only after they accept
+(`POST /api/me/coauthors`); then the launch shows them and is listed on their page as well. They can
+leave, and the author can take anyone off; only the author edits. Members vouch for each other with a
+short note on the other's page (`POST /api/me/vouches`), one a pair. The member it is about can take
+any vouch off; vouches follow the page's "Only you" switch and can be reported and hidden.
+
+## Scheduled upkeep
+
+The Worker's `scheduled` handler runs hourly (`0 * * * *` in `wrangler.jsonc`). It removes expired
+signed-out sessions, clears Local "Now" lines untouched for 30 days, and removes trips that ended more
+than 30 days ago. In the local preview, open `/__preview/upkeep` to run it once.
 
 ## Against scraping
 
@@ -131,11 +198,14 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and No
    every member), and your own domain in `routes`. The domain has to be on your Cloudflare account
    (its nameservers pointing at Cloudflare). To use the free `workers.dev` address instead, delete
    `routes` and `dev.host` and set `workers_dev` to `true`.
-5. **Add the secrets and deploy.**
+5. **Initialize D1 (recommended before upgrading an existing free-plan DB), add secrets, and deploy.**
    ```sh
+   node scripts/print-d1-migration.mjs > /tmp/sqs-migrate.sql
+   npx wrangler d1 execute sqs-catalog --remote --file=/tmp/sqs-migrate.sql
    npx wrangler secret put DISCORD_CLIENT_ID
    npx wrangler secret put DISCORD_CLIENT_SECRET
    npx wrangler secret put SESSION_SECRET      # any random string, 32+ characters: openssl rand -hex 32
+   npx wrangler secret put CATALOG_ROLES       # JSON map of Discord ID -> { flair, group: "mod"|"staff" }
    npm run deploy
    ```
 
@@ -298,8 +368,8 @@ is, whether each is someone the other says they want to meet (asked in both dire
 could help with what the other is doing (both directions), and whether they share a pastime. A
 person's ranking weights what they asked for and the specific overlap most. A pair can gain up to
 8 points on a 100-point scale when one person can help the other across different topics.
-When both entries have the Academy Staff badge, their final score is halved so organizers see
-more people outside their team. The badge is used locally. The scoring request
+Academy staff (the staff roles in `roles.js`, or an entry with the Academy Staff badge) are left out:
+they are never scored, get no ranking and are dropped from everyone else's. The scoring request
 sends the pair's subject tags and bulk-imported intro text to TypeSafe AI. Members added only through the Discord command participate with tags alone. Each pair is scored
 once, so a first run on N people makes N×(N−1)/2 requests and later runs only cover new or edited
 entries. Without it the site works the same, just without the "For you" order.

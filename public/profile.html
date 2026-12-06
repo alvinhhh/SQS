@@ -7,6 +7,8 @@
 <title>Profile · SQS Catalog</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="/comments.css">
+<link rel="stylesheet" href="/identity.css">
+<link rel="stylesheet" href="/nav.css">
 <style>
   /* The same register as the directory: the narrow left column says what a row is, the wide
      right column holds the member's own words. Ink on paper, heavy rules, one highlighter. */
@@ -45,12 +47,37 @@
   .you { display: inline-block; margin: 0 0 10px; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
   .facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 14px; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
   .facts .handle { color: var(--ink); }
+  .facts .follow { color: var(--ink); font-weight: 700; padding: 0 8px; border: 1px solid var(--ink); }
+  .facts .follow[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  .facts .followers { color: var(--ink); }
+  #vouches-section { padding: 22px 0 26px; border-top: 2px solid var(--ink); }
+  .small { font-size: 13px; margin: 6px 0 0; }
+  .vouches { list-style: none; margin: 0; padding: 0; }
+  .vouches > li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 2px 12px; padding: 10px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .vouches .by { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; font-size: 14px; }
+  .vouches .by .name { font-weight: 700; }
+  .vouches .day { color: var(--quiet); font-size: 13px; }
+  .vouches .text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 66ch; }
+  .vouches .actions { margin-top: 4px; }
+  #vouch-form textarea { width: 100%; max-width: 560px; min-height: 90px; padding: 6px 8px; border: 1px solid var(--quiet); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; }
+  #vouch-form .actions { margin-top: 6px; }
+  .launch .with { margin: 2px 0 0; font-size: 14px; color: var(--quiet); }
   .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 10px; font-size: 15px; overflow-wrap: anywhere; }
   #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); }
   /* Who can see the page: two words, the chosen one underlined, like the directory's ordering. */
   .seen { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 14px; font-size: 14px; }
   .seen span, .seen button { color: var(--quiet); }
   .seen button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .live { max-width: 66ch; margin-top: 16px; padding: 8px 0 8px 14px; border-left: 3px solid var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .live-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .live-label { display: inline-block; padding: 0 5px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: var(--mark); color: var(--on-mark); }
+  .live-city { font-size: 13px; color: var(--quiet); }
+  .live-city.open { color: var(--ink); font-weight: 700; }
+  .live-line { margin: 3px 0 0; }
+  .live-trips { margin: 8px 0 0; padding: 0; list-style: none; }
+  .live-trips li { margin-top: 3px; color: var(--quiet); }
+  .live-trips strong { color: var(--ink); }
+  .live-edit { margin: 10px 0 0; font-size: 14px; }
 
   /* ---------- the sections ---------- */
   section { border-top: 2px solid var(--ink); padding: 16px 0 44px; }
@@ -136,7 +163,7 @@
     .row { display: block; }
     .top { padding-bottom: 28px; }
     .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; margin-bottom: 26px; }
-    .tools { margin-top: 0; }
+    .tools { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; margin-top: 0; }
     h1 { font-size: 44px; }
     section { padding-bottom: 32px; }
     section .side { margin-bottom: 14px; }
@@ -158,17 +185,26 @@
   <header class="top row">
     <div class="side">
       <a class="home" href="/">SQS Catalog</a>
-      <div class="tools"><a href="/launches">Launches</a><button type="button" id="theme"></button></div>
+      <nav class="tools" aria-label="Site">
+        <a href="/">Directory</a>
+        <a href="/feed">Feed</a>
+        <a href="/launches">Launches</a>
+        <a href="/asks">Asks</a>
+        <a href="/network">Networking</a>
+        <button type="button" id="theme"></button>
+      </nav>
     </div>
     <div class="main">
       <p id="notice" role="status" hidden></p>
       <p id="loading" class="quiet" aria-live="polite">Loading</p>
       <div id="who" hidden>
         <span id="owner" class="you" hidden>You</span>
+        <div id="face"></div>
         <h1 id="name"></h1>
         <div id="facts" class="facts"></div>
         <div id="subjects" class="facts"></div>
         <div id="seen" class="seen" role="group" aria-label="Who can see this page" hidden></div>
+        <div id="live" class="live" hidden></div>
       </div>
     </div>
   </header>
@@ -197,6 +233,11 @@
       </div>
     </section>
   </div>
+
+  <section id="vouches-section" class="row" hidden>
+    <div class="side"><h2>Vouches</h2><p class="quiet small">What other members say about working with them.</p></div>
+    <div class="main"><ul id="vouches" class="vouches"></ul><p id="vouches-empty" class="quiet" hidden>No vouches yet.</p><div id="vouch-form"></div></div>
+  </section>
 
   <footer class="row">
     <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>

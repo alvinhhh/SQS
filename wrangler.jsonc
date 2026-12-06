@@ -43,6 +43,9 @@
     { "name": "IMAGE_LIMITER", "namespace_id": "1003", "simple": { "limit": 240, "period": 60 } }
   ],
 
+  // Scheduled upkeep prunes stale Local statuses and trips every hour.
+  "triggers": { "crons": ["0 * * * *"] },
+
   // Keeps only the lines the Worker writes itself (the sign-in redirect address, rate limit hits).
   // Cloudflare's per-request logs are off, so visits are not recorded.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },

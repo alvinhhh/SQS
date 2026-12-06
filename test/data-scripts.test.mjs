@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
+import { ensureCatalog } from '../catalog-storage.js';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -43,13 +46,19 @@ if (args[1] === 'kv') {
 if (args[1] === 'd1') {
   const sql = args[args.indexOf('--command') + 1] || '';
   const reply = rows => { process.stdout.write(JSON.stringify([{ results: rows, success: true }])); process.exit(0); };
+  if (process.env.REAL_SQLITE) {
+    const db = new (require('node:sqlite').DatabaseSync)(process.env.REAL_SQLITE);
+    if (/^SELECT| RETURNING /i.test(sql)) reply(db.prepare(sql).all());
+    db.exec(sql);
+    reply([]);
+  }
   if (sql.includes('CREATE TABLE IF NOT EXISTS catalog_maintenance') || sql.startsWith('DELETE FROM catalog_maintenance')) reply([]);
   if (sql.startsWith('INSERT INTO catalog_maintenance')) reply(process.env.BUSY ? [] : [{token:sql.split("'")[1]}]);
   if (sql.startsWith('SELECT member_id FROM catalog_omissions')) reply(JSON.parse(process.env.OMITTED || '[]').map(member_id => ({member_id})));
   if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'bookmarks'},{name:'launch_coauthors'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -214,6 +223,61 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM launch_votes WHERE launch_id IN \(SELECT id FROM member_launches WHERE member_id = '1'\)/);
     assert.match(queries, /DELETE FROM launch_votes WHERE member_id = '1'/);
     assert.match(queries, /DELETE FROM launch_updates WHERE member_id = '1'/);
-    assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags.*removed from D1/);
+    assert.match(queries, /DELETE FROM intro_requests WHERE requester_id = '1' OR connector_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM intro_requests WHERE requester_id = '1' OR connector_id = '1'/);
+    assert.match(queries, /DELETE FROM network_contacts WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM network_contacts/);
+    assert.match(queries, /DELETE FROM network_wishlist WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM network_wishlist/);
+    assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records.*removed from D1/);
+    assert.match(queries, /DELETE FROM ask_comments WHERE ask_id IN \(SELECT id FROM member_asks WHERE member_id = '1'\)/);
+    assert.match(queries, /DELETE FROM ask_comments WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM ask_comments/);
+    assert.match(queries, /DELETE FROM member_asks WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_asks/);
+    assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers.*removed from D1/);
+    assert.match(queries, /DELETE FROM member_status WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_status/);
+    assert.match(queries, /DELETE FROM member_trips WHERE member_id = '1'/);
+    assert.match(queries, /SELECT COUNT\(\*\) AS remaining FROM member_trips/);
+    assert.match(queries, /DELETE FROM member_avatars WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM reports WHERE reporter_id = '1'/);
+    assert.match(queries, /DELETE FROM follows WHERE follower_id = '1' OR followee_id = '1'/);
+    assert.match(queries, /DELETE FROM bookmarks WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM vouches WHERE voucher_id = '1' OR vouchee_id = '1'/);
+    assert.match(queries, /DELETE FROM launch_coauthors WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM launch_coauthors WHERE launch_id IN \(SELECT id FROM member_launches WHERE member_id = '1'\)/);
+    assert.match(queries, /DELETE FROM bookmarks WHERE kind = 'launch' AND target_id IN/);
+    assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'launch' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_launches WHERE member_id = '1'\)/);
+    assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips.*removed from D1/);
   } finally { box.cleanup(); }
+});
+
+test('erasure removes moderation records for every discussion under the departing member’s posts', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  box.state({ directory: JSON.stringify(DIRECTORY) });
+  const file = join(box.root, 'test.sqlite');
+  const sql = new DatabaseSync(file);
+  t.after(() => sql.close());
+  await ensureCatalog(d1Adapter(sql));
+  sql.exec(`
+    INSERT INTO member_launches(member_id,request_id,day,title) VALUES ('1','a','2026-12-01','launch');
+    INSERT INTO launch_updates(launch_id,member_id,request_id,day,body) VALUES(1,'1','a','2026-12-01','update');
+    INSERT INTO profile_updates(member_id,request_id,day,body) VALUES('1','a','2026-12-01','progress');
+    INSERT INTO member_asks(member_id,request_id,day,created,expires,kind,title,body) VALUES('1','a','2026-12-01',1,2,'other','ask','help');
+    INSERT INTO comments(member_id,request_id,username,body,created,launch_id,launch_update_id,profile_update_id)
+      VALUES ('2','a','two','comment',1,1,NULL,NULL),('2','b','two','comment',1,1,1,NULL),('2','c','two','comment',1,NULL,NULL,1);
+    INSERT INTO ask_comments(member_id,request_id,username,body,created,ask_id) VALUES('2','a','two','reply',1,1);
+  `);
+  for (const [kind, id] of [['comment', '1'], ['comment', '2'], ['comment', '3'], ['ask-comment', '1']]) {
+    sql.prepare("INSERT INTO reports(kind,target_id,reporter_id,reason,created) VALUES(?,?,'3','spam',1)").run(kind,id);
+    sql.prepare("INSERT INTO moderation_hides(kind,target_id,hidden_by,created) VALUES(?,?,'3',1)").run(kind,id);
+    sql.prepare("INSERT INTO moderation_log(actor_id,action,kind,target_id,created) VALUES('3','hide',?,?,1)").run(kind,id);
+  }
+  const result = box.run(FORGET, ['1'], { REAL_SQLITE: file });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  for (const table of ['comments', 'ask_comments', 'reports', 'moderation_hides', 'moderation_log']) {
+    assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
+  }
 });

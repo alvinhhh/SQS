@@ -1,5 +1,4 @@
-import { button, confirming as confirmingWhile, element, externalLink, field, issueLine, pageLink, renderTree, requestJSON, sending as sendingWhile,
-  setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const MAX_PROJECTS = 12;
@@ -20,6 +19,29 @@ function confirming(actions, question, label, work, restore) {
   confirmingWhile(actions, question, label, work, restore, () => profile === current);
 }
 
+const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const fullDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+function parseIsoDay(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!match) return null;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
+function formatDayRange(startDay, endDay) {
+  const start = parseIsoDay(startDay);
+  const end = parseIsoDay(endDay);
+  if (!start || !end) return startDay && endDay ? `${startDay} – ${endDay}` : startDay || endDay || '';
+  const nowYear = new Date().getUTCFullYear();
+  const showYear = start.getUTCFullYear() !== nowYear || end.getUTCFullYear() !== nowYear;
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const sameMonth = sameYear && start.getUTCMonth() === end.getUTCMonth();
+  if (sameMonth && start.getUTCDate() === end.getUTCDate()) return (showYear ? fullDay : shortDay).format(start);
+  if (sameMonth) return `${shortDay.format(start)}–${end.getUTCDate()}${showYear ? ', ' + end.getUTCFullYear() : ''}`;
+  if (sameYear) return `${shortDay.format(start)} – ${shortDay.format(end)}${showYear ? ', ' + end.getUTCFullYear() : ''}`;
+  return `${fullDay.format(start)} – ${fullDay.format(end)}`;
+}
+
 // ---------- who they are ----------
 
 function paintWho() {
@@ -27,15 +49,108 @@ function paintWho() {
   document.title = person.name + ' · SQS Catalog';
   byId('owner').hidden = !person.you;
   byId('name').textContent = person.name;
+  byId('face').replaceChildren(avatar(person.name, person.avatar, 'huge'));
   const facts = byId('facts');
   facts.replaceChildren();
+  const role = flair(person);
+  if (role) facts.append(role);
   if (person.discord) facts.append(element('span', 'handle', '@' + person.discord));
   for (const fact of [person.age ? person.age + ' years old' : '', person.grade, person.location]) {
     if (fact) facts.append(element('span', '', fact));
   }
   byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
+  const follow = followControl();
+  if (follow) facts.append(follow);
   paintSeen();
+  paintLive();
   byId('who').hidden = false;
+}
+
+// Follow or unfollow this member; on your own page, how many members follow you and how many you
+// follow (only you see these).
+function followControl() {
+  if (typeof profile.followers === 'number') {
+    const counts = element('span', 'followers', profile.followers === 1 ? '1 follower' : profile.followers + ' followers');
+    const followingCount = Number(profile.followingCount);
+    if (Number.isFinite(followingCount) && followingCount >= 0) {
+      counts.append(' · ', followingCount > 0 ? pageLink(followingCount + ' following', '/feed#following') : '0 following');
+    }
+    return counts;
+  }
+  if (typeof profile.following !== 'boolean') return null;
+  const control = button(profile.following ? 'Following' : 'Follow', async () => {
+    control.disabled = true;
+    try {
+      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key, follow: !profile.following } });
+      profile.following = after.following;
+      control.textContent = after.following ? 'Following' : 'Follow';
+      control.setAttribute('aria-pressed', String(after.following));
+    } catch (error) {
+      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
+    } finally {
+      control.disabled = false;
+    }
+  }, 'follow');
+  control.setAttribute('aria-pressed', String(profile.following));
+  control.title = 'Their posts come to your Following feed.';
+  return control;
+}
+
+function paintLive() {
+  const host = byId('live');
+  const status = profile.status;
+  const trips = profile.trips || [];
+  const hasStatus = Boolean(status && (status.building || status.lookingFor || status.city || status.openToMeet));
+  const hasTrips = trips.length > 0;
+  if (!hasStatus && !hasTrips) {
+    if (!profile.canEdit) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    host.className = 'live-edit';
+    host.replaceChildren(pageLink('Update Now & trips', '/local#me'));
+    host.hidden = false;
+    return;
+  }
+  host.className = 'live';
+  const nodes = [];
+  const head = element('div', 'live-head');
+  head.append(element('span', 'live-label', 'Now'));
+  // Open to meet stands with or without a city.
+  if (status && (status.city || status.openToMeet)) {
+    const city = element('span', 'live-city' + (status.openToMeet ? ' open' : ''),
+      [status.openToMeet ? 'Open to meet' : '', status.city || ''].filter(Boolean).join(' · '));
+    head.append(city);
+  }
+  nodes.push(head);
+  if (status && status.building) {
+    const line = element('p', 'live-line');
+    line.append(element('strong', '', 'Building: '), status.building);
+    nodes.push(line);
+  }
+  if (status && status.lookingFor) {
+    const line = element('p', 'live-line');
+    line.append(element('strong', '', 'Looking for: '), status.lookingFor);
+    nodes.push(line);
+  }
+  if (hasTrips) {
+    const list = element('ul', 'live-trips');
+    for (const trip of trips) {
+      const item = element('li');
+      item.append(element('strong', '', trip.city), ' · ' + formatDayRange(trip.startDay, trip.endDay));
+      if (trip.note) item.append(' — ' + trip.note);
+      list.append(item);
+    }
+    nodes.push(list);
+  }
+  if (profile.canEdit) {
+    const edit = element('p', 'live-edit');
+    edit.append(pageLink('Update Now & trips', '/local#me'));
+    nodes.push(edit);
+  }
+  host.replaceChildren(...nodes);
+  host.hidden = false;
 }
 
 // The page's own switch. Shown only to the member whose page it is.
@@ -121,7 +236,8 @@ function paintReadme() {
   byId('readme-section').hidden = empty && !profile.canEdit;
   byId('readme-editor').replaceChildren();
   byId('readme').hidden = empty;
-  byId('readme').replaceChildren(renderTree(profile.page.tree));
+  byId('readme').replaceChildren(...(profile.page.hidden ? [hiddenNotice()] : []), renderTree(profile.page.tree),
+    ...(!empty && !profile.person.you ? [reportControl('page', key)] : []));
   byId('readme-empty').hidden = !(empty && profile.canEdit);
   byId('readme-tools').replaceChildren();
   if (profile.canEdit) byId('readme-tools').append(button(empty ? 'Write a README' : 'Edit README', editReadme));
@@ -243,6 +359,7 @@ function projectItem(project) {
     const actions = element('div', 'actions');
     actions.append(
       pageLink('Write a launch', '/launches#new-' + project.id),
+      pageLink('Post an ask', '/asks#new-' + project.id),
       button('Edit', () => { item.replaceChildren(projectForm(project, show)); item.querySelector('input').focus(); }),
       button('Delete', () => confirming(actions, 'Delete this project? Launches about it stay on your page.', 'Delete project', async () => {
         const saved = await requestJSON('/api/me/projects/' + project.id, { method: 'DELETE', body: { revision: project.revision } });
@@ -270,6 +387,11 @@ function paintLaunches() {
     item.append(title);
     if (launch.project) item.append(element('p', 'about', 'Project: ' + launch.project));
     if (launch.tagline) item.append(element('p', 'copy', launch.tagline));
+    const people = launch.coauthors || [];
+    if (launch.coauthored || people.length) {
+      const others = people.map((person) => person.name).filter((name) => name !== profile.person.name);
+      item.append(element('p', 'with', launch.coauthored ? 'Co-authored with ' + [launch.author, ...others].join(', ') : 'With ' + others.join(', ')));
+    }
     const facts = element('div', 'facts');
     facts.append(element('span', '', launch.day + (launch.updateDays ? ' (updated ' + launch.updateDays.at(-1) + ')' : '')));
     if (launch.votes) facts.append(element('span', '', launch.votes === 1 ? '1 upvote' : launch.votes + ' upvotes'));
@@ -279,6 +401,85 @@ function paintLaunches() {
   byId('launches-empty').hidden = !(profile.canEdit && !launches.length);
   byId('launches-tools').replaceChildren();
   if (profile.canEdit) byId('launches-tools').append(pageLink('Write a launch', '/launches#new'));
+}
+
+// ---------- vouches ----------
+
+function paintVouches() {
+  const section = byId('vouches-section');
+  const vouches = profile.vouches || [];
+  section.hidden = !vouches.length && !profile.canVouch;
+  byId('vouches-empty').hidden = vouches.length > 0;
+  byId('vouches').replaceChildren(...vouches.map((vouch) => {
+    const item = element('li');
+    item.append(avatar(vouch.author, vouch.authorAvatar));
+    const body = element('div');
+    const by = element('div', 'by');
+    by.append(vouch.profileUrl ? pageLink(vouch.author, vouch.profileUrl, 'name') : element('span', 'name', vouch.author));
+    const role = flair(vouch);
+    if (role) by.append(role);
+    by.append(element('span', 'day', vouch.day));
+    body.append(by);
+    if (vouch.hidden) body.append(hiddenNotice());
+    body.append(element('p', 'text', vouch.text));
+    const actions = element('div', 'actions');
+    if (profile.canDismiss) {
+      actions.append(button('Take off my page', async () => {
+        try {
+          await requestJSON('/api/me/vouches', { method: 'POST', body: { id: vouch.id, dismiss: true } });
+          profile.vouches = profile.vouches.filter((each) => each.id !== vouch.id);
+          paintVouches();
+        } catch (error) { notice(error.message || 'Could not save that. Try again.'); }
+      }));
+    }
+    if (!vouch.you) actions.append(reportControl('vouch', vouch.id));
+    if (actions.childNodes.length) body.append(actions);
+    item.append(body);
+    return item;
+  }));
+  paintVouchForm();
+}
+
+// The reader's own vouch for this member: write it, change it, or delete it.
+function paintVouchForm() {
+  const host = byId('vouch-form');
+  if (!profile.canVouch) return host.replaceChildren();
+  const mine = (profile.vouches || []).find((vouch) => vouch.you);
+  if (mine && !host.dataset.editing) {
+    const actions = element('div', 'actions');
+    actions.append(
+      button('Change my vouch', () => { host.dataset.editing = '1'; paintVouchForm(); }),
+      button('Delete my vouch', () => saveVouch({ remove: true })));
+    return host.replaceChildren(actions);
+  }
+  const form = element('form');
+  const text = element('textarea');
+  text.maxLength = 400;
+  text.required = true;
+  text.value = mine ? mine.text : '';
+  text.placeholder = 'What is ' + profile.person.name + ' good at? What was working with them like?';
+  text.setAttribute('aria-label', 'Your vouch for ' + profile.person.name);
+  const actions = element('div', 'actions');
+  const save = element('button', '', mine ? 'Save' : 'Vouch for ' + profile.person.name);
+  save.type = 'submit';
+  actions.append(save);
+  if (mine) actions.append(button('Cancel', () => { delete host.dataset.editing; paintVouchForm(); }));
+  form.append(text, element('p', 'quiet small', 'Up to 400 characters. It shows on their page with your name; they can take it off.'), actions);
+  form.addEventListener('submit', (event) => { event.preventDefault(); saveVouch({ text: text.value }); });
+  host.replaceChildren(form);
+}
+
+async function saveVouch(body) {
+  try {
+    await requestJSON('/api/me/vouches', { method: 'POST', body: { key, ...body } });
+    delete byId('vouch-form').dataset.editing;
+    const fresh = await requestJSON('/api/profile', { query: { key } });
+    profile.vouches = fresh.vouches;
+    paintVouches();
+    notice(body.remove ? 'Your vouch is deleted.' : 'Your vouch is saved.');
+  } catch (error) {
+    notice(error.message || 'Could not save that. Try again.');
+  }
 }
 
 // ---------- the introduction they posted in Discord, and the updates added to it since ----------
@@ -333,6 +534,7 @@ async function load() {
   key = location.hash.slice(1);
   profile = null;
   byId('profile').hidden = true;
+  byId('vouches-section').hidden = true;
   byId('who').hidden = true;
   byId('loading').hidden = false;
   byId('loading').textContent = 'Loading';
@@ -351,6 +553,7 @@ async function load() {
     paintLaunches();
     paintIntro();
     paintLayout();
+    paintVouches();
     byId('profile').hidden = false;
     byId('loading').hidden = true;
   } catch (error) {

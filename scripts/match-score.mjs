@@ -1,7 +1,7 @@
-const isOrganizer = (member) => String(member.badge || '').trim().toLowerCase() === 'academy staff';
+import { isStaffEntry } from '../roles.js';
 
 // Jev's directional answers use the lower Discord ID as "first".
-export function matchScore(viewer, peer, answers) {
+export function matchScore(viewer, peer, answers, roles) {
   const first = viewer.id < peer.id;
   const wants = first ? answers.firstWants : answers.secondWants;
   const wantedBy = first ? answers.secondWants : answers.firstWants;
@@ -14,5 +14,5 @@ export function matchScore(viewer, peer, answers) {
   // in either direction an extra lift when the two people work on different topics.
   const practicalFit = Math.max(0, Math.max(helpedByPeer, helpsPeer) - 0.3) / 0.7;
   const score = base + 0.08 * practicalFit * (1 - answers.topic);
-  return isOrganizer(viewer) && isOrganizer(peer) ? score * 0.5 : score;
+  return isStaffEntry(viewer, roles) && isStaffEntry(peer, roles) ? score * 0.5 : score;
 }

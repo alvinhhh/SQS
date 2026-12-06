@@ -92,7 +92,9 @@
 </main>
 <script>
 (function () {
-  if ((location.pathname === '/profile' && /^#[0-9a-f]{64}$/.test(location.hash)) || (location.pathname === '/launches' && /^#\d{1,16}(?:-comments)?$/.test(location.hash))) { try { sessionStorage.setItem('sqs-return', location.pathname + location.hash); } catch (e) {} }
+  // Where to go back to after signing in. One list, the same as RETURNABLE in catalog-client.js and the directory's check.
+  var returnTo = location.pathname + location.hash;
+  if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/.test(returnTo)) { try { sessionStorage.setItem('sqs-return', returnTo); } catch (e) {} }
   var messages = {
     not_member: 'That Discord account isn’t in the server. Join it first, then sign in again.',
     pending: 'You’ve joined but haven’t finished the server’s onboarding. Accept the rules in Discord, then sign in again.',

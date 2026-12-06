@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+<title>The Sidequest Times · SQS Catalog</title>
+<link rel="stylesheet" href="/identity.css">
+<link rel="stylesheet" href="/nav.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<style>
+  /* The Sidequest Times: the same calm register as Launches — ink on paper, heavy rules, one highlighter. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --rule: color-mix(in srgb, var(--ink) 16%, transparent);
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, footer button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) { a:hover, button:hover { background: var(--mark); color: var(--on-mark); } }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+
+  /* ---------- masthead ---------- */
+  .top { padding-bottom: 28px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 12px; font-size: 14px; }
+  .tools button { color: var(--quiet); }
+
+  #notice { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); font-size: 14px; }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.96; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .edition-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 10px 0 0; font-size: 15px; color: var(--quiet); }
+  .edition-meta strong { color: var(--ink); font-weight: 700; }
+
+  /* Compact inline edition switcher */
+  .issue-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 16px; font-size: 14px; }
+  .nav-step { white-space: nowrap; }
+  #issue-picker {
+    max-width: 100%;
+    padding: 3px 6px 4px 0;
+    border: 0;
+    border-bottom: 1px solid var(--ink);
+    border-radius: 0;
+    background-color: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #issue-picker option { background-color: var(--paper); color: var(--ink); }
+
+  .only-you {
+    display: inline-block;
+    margin: 14px 0 0;
+    padding: 2px 6px;
+    background: var(--mark);
+    color: var(--on-mark);
+    font-size: 14px;
+  }
+
+  /* ---------- loading & empty ---------- */
+  .sheet-top { border-top: 5px solid var(--ink); padding: 24px 0 40px; }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+  .back { margin: 14px 0 0; font-size: 15px; }
+
+  /* ---------- sections ---------- */
+  .issue-section { border-top: 2px solid var(--ink); padding: 24px 0 40px; }
+  .issue-section.first { border-top-width: 5px; }
+  .issue-section h2, #empty-state h2 { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -0.02em; }
+  .section-meta { margin: 4px 0 0; font-size: 14px; color: var(--quiet); }
+
+  .entries, .updates-list { margin: 0; padding: 0; list-style: none; }
+
+  /* Launches: same Launch YC upvote control & clean typography as /launches */
+  .launch-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 18px; padding: 0 0 28px; border-bottom: 1px solid var(--rule); }
+  .launch-card:last-child { padding-bottom: 0; border-bottom: 0; }
+  .launch-card + .launch-card { padding-top: 28px; }
+  .launch-card h3 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.18; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+  .about { margin: 3px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .tagline { max-width: 64ch; margin: 6px 0 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+
+  .vote {
+    display: inline-flex; flex-direction: column; align-items: center; align-self: start;
+    min-width: 40px; color: var(--quiet);
+    font-size: 19px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+  }
+  .vote .caret { display: flex; align-items: flex-end; justify-content: center; width: 40px; height: 22px; margin-bottom: 4px; }
+  .vote .caret::before { content: ""; width: 10px; height: 10px; margin-bottom: 1px; border-top: 3px solid currentColor; border-left: 3px solid currentColor; transform: rotate(45deg); }
+  .vote[aria-pressed="true"] { color: var(--ink); }
+  .vote[aria-pressed="true"] .caret { background: var(--mark); color: var(--on-mark); }
+  @media (hover: hover) {
+    .vote:hover { background: none; color: var(--ink); }
+    .vote:hover .caret { background: var(--mark); color: var(--on-mark); }
+    .vote:disabled:hover { color: var(--quiet); }
+    .vote:disabled:hover .caret { background: none; color: inherit; }
+  }
+
+  .card-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 8px; font-size: 14px; color: var(--quiet); }
+  .byline { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; color: var(--ink); }
+  .who { font-weight: 700; overflow-wrap: anywhere; }
+  .handle { color: var(--quiet); font-weight: 400; overflow-wrap: anywhere; }
+  .you { display: inline-block; padding: 0 5px; font-size: 12px; font-weight: 700; line-height: 1.45; background: var(--mark); color: var(--on-mark); }
+  .day { color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .open-ask { margin: 6px 0 0; font-size: 14px; color: var(--quiet); }
+  .open-ask a { color: var(--ink); }
+
+  /* Updates */
+  .update-card { padding: 0 0 22px; border-bottom: 1px solid var(--rule); }
+  .update-card:last-child { padding-bottom: 0; border-bottom: 0; }
+  .update-card + .update-card { padding-top: 22px; }
+  .update-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 14px; color: var(--quiet); }
+  .launch-ref { font-size: 16px; font-weight: 700; color: var(--ink); letter-spacing: -0.015em; overflow-wrap: anywhere; }
+  .update-body { max-width: 66ch; margin: 8px 0 0; font-size: 16px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* Compact builders credit list */
+  .builders-inline { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+  .builders-inline li { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+  .ship-count { font-size: 13px; color: var(--quiet); }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 20px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; margin-bottom: 18px; }
+    h1 { font-size: 38px; }
+    .issue-section { padding: 20px 0 32px; }
+    .issue-section .side, #empty-state .side { margin-bottom: 14px; }
+    .launch-card { grid-template-columns: 38px minmax(0, 1fr); column-gap: 14px; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <nav class="tools" aria-label="Site">
+        <a href="/launches#new" id="write-launch" hidden>Write a launch</a>
+        <button type="button" id="theme"></button>
+      </nav>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <nav class="subnav" aria-label="Launches views">
+        <a href="/launches">All launches</a>
+        <a href="/times" aria-current="page">The Sidequest Times</a>
+      </nav>
+      <h1 id="heading">The Sidequest Times</h1>
+      <p id="edition-meta" class="edition-meta">
+        <strong id="week-range"></strong>
+        <span id="summary-line"></span>
+      </p>
+
+      <div id="issue-nav" class="issue-nav" hidden>
+        <a id="prev-issue" class="nav-step" hidden>← Earlier</a>
+        <label id="picker-wrap" hidden>
+          <span class="sr-only">Choose a weekly edition</span>
+          <select id="issue-picker" aria-label="Choose a weekly edition"></select>
+        </label>
+        <a id="next-issue" class="nav-step" hidden>Newer →</a>
+      </div>
+
+      <p id="only-you" class="only-you" hidden>Only you can see your own launches and updates here while your page is set to “Only you”.</p>
+    </div>
+  </header>
+
+  <div id="loading" class="row sheet-top" aria-live="polite">
+    <div class="side"></div>
+    <div class="main">
+      <p id="loading-text" class="quiet">Loading</p>
+      <p id="error-back" class="back" hidden><a href="/times">Back to the latest edition</a></p>
+    </div>
+  </div>
+
+  <main id="issue-content" hidden>
+    <div id="sections">
+      <section id="empty-state" class="row sheet-top" hidden>
+        <div class="side"><h2>Quiet week</h2></div>
+        <div class="main">
+          <p id="empty-message" class="quiet"></p>
+          <p id="empty-back" class="back" hidden><a href="/times">Read the latest edition</a></p>
+        </div>
+      </section>
+
+      <section id="launches-section" class="issue-section row" hidden>
+        <div class="side">
+          <h2>Launches</h2>
+          <p id="launches-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="launches-list" class="entries"></ol>
+        </div>
+      </section>
+
+      <section id="launch-updates-section" class="issue-section row" hidden>
+        <div class="side">
+          <h2>Launch updates</h2>
+          <p id="launch-updates-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="launch-updates-list" class="updates-list"></ol>
+        </div>
+      </section>
+
+      <section id="progress-updates-section" class="issue-section row" hidden>
+        <div class="side">
+          <h2>Progress updates</h2>
+          <p id="progress-updates-meta" class="section-meta"></p>
+        </div>
+        <div class="main">
+          <ol id="progress-updates-list" class="updates-list"></ol>
+        </div>
+      </section>
+
+      <section id="builders-section" class="issue-section row" hidden>
+        <div class="side">
+          <h2>Shipped this week</h2>
+        </div>
+        <div class="main">
+          <ul id="builders-list" class="builders-inline"></ul>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">The Sidequest Times collects launches, launch updates, and progress updates posted Monday through Sunday. Upvotes here are the same upvotes as on Launches.</p>
+  </footer>
+</div>
+<script type="module" src="/sunday.js"></script>
+</body>
+</html>
