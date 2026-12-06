@@ -35,6 +35,11 @@ const current = (nav) => primaryLinks(nav).filter((link) => link.getAttribute('a
 test('five primary places, in order, mounted in the horizontal topnav with nothing from dropped pages', async () => {
   const { document, nav, sideNav, done } = mount('/asks');
   await done;
+  // Calling mountNav again (as index.html does on every render) must be a complete no-op.
+  await mountNav(document.getElementById('theme'));
+  await mountNav(document.getElementById('theme'));
+  assert.equal(document.querySelectorAll('nav.topnav').length, 1, 'repeated mountNav never duplicates topnav');
+  assert.equal(document.querySelectorAll('.nav-meta').length, 1, 'repeated mountNav never nests nav-meta');
   assert.ok(document.querySelector('header.top > .main > nav.topnav'), 'primary links live in top of right column');
   assert.equal(sideNav.querySelector('.nav-primary'), null, 'left sidebar holds only compact utility links');
   assert.deepEqual(primaryLinks(nav).map((link) => link.textContent), PRIMARY);
