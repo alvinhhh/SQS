@@ -5,6 +5,8 @@
 // It also checks and merges the links and contact details members add to their own entries, and
 // leaves out the age, school year or location of anyone who has chosen to hide it.
 
+import { ROLES, flairOf, isStaffEntry } from './roles.js';
+
 export const PAGE_SIZE = 20;
 export const TOP_PEERS = 5;   // how many people the "Top 5 peers" picture names
 
@@ -445,8 +447,12 @@ const linksOf = (student) => {
 // One page of the list: who matches the search, in the order asked for, as summaries.
 // query: { q, subject, sort: 'you' | 'new' | 'az', page }
 // choices: who hides their age or location (see hiddenFor).
-export function listView(doc, viewer, query = {}, choices = new Map()) {
+// roles: who has a role (roles.js). Academy staff are listed apart, as the Academy team, above the
+// list. They are still ranked like everyone else, so in "For you" order and in the Top 5 they appear
+// where the viewer's ranking puts them. The viewer's own entry stays in the list either way.
+export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
+  const staff = new Set(kept.map((student, index) => (index !== mine && isStaffEntry(student, roles) ? index : -1)).filter((index) => index !== -1));
 
   // The viewer's own ranking, best first, as positions. It is only ever used for (and so only
   // ever shapes what is sent to) the person it belongs to.
@@ -466,6 +472,7 @@ export function listView(doc, viewer, query = {}, choices = new Map()) {
   for (const student of kept) for (const name of student.subjects || []) counts[name] = (counts[name] || 0) + 1;
 
   let found = [];
+  const team = [];
   kept.forEach((student, index) => {
     if (subject && !(student.subjects || []).includes(subject)) return;
     if (terms.length) {
@@ -476,7 +483,9 @@ export function listView(doc, viewer, query = {}, choices = new Map()) {
         introOf(student, hides), linksOf(student).map((link) => link.label).join(' '), badgeOf(student)].join(' '));
       if (!terms.every((term) => everything.includes(term))) return;
     }
-    found.push(index);
+    if (staff.has(index)) team.push(index);
+    // In "For you" order staff take their place in the ranking too.
+    if (!staff.has(index) || (sort === 'you' && place.has(index))) found.push(index);
   });
 
   const rank = (index) => (place.has(index) ? place.get(index) : ranked.length + index);
@@ -487,11 +496,14 @@ export function listView(doc, viewer, query = {}, choices = new Map()) {
 
   const page = Math.max(0, Math.floor(Number(query.page) || 0));
   const slice = found.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  // The Academy team is shown once, above the first page, in name order.
+  const teamSlice = page === 0 ? team.sort((a, b) => String(kept[a].name).localeCompare(String(kept[b].name))) : [];
 
   const around = {
     demo: Boolean(doc && doc.demo),
-    total: kept.length,
-    matched: found.length,
+    total: kept.length - staff.size,
+    teamTotal: staff.size,
+    matched: new Set([...found, ...team]).size,
     subjects: Object.keys(counts).sort((a, b) => a.localeCompare(b)).map((name) => [name, counts[name]]),
     canRank,
     // The first five people of the viewer's own ranking, for the picture they can save of it:
@@ -512,22 +524,35 @@ export function listView(doc, viewer, query = {}, choices = new Map()) {
     // The Discord ids of the people on this page, for the server to look up what they added to
     // their entries. These stay on the server.
     memberIds: slice.map((index) => kept[index].id),
+    teamIds: teamSlice.map((index) => kept[index].id),
     // additions: Map of Discord id -> { links, contact } that the member added themselves.
-    build(additions = new Map()) {
-      return {
-        ...around,
-        entries: slice.map((index) => {
-          const extra = additions.get(kept[index].id);
-          return summary(kept[index], index, channelUrl, terms, index === mine,
-            addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
-            hiddenFor(choices, kept[index]));
-        }),
+    // avatars: Map of Discord id -> the page's address for their profile picture.
+    build(additions = new Map(), avatars = new Map()) {
+      const one = (index) => {
+        const extra = additions.get(kept[index].id);
+        return summary(kept[index], index, channelUrl, terms, index === mine,
+          addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
+          hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars));
       };
+      return { ...around, entries: slice.map(one), team: teamSlice.map(one) };
     },
   };
 }
 
-function summary(student, index, channelUrl, terms, isViewer, added, editRevision, hides = NOTHING_HIDDEN) {
+// What is shown with a name wherever it appears: a role's flair, whether the person is on the
+// Academy team, and the page's address for their Discord profile picture. Never the Discord ID.
+function identityOf(student, roles, avatars) {
+  const role = flairOf(student.id, roles);
+  const avatar = avatars && avatars.get(student.id);
+  return {
+    ...(role.flair ? { flair: role.flair } : {}),
+    ...(role.mod ? { mod: true } : {}),
+    ...(isStaffEntry(student, roles) ? { staff: true } : {}),
+    ...(avatar ? { avatar } : {}),
+  };
+}
+
+function summary(student, index, channelUrl, terms, isViewer, added, editRevision, hides = NOTHING_HIDDEN, identity = {}) {
   const intro = introOf(student, hides);
   const cut = excerptOf(intro);
   const shown = cut ? cut.text : intro;
@@ -554,6 +579,7 @@ function summary(student, index, channelUrl, terms, isViewer, added, editRevisio
     profileUrl: hasDiscordId(student) && !isViewer ? `https://discord.com/users/${student.id}` : null,
     hasContact: contactOf(student).length + added.contact.length > 0,
     ...(badge ? { badge } : {}),
+    ...identity,
     // Only on the viewer's own entry: what they added themselves, so they can change it, how many
     // more links there is room for, what they have removed and what they still could, and whether
     // they have messages saved from Discord (which a removal deletes).
@@ -586,24 +612,37 @@ function fullDetails(student, choices, extra) {
   };
 }
 
-// Directory fields for bylines, indexed by the author's member ID.
-export function listedMembers(doc, viewer) {
+// Directory fields for bylines, indexed by the author's member ID. `identity` holds the flair,
+// team and picture fields (see identityOf) that the server copies onto each byline.
+export function listedMembers(doc, viewer, roles = ROLES, avatars = new Map()) {
   return new Map(prepare(doc, viewer).kept.map((student) => [student.id, {
     name: String(student.name || ''),
     discord: String(student.discord || '').trim().replace(/^@/, '') || null,
     subjects: (student.subjects || []).map(String),
+    identity: identityOf(student, roles, avatars),
   }]));
 }
 
+// The byline fields for one listed member's identity.
+export function bylineIdentity(member) {
+  const identity = (member && member.identity) || {};
+  return {
+    ...(identity.flair ? { authorFlair: identity.flair } : {}),
+    ...(identity.mod ? { authorMod: true } : {}),
+    ...(identity.staff ? { authorStaff: true } : {}),
+    ...(identity.avatar ? { authorAvatar: identity.avatar } : {}),
+  };
+}
+
 // Resolve profiles against the same opt-out and privacy boundary as the directory.
-export function memberProfile(doc, viewer, memberId, choices, extra) {
+export function memberProfile(doc, viewer, memberId, choices, extra, roles = ROLES, avatars = new Map()) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
   const index = kept.findIndex(student => student.id === memberId);
   if (index === -1) return null;
   const student = kept[index];
   return {
     ...summary(student, index, channelUrl, [], index === mine, addedBy(extra, linksOf(student)),
-      Number(extra?.revision) || 0, hiddenFor(choices, student)),
+      Number(extra?.revision) || 0, hiddenFor(choices, student), identityOf(student, roles, avatars)),
     // Contact details are not part of a profile: they are given on the entry, when asked for.
     intro: introOf(student, hiddenFor(choices, student)),
   };

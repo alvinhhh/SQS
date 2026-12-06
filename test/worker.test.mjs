@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import worker from '../worker.js';
 
 const ORIGIN = 'https://catalog.test';
-const GUILD = '1559963543581753444';
-const ROLE = '1562547362524831805';
+const GUILD = '100000000000000010';
+const ROLE = '100000000000000011';
 const REAL_DIRECTORY = JSON.stringify({
   updated: '2026-11-28',
   source: { channelUrl: 'https://discord.com/channels/111/222', lastMessageId: '999' },
@@ -159,6 +159,7 @@ function fakeDb() {
           if (sql.includes('FROM revoked_sessions')) {
             return { results: revoked.has(values[0]) && revoked.get(values[0]) > values[1] ? [{ session_id: values[0] }] : [] };
           }
+          if (sql.includes('json_each(?)')) values = JSON.parse(values[0]);
           return { results: values.filter((id) => rows.has(id)).map((id) => rows.get(id)) };
         },
       };
@@ -408,10 +409,16 @@ test('an entry can carry a label such as Academy Staff, which is shown and searc
   const load = async (query = '') => (await get(env, '/api/directory' + query, cookies)).json();
 
   const all = await load();
-  assert.deepEqual(all.entries.map((person) => [person.name, person.badge]), [['Organizer', 'Academy Staff'], ['Member', undefined], ['Odd', undefined]]);
+  // Academy staff are listed apart, as the Academy team, and not counted among the students.
+  assert.deepEqual(all.entries.map((person) => [person.name, person.badge]), [['Member', undefined], ['Odd', undefined]]);
+  assert.deepEqual(all.team.map((person) => [person.name, person.badge, person.staff]), [['Organizer', 'Academy Staff', true]]);
+  assert.equal(all.total, 2);
+  assert.equal(all.teamTotal, 1);
   // Searching for the label finds the people who carry it, and still finds ordinary uses of the word.
-  assert.deepEqual((await load('?q=academy%20staff')).entries.map((person) => person.name), ['Organizer']);
-  assert.deepEqual((await load('?q=staff')).entries.map((person) => person.name), ['Organizer', 'Member']);
+  const label = await load('?q=academy%20staff');
+  assert.deepEqual([label.team.map((person) => person.name), label.entries.map((person) => person.name)], [['Organizer'], []]);
+  const word = await load('?q=staff');
+  assert.deepEqual([word.team.map((person) => person.name), word.entries.map((person) => person.name)], [['Organizer'], ['Member']]);
   // It is a label, not a subject: it never shows up in the subject index.
   assert.deepEqual(all.subjects, [['Education', 2]]);
 });
@@ -1346,4 +1353,26 @@ test('removing a detail also deletes the messages a member saved from Discord, w
   assert.deepEqual(left.results.map((row) => row.member_id), ['7']);
   entry = await mine();
   assert.deepEqual([entry.age, entry.excerpt, entry.savedMessages], [null, 'I am Maya.', undefined]);
+});
+
+test('cold sign-in, network and hourly upkeep fit the initialized D1 free-plan budget', { skip: !sqlite }, async t => {
+  fakeDiscord(t);
+  const db = memoryDatabase(t);
+  const { ensureCatalog } = await import('../catalog-storage.js');
+  await ensureCatalog(db);
+  let queries = 0;
+  const env = makeEnv({ DB: { prepare(sql) {
+    assert.ok(++queries <= 50, sql);
+    return db.prepare(sql);
+  } }, DIRECTORY: { get: async () => TWO_PEOPLE } });
+  await ensureCatalog(env.DB);
+  assert.equal(queries, 1);
+  const { cookies } = await signIn(env, 'member');
+  assert.equal((await get(env, '/api/network', cookies)).status, 200);
+  await db.prepare("INSERT INTO member_status(member_id, building, updated) VALUES ('42','old',0)").run();
+  let job;
+  await worker.scheduled({ cron: '0 * * * *' }, env, { waitUntil(promise) { job = promise; } });
+  await job;
+  assert.equal((await db.prepare("SELECT building FROM member_status WHERE member_id = '42'").first()).building, '');
+  assert.ok(queries < 35, String(queries));
 });

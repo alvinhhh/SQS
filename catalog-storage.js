@@ -1,13 +1,16 @@
 import { introductionFields, MAX_SUBJECTS, reviewedSubjects, subjectNames } from './introduction-fields.js';
 import { linkedUpdate } from './profiles.js';
 import { commentCount } from './comments.js';
+import { hiddenFlag, notHidden } from './moderation.js';
 
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
+  "CREATE TABLE IF NOT EXISTS additions (member_id TEXT PRIMARY KEY, links TEXT NOT NULL, contact TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, hide TEXT NOT NULL DEFAULT '[]')",
+  'CREATE TABLE IF NOT EXISTS revoked_sessions (session_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS catalog_omissions (member_id TEXT PRIMARY KEY)',
-  'CREATE TABLE IF NOT EXISTS catalog_messages (message_id TEXT PRIMARY KEY, member_id TEXT NOT NULL, username TEXT NOT NULL, name TEXT NOT NULL, intro TEXT NOT NULL, posted TEXT NOT NULL)',
+  'CREATE TABLE IF NOT EXISTS catalog_messages (message_id TEXT PRIMARY KEY, member_id TEXT NOT NULL, username TEXT NOT NULL, name TEXT NOT NULL, intro TEXT NOT NULL, posted TEXT NOT NULL, tag_review TEXT)',
   'CREATE INDEX IF NOT EXISTS catalog_message_member ON catalog_messages(member_id)',
-  'CREATE TABLE IF NOT EXISTS profile_updates (seq INTEGER PRIMARY KEY, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(member_id, request_id))',
+  'CREATE TABLE IF NOT EXISTS profile_updates (seq INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(member_id, request_id))',
   'CREATE INDEX IF NOT EXISTS profile_update_member ON profile_updates(member_id, seq)',
   // Subject tags a member chose for their own entry. Once a member has chosen, these replace the
   // tags the catalog worked out for them, and no later tagging or import writes over them.
@@ -40,20 +43,130 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS comment_profile_update ON comments(profile_update_id, id)',
   `CREATE TRIGGER IF NOT EXISTS erase_profile_update_comments AFTER UPDATE OF deleted ON profile_updates
     WHEN NEW.deleted = 1 BEGIN DELETE FROM comments WHERE profile_update_id = NEW.seq; END`,
+  // People and organizations a member can warm-intro other members to.
+  `CREATE TABLE IF NOT EXISTS network_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, name TEXT NOT NULL, handle TEXT NOT NULL DEFAULT '', org TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT 'other', warmth TEXT NOT NULL DEFAULT 'warm',
+    url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS network_contact_member ON network_contacts(member_id, id)',
+  'CREATE INDEX IF NOT EXISTS network_contact_handle ON network_contacts(handle)',
+  // People or archetypes a member would like to meet.
+  `CREATE TABLE IF NOT EXISTS network_wishlist (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, target TEXT NOT NULL, handle TEXT NOT NULL DEFAULT '', org TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'other', why TEXT NOT NULL DEFAULT '', fulfilled INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 1, UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS network_wishlist_member ON network_wishlist(member_id, id)',
+  // Private double opt-in warm intro requests and offers between two members.
+  `CREATE TABLE IF NOT EXISTS intro_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, day TEXT NOT NULL, updated_day TEXT NOT NULL,
+    requester_id TEXT NOT NULL, connector_id TEXT NOT NULL, initiated_by TEXT NOT NULL,
+    contact_id INTEGER REFERENCES network_contacts(id) ON DELETE CASCADE,
+    wishlist_id INTEGER REFERENCES network_wishlist(id) ON DELETE CASCADE,
+    target_label TEXT NOT NULL, blurb TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+    response_note TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 1,
+    CHECK ((contact_id IS NULL) <> (wishlist_id IS NULL)),
+    CHECK (requester_id <> connector_id),
+    CHECK (initiated_by IN ('requester', 'connector')),
+    CHECK (status IN ('pending', 'accepted', 'declined', 'withdrawn')),
+    UNIQUE(requester_id, connector_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS intro_request_requester ON intro_requests(requester_id, id)',
+  'CREATE INDEX IF NOT EXISTS intro_request_connector ON intro_requests(connector_id, id)',
+  // Short, auto-expiring (14-day) asks and offers posted by members.
+  `CREATE TABLE IF NOT EXISTS member_asks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    day TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('feedback', 'intro', 'collaborator', 'offer', 'other')),
+    title TEXT NOT NULL, body TEXT NOT NULL, project_id INTEGER,
+    resolved INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS member_ask_owner ON member_asks(member_id, id)',
+  'CREATE INDEX IF NOT EXISTS member_ask_active ON member_asks(resolved, expires, id)',
+  // Discussions under asks and offers, kept separate from `comments` so live D1 constraints stay untouched.
+  `CREATE TABLE IF NOT EXISTS ask_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    username TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
+    ask_id INTEGER NOT NULL REFERENCES member_asks(id) ON DELETE CASCADE,
+    UNIQUE(member_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS ask_comment_ask ON ask_comments(ask_id, id)',
+  // Opt-in live "Now" status and current city for the Radar page (separate from intro location).
+  `CREATE TABLE IF NOT EXISTS member_status (
+    member_id TEXT PRIMARY KEY,
+    building TEXT NOT NULL DEFAULT '',
+    looking_for TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    city_key TEXT NOT NULL DEFAULT '',
+    open_to_meet INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1
+  )`,
+  'CREATE INDEX IF NOT EXISTS member_status_city ON member_status(city_key)',
+  // Opt-in upcoming trips for IRL cohort overlap matching.
+  `CREATE TABLE IF NOT EXISTS member_trips (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    city TEXT NOT NULL,
+    city_key TEXT NOT NULL,
+    start_day TEXT NOT NULL,
+    end_day TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS member_trip_owner ON member_trips(member_id, start_day)',
+  'CREATE INDEX IF NOT EXISTS member_trip_city ON member_trips(city_key, end_day)',
+  // The hash that names a member's Discord profile picture, kept when they sign in (member-avatars.js).
+  'CREATE TABLE IF NOT EXISTS member_avatars (member_id TEXT PRIMARY KEY, profile_key TEXT NOT NULL, avatar TEXT NOT NULL, updated TEXT NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS member_avatar_key ON member_avatars(profile_key)',
+  // Reports members send about posts, posts moderators have hidden, and what moderators did (moderation.js).
+  `CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, target_id TEXT NOT NULL, reporter_id TEXT NOT NULL,
+    reason TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'dismissed', 'actioned')),
+    UNIQUE(kind, target_id, reporter_id))`,
+  'CREATE INDEX IF NOT EXISTS report_status ON reports(status, created)',
+  `CREATE TABLE IF NOT EXISTS moderation_hides (
+    kind TEXT NOT NULL, target_id TEXT NOT NULL, hidden_by TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+    PRIMARY KEY (kind, target_id))`,
+  // Who follows whom, and the posts each member saved. Both are private to the member who made them.
+  'CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, followee_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (follower_id, followee_id), CHECK (follower_id <> followee_id))',
+  'CREATE INDEX IF NOT EXISTS follow_followee ON follows(followee_id)',
+  // Members named on a launch besides its author, once they accept; and notes vouching for a member.
+  "CREATE TABLE IF NOT EXISTS launch_coauthors (launch_id INTEGER NOT NULL REFERENCES member_launches(id) ON DELETE CASCADE, member_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'invited' CHECK (status IN ('invited', 'accepted')), created INTEGER NOT NULL, PRIMARY KEY (launch_id, member_id))",
+  'CREATE INDEX IF NOT EXISTS launch_coauthor_member ON launch_coauthors(member_id, status)',
+  'CREATE TABLE IF NOT EXISTS vouches (id INTEGER PRIMARY KEY AUTOINCREMENT, voucher_id TEXT NOT NULL, vouchee_id TEXT NOT NULL, body TEXT NOT NULL, day TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(voucher_id, vouchee_id), CHECK (voucher_id <> vouchee_id))',
+  'CREATE INDEX IF NOT EXISTS vouch_vouchee ON vouches(vouchee_id, created)',
+  'CREATE TABLE IF NOT EXISTS bookmarks (member_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member_id, kind, target_id))',
+  `CREATE TABLE IF NOT EXISTS moderation_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
+    target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text
 // blanked, so sending the same post again cannot bring it back. A page's layout is the order its
 // owner put its sections in.
 const addedColumns = {
+  additions: [['revision', 'INTEGER NOT NULL DEFAULT 1'], ['hide', "TEXT NOT NULL DEFAULT '[]'"]],
   catalog_messages: [['tag_review', 'TEXT']],
   profile_updates: [['revision', 'INTEGER NOT NULL DEFAULT 1'], ['deleted', 'INTEGER NOT NULL DEFAULT 0']],
   member_pages: [['layout', "TEXT NOT NULL DEFAULT ''"]],
 };
 
-// Creates whatever is missing. Safe to run on every start: nothing here changes or removes data.
+// Bump this version whenever the schema or a migration changes.
+export const SCHEMA_VERSION = '1';
 export async function ensureCatalog(db) {
-  for (const sql of catalogSchema) await db.prepare(sql).run();
+  try {
+    const row = await db.prepare("SELECT value FROM catalog_meta WHERE key = 'schema_version'").first();
+    if (Number(row?.value) >= Number(SCHEMA_VERSION)) return;
+  } catch (error) {
+    if (!/no such table/i.test(String(error))) throw error;
+  }
+  await db.prepare('CREATE TABLE IF NOT EXISTS catalog_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)').run();
+  if (db.batch) await db.batch(catalogSchema.map(sql => db.prepare(sql)));
+  else for (const sql of catalogSchema) await db.prepare(sql).run();
   for (const [table, columns] of Object.entries(addedColumns)) {
     const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
     const have = new Set((results || []).map((column) => column.name));
@@ -67,6 +180,17 @@ export async function ensureCatalog(db) {
       }
     }
   }
+  for (const field of ['contact', 'wishlist']) {
+    const column = field + '_id';
+    await db.prepare(`UPDATE intro_requests SET status = 'withdrawn', revision = revision + 1
+      WHERE status = 'pending' AND ${column} IS NOT NULL AND id NOT IN
+      (SELECT MIN(id) FROM intro_requests WHERE status = 'pending' GROUP BY requester_id, connector_id, ${column})`).run();
+    await db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS intro_pending_${field} ON intro_requests(requester_id, connector_id, ${column})
+      WHERE status = 'pending' AND ${column} IS NOT NULL`).run();
+  }
+  await db.prepare('DROP TABLE IF EXISTS notifications').run();
+  await db.prepare('DROP TABLE IF EXISTS notification_settings').run();
+  await db.prepare("INSERT OR REPLACE INTO catalog_meta VALUES ('schema_version', ?)").bind(SCHEMA_VERSION).run();
 }
 
 export function selectedBatches(base, messages) {
@@ -193,8 +317,10 @@ export async function saveChosenSubjects(db, memberId, input, current = []) {
   return { status: 200, subjects, revision: revision + 1 };
 }
 
-// A page set to "only me" keeps its updates from everyone but its owner.
-const SHOWN = "(member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility = 'private'))";
+// A page set to "only me" keeps its updates from everyone but its owner, and so does a moderator
+// hiding one update.
+const SHOWN = `(member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility = 'private')
+  AND ${notHidden('update', 'profile_updates.seq')}))`;
 
 // The posting dates of each member's updates, oldest first. `ownId` is the reader's own entry.
 export async function updateDates(db, memberIds, ownId = null) {
@@ -213,7 +339,8 @@ export async function updateDates(db, memberIds, ownId = null) {
 // One member's updates, oldest first, as their entry in the directory shows them.
 export async function updatesFor(db, memberId, own = false) {
   if (!db) return [];
-  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision, ${commentCount('update', 'profile_updates.seq')} AS commentCount FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
+  const { results } = await db.prepare(`SELECT seq AS id, day, body, revision, ${commentCount('update', 'profile_updates.seq')} AS commentCount,
+    ${hiddenFlag('update', 'profile_updates.seq')} AS hidden FROM profile_updates WHERE member_id = ? AND deleted = 0 AND ${SHOWN} ORDER BY seq`)
     .bind(memberId, own ? memberId : '').all();
-  return results.map(linkedUpdate);
+  return results.map(({ hidden, ...update }) => linkedUpdate({ ...update, ...(Number(hidden) ? { hidden: true } : {}) }));
 }

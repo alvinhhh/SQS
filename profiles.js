@@ -126,8 +126,9 @@ export async function changeProject(db, memberId, id, input, deleting) {
   if (deleting) {
     const removed = await db.prepare('DELETE FROM member_projects WHERE id = ? AND member_id = ? AND revision = ?').bind(projectId, memberId, input.revision).run();
     if (!changed(removed)) return conflict;
-    // Launches that were about it stay, as launches about nothing in particular.
+    // Launches and asks that were about it stay, without a project link.
     await db.prepare('UPDATE member_launches SET project_id = NULL WHERE member_id = ? AND project_id = ?').bind(memberId, projectId).run();
+    await db.prepare('UPDATE member_asks SET project_id = NULL WHERE member_id = ? AND project_id = ?').bind(memberId, projectId).run();
   } else {
     const project = cleanProject(input);
     if (project.problem) return { status: 400, message: project.problem };

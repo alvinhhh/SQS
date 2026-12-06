@@ -25,8 +25,91 @@ export function externalLink(text, address) {
   return link;
 }
 
-// A link to another page of this site.
+// A member's Discord profile picture, or their initials when they have none or it cannot load.
+// Only this site's own /avatar/ addresses are used. Decorative: the name always stands beside it.
+const AVATAR = /^\/avatar\/[0-9a-f]{64}\/(?:a_)?[0-9a-f]{32}$/;
+export function avatar(name, address, size = '') {
+  const holder = element('span', 'avatar' + (size ? ' ' + size : ''));
+  holder.setAttribute('aria-hidden', 'true');
+  const initials = String(name || '').trim().split(/\s+/).slice(0, 2).map((word) => [...word][0] || '').join('') || '?';
+  if (typeof address === 'string' && AVATAR.test(address)) {
+    const picture = element('img');
+    picture.alt = '';
+    picture.loading = 'lazy';
+    picture.decoding = 'async';
+    picture.addEventListener('error', () => { holder.textContent = initials; }, { once: true });
+    picture.src = address;
+    holder.append(picture);
+  } else {
+    holder.textContent = initials;
+  }
+  return holder;
+}
+
+// A role's flair beside a name, as on a forum: { flair, mod, staff } from a directory entry, or
+// { authorFlair, authorMod, authorStaff } from a byline. Academy staff without a role are shown as
+// "Academy team". Returns null for everyone else.
+export function flair(who) {
+  if (!who) return null;
+  const text = who.flair || who.authorFlair || ((who.staff || who.authorStaff) ? 'Academy team' : '');
+  if (!text) return null;
+  const kind = (who.staff || who.authorStaff) ? ' staff' : (who.mod || who.authorMod) ? ' mod' : '';
+  const tag = element('span', 'flair' + kind, String(text).slice(0, 40));
+  tag.title = kind === ' staff' ? 'Horowitz Andreessen Academy team' : kind === ' mod' ? 'Catalog moderator' : '';
+  return tag;
+}
+
+// The picture that goes before a byline's name.
+export const authorAvatar = (item, size = '') => avatar(item && item.author, item && item.authorAvatar, size);
+
+// ---------- reporting a post to the moderators ----------
+
+const REASON_LABELS = {
+  spam: 'Spam or self-promotion',
+  harassment: 'Harassment or bullying',
+  'personal-info': 'Shares someone’s personal information',
+  inappropriate: 'Not appropriate for SQS',
+  other: 'Something else',
+};
+
+// A small "Report" button that opens a reason and an optional note in place. `kind` and `id` name
+// the post as the server knows it (a page is named by its page key). Not for the reader's own posts.
+export function reportControl(kind, id) {
+  const wrap = element('span', 'report');
+  const form = element('form', 'report-form');
+  const open = button('Report', () => { open.hidden = true; form.hidden = false; reason.focus(); }, 'report-open');
+  const reason = element('select');
+  reason.required = true;
+  reason.setAttribute('aria-label', 'Why are you reporting this?');
+  reason.append(new Option('Why are you reporting this?', ''), ...Object.entries(REASON_LABELS).map(([value, label]) => new Option(label, value)));
+  const note = element('input');
+  note.type = 'text';
+  note.maxLength = 500;
+  note.placeholder = 'Anything a moderator should know (optional)';
+  note.setAttribute('aria-label', 'Note for the moderators');
+  const issue = issueLine();
+  const close = () => { form.hidden = true; open.hidden = false; showMessage(issue); open.focus(); };
+  form.append(reason, note, submitButton('Send report'), button('Cancel', close), issue);
+  form.hidden = true;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const done = await sending(form, issue, () => requestJSON('/api/me/reports', { method: 'POST', body: { kind, id, reason: reason.value, note: note.value } }),
+      () => wrap.isConnected);
+    if (done) wrap.replaceChildren(element('span', 'report-done', 'Reported. A moderator will look at it. Who sent it is not shown to them.'));
+  });
+  wrap.append(open, form);
+  return wrap;
+}
+
+// Shown to an author on their own post when a moderator has hidden it from everyone else.
+// `editable` says whether the author can still change it; comments, for one, can only be deleted.
+export const hiddenNotice = (editable = true) => element('p', 'hidden-notice', 'Hidden by a moderator. Only you can see this. '
+  + (editable ? 'You can edit or delete it, or ask a moderator about it.' : 'You can delete it, or ask a moderator about it.'));
+
+// A link to another page of this site. Falls back to plain text if the path is not an internal route.
+const SAFE_INTERNAL_PATH = /^\/(?!\/)[A-Za-z0-9/_#-]*$/;
 export function pageLink(text, path, className = '') {
+  if (typeof path !== 'string' || !SAFE_INTERNAL_PATH.test(path)) return element('span', className, text);
   const link = element('a', className, text);
   link.href = path;
   return link;
@@ -42,8 +125,10 @@ export function setBusy(form, busy) {
   form.setAttribute('aria-busy', String(busy));
 }
 
-// The pages someone can be taken back to after signing in again: a member's page, or launches.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/;
+// The pages someone can be taken back to after signing in again: a member's page, launches, The
+// Sidequest Times, Local, asks, networking, the feed or the organizer view. login.html and the
+// directory check the same list; test/nav.test.mjs keeps the three in step.
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -110,6 +195,22 @@ export async function sending(form, issue, work, current = () => true) {
   }
 }
 
+// After a save has gone through, redraw from the server. `refresh` resolves false when it could
+// not. The save still stands, so the form is never left locked: it is released, the success is
+// still said, and a Retry runs the refresh again.
+export async function afterSave(form, issue, refresh, saved = 'Saved.') {
+  const fresh = await refresh();
+  if (fresh !== false || !form.isConnected) return true;
+  setBusy(form, false);
+  showMessage(issue, saved + ' The page could not refresh, so this may be out of date. ');
+  const retry = button('Retry', async () => {
+    retry.disabled = true;
+    await afterSave(form, issue, refresh, saved);
+  }, 'retry');
+  issue.append(retry);
+  return false;
+}
+
 // Asks before deleting, in place of the controls that were pressed.
 export function confirming(actions, question, label, work, restore, current) {
   const box = element('div');
@@ -135,7 +236,11 @@ export function updateItem(update, place, at) {
   function show() {
     const line = element('p', 'update');
     line.append(element('em', '', 'update #' + number + ' (' + update.day + ')'), ' - ', linkedText(update));
-    item.replaceChildren(line, commentThread(at.path.endsWith('/launch-updates') ? 'launch-update' : 'update', update));
+    const kind = at.path.endsWith('/launch-updates') ? 'launch-update' : 'update';
+    item.replaceChildren(line);
+    if (update.hidden) item.append(hiddenNotice());
+    if (!at.canEdit) item.append(reportControl(kind, update.id));
+    item.append(commentThread(kind, update));
     if (!at.canEdit) return;
     const actions = element('div', 'actions');
     actions.append(button('Edit', edit), button('Delete', () => confirming(actions, 'Delete this update? Later updates are renumbered.', 'Delete update', async () => {
@@ -204,6 +309,7 @@ export function wireChrome(theme, logout, notice) {
   });
   systemDark.addEventListener('change', labelTheme);
   labelTheme();
+  mountNav(theme);
 
   logout.addEventListener('click', async () => {
     logout.disabled = true;
@@ -216,6 +322,166 @@ export function wireChrome(theme, logout, notice) {
       logout.disabled = false;
     }
   });
+}
+
+// ---------- the site navigation, the same on every page ----------
+//
+// Five places, in one calm list: Directory, Feed, Launches, Asks, Networking. Each has its sub-views
+// (Local under Directory, The Sidequest Times under Launches), which light up their parent here and
+// have their own switcher in the masthead. Below a thin rule: the reader's own page, the organizer
+// view for moderators and Academy staff, and whatever the page itself put in the nav (the theme
+// button, "Write a launch" and the like), kept with their listeners. Above the list, a search box
+// for the whole catalog, except on the Feed, which has its own. Links that depend on who is signed
+// in stay hidden until /api/me/nav answers.
+export const PRIMARY_LINKS = [
+  ['/', 'Directory', ['/', '/local', '/radar']],
+  ['/feed', 'Feed', ['/feed', '/home']],
+  ['/launches', 'Launches', ['/launches', '/times', '/sunday']],
+  ['/asks', 'Asks', ['/asks']],
+  ['/network', 'Networking', ['/network']],
+];
+const FEED_PATHS = ['/feed', '/home'];
+const MY_PAGE = /^\/profile#[0-9a-f]{64}$/;
+
+// Which of the five a path belongs to, by the href of its link; null for pages outside them.
+export function sectionOf(path) {
+  const hit = PRIMARY_LINKS.find(([, , paths]) => paths.includes(path));
+  return hit ? hit[0] : null;
+}
+
+// Hand off a search from the nav to the Feed via tab-scoped sessionStorage so the words never
+// appear in an address or browser history.
+export const SEARCH_HANDOFF_KEY = 'sqs-search';
+export function handoffSearch(words) {
+  const clean = String(words || '').trim().slice(0, 80);
+  if (!clean) return '/feed';
+  try { sessionStorage.setItem(SEARCH_HANDOFF_KEY, clean); } catch { /* Feed still opens focused. */ }
+  return '/feed';
+}
+
+const typingInto = (target) => target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')));
+
+export async function mountNav(theme, { linkClass = '' } = {}) {
+  const nav = theme && theme.parentElement;
+  if (!nav || nav.dataset.mounted) return;
+  nav.dataset.mounted = '1';
+  nav.classList.add('site-nav');
+  if (nav.tagName !== 'NAV') nav.setAttribute('role', 'navigation');
+  nav.setAttribute('aria-label', 'Tools');
+  // "All launches" was the launches page's own link to itself; the masthead switcher has it now.
+  const kept = [...nav.children].filter((node) => node.id && node.id !== 'all');
+  const byId = new Map(kept.map((node) => [node.id, node]));
+  const placed = new Set();
+  const take = (id) => { const node = byId.get(id); if (node) placed.add(node); return node; };
+  const path = location.pathname;
+  const link = (href, text, id = '') => {
+    const node = element('a', linkClass, text);
+    if (id) node.id = id;
+    if (href) node.href = href;
+    return node;
+  };
+
+  // Row 1: five primary destinations, mounted horizontally across the top of the right column.
+  const primary = element('div', 'nav-primary');
+  const section = sectionOf(path);
+  for (const [href, text] of PRIMARY_LINKS) {
+    const node = link(href, text);
+    if (href === section) node.setAttribute('aria-current', 'page');
+    primary.append(node);
+  }
+
+  // Left column: compact personal and page utility links, keeping the sidebar short like main.
+  const meta = element('div', 'nav-meta');
+  // The directory has its own "Edit my profile" link, which goes to the same page.
+  const editProfile = take('edit-profile');
+  let mine = take('my-page') || null;
+  if (!mine && !editProfile) mine = link('', 'My page', 'my-page');
+  if (mine) {
+    // Never a stand-in address: the link stays hidden, with no href, until the real one is known.
+    mine.hidden = true;
+    mine.removeAttribute('href');
+    meta.append(mine);
+  }
+  if (editProfile) meta.append(editProfile);
+  let organizer = take('organizer-link');
+  if (!organizer) {
+    organizer = link('/organizer', 'Organizer', 'organizer-link');
+    organizer.hidden = true;
+  }
+  if (path === '/organizer') organizer.setAttribute('aria-current', 'page');
+  meta.append(organizer);
+  // Everything else the page put there (the theme button, page tools) keeps its order, after.
+  meta.append(...kept.filter((node) => !placed.has(node)));
+
+  const bar = element('div', 'nav-bar');
+  if (!FEED_PATHS.includes(path)) {
+    const form = element('form', 'nav-search');
+    form.setAttribute('role', 'search');
+    const input = element('input');
+    input.type = 'search';
+    input.id = 'nav-q';
+    input.name = 'q';
+    input.maxLength = 80;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = 'Search';
+    input.setAttribute('aria-label', 'Search the whole catalog');
+    input.setAttribute('aria-keyshortcuts', '/');
+    const hint = element('kbd', 'nav-key', '/');
+    hint.setAttribute('aria-hidden', 'true');
+    form.append(input, hint);
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const words = input.value.trim();
+      if (words) location.assign(handoffSearch(words));
+    });
+    bar.append(form);
+    // "/" anywhere outside a field. On the window, so a page's own "/" (the directory's search,
+    // Local's) is handled first and wins.
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (typingInto(event.target)) return;
+      event.preventDefault();
+      input.focus();
+    });
+  }
+
+  const topnav = element('nav', 'topnav');
+  topnav.setAttribute('aria-label', 'Site');
+  const panel = element('div', 'nav-panel');
+  panel.id = 'nav-panel';
+  panel.append(primary);
+  // On a narrow screen the five links fold behind one button, beside the search box.
+  const menu = button('Menu', () => {
+    const open = !topnav.classList.contains('open');
+    topnav.classList.toggle('open', open);
+    menu.setAttribute('aria-expanded', String(open));
+  }, 'nav-menu');
+  menu.setAttribute('aria-expanded', 'false');
+  menu.setAttribute('aria-controls', panel.id);
+  bar.append(menu);
+  topnav.append(bar, panel);
+
+  nav.replaceChildren(meta);
+  const headerMain = nav.closest('header.top')?.querySelector(':scope > .main');
+  if (headerMain) headerMain.prepend(topnav);
+  else nav.prepend(topnav);
+
+  try {
+    const response = await fetch('/api/me/nav', { headers: { 'X-Catalog-Page': '1' }, credentials: 'same-origin' });
+    if (!response.ok) return;
+    const view = await response.json();
+    if (mine && typeof view.myPage === 'string' && MY_PAGE.test(view.myPage)) {
+      // The real address first, then the link: it is never shown pointing anywhere else.
+      mine.href = view.myPage;
+      if (path + location.hash === view.myPage) mine.setAttribute('aria-current', 'page');
+      mine.hidden = false;
+    }
+    if (view.organizer) {
+      organizer.textContent = 'Organizer' + (view.openReports ? ' (' + view.openReports + (view.openReports === 1 ? ' report)' : ' reports)') : '');
+      organizer.hidden = false;
+    }
+  } catch { /* The rest of the page works without these links. */ }
 }
 
 // The text of an update, with the web addresses the server found in it made into links.
@@ -363,7 +629,7 @@ export function commentThread(kind, parent, expanded = false) {
   input.required = true;
   input.maxLength = 1000;
   input.rows = 2;
-  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : 'Comment on update');
+  input.setAttribute('aria-label', kind === 'launch' ? 'Comment on launch' : kind === 'ask' ? 'Comment on post' : 'Comment on update');
   const post = submitButton('Post');
   const cancel = button('Cancel', () => closeEditor(true));
   form.append(input, post, cancel);
@@ -402,8 +668,12 @@ export function commentThread(kind, parent, expanded = false) {
     const by = element('div', 'byline');
     const time = element('time', '', commentTime.format(comment.created));
     time.dateTime = new Date(comment.created).toISOString();
-    by.append(element('strong', '', '@' + comment.username), time);
+    by.append(avatar(comment.username, comment.authorAvatar), element('strong', '', '@' + comment.username));
+    const role = flair(comment);
+    if (role) by.append(role);
+    by.append(time);
     if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
+    if (!comment.mine) by.append(reportControl(kind === 'ask' ? 'ask-comment' : 'comment', comment.id));
     if (comment.canDelete) {
       by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
         if (busy) return;

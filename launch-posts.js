@@ -7,6 +7,7 @@
 // a tree of plain data, never sent to a browser as HTML.
 
 import { commentCount } from './comments.js';
+import { hiddenFlag, notHidden } from './moderation.js';
 import { linkedUpdate } from './profiles.js';
 import { MAX_README, README_VERSION, renderReadme } from './readme.js';
 
@@ -32,16 +33,21 @@ const treeOf = (body) => renderReadme(body, { videos: true }).tree;
 const select = (more = '') => `SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline, l.revision,${more} l.project_id AS projectId, p.title AS project,
   ${commentCount('launch', 'l.id')} AS commentCount,
   (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes,
-  EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted
+  EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted,
+  ${hiddenFlag('launch', 'l.id')} AS hidden
   FROM member_launches l LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id`;
 const SELECTED = select();
-const SHOWN = `(l.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private'))
+// A launch a moderator hid is kept from everyone but its author, like a page set to "only me".
+const SHOWN = `(l.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private')
+    AND ${notHidden('launch', 'l.id')}))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = l.member_id)`;
 
 // What a list shows of a launch: everything but its body.
 function readLine(row) {
-  const { projectId, project, revision, votes, voted, ...line } = row;
-  return { ...line, revision: Number(revision), votes: Number(votes), voted: Boolean(Number(voted)), ...(project ? { projectId, project } : {}) };
+  const { projectId, project, revision, votes, voted, hidden, ...line } = row;
+  return { ...line, revision: Number(revision), votes: Number(votes), voted: Boolean(Number(voted)), ...(project ? { projectId, project } : {}),
+    // Only its author can be sent a hidden launch, so only they are told.
+    ...(Number(hidden) ? { hidden: true } : {}) };
 }
 
 // The same lines, each with the dates of its updates, oldest first.
@@ -56,7 +62,18 @@ async function withUpdateDays(db, lines) {
 
 // One member's launches, newest first.
 export async function launchesBy(db, memberId, readerId) {
-  const { results } = await db.prepare(`${SELECTED} WHERE l.member_id = ? ORDER BY l.id DESC`).bind(readerId || '', memberId).all();
+  const { results } = await db.prepare(`${SELECTED} WHERE l.member_id = ? AND (l.member_id = ? OR ${notHidden('launch', 'l.id')}) ORDER BY l.id DESC`)
+    .bind(readerId || '', memberId, readerId || '').all();
+  return withUpdateDays(db, results.map(readLine));
+}
+
+// Specific launches by ID (e.g. co-authored launches on a profile) in one batched query.
+export async function launchesByIds(db, ids, readerId) {
+  const wanted = [...new Set(ids.map(Number).filter((id) => wholeNumber(id, 1)))];
+  if (!wanted.length) return [];
+  const reader = readerId || '';
+  const { results } = await db.prepare(`${SELECTED} WHERE l.id IN (SELECT value FROM json_each(?)) AND ${SHOWN} ORDER BY l.id DESC`)
+    .bind(reader, JSON.stringify(wanted), reader).all();
   return withUpdateDays(db, results.map(readLine));
 }
 
@@ -75,12 +92,13 @@ export async function launchFeed(db, readerId, { sort = 'new', next = null, q = 
   const values = [reader, reader];
   const words = String(q || '').trim().slice(0, MAX_SEARCH);
   if (words) {
-    // The words as typed, wherever they fall: % and _ mean themselves.
-    const like = '%' + words.replace(/[\\%_]/g, '\\$&') + '%';
+    // Literal case-insensitive substring matching avoids D1's 50-byte LIKE pattern limit
+    // and keeps % and _ literal.
+    const needle = words.toLowerCase();
     const byName = authors.slice(0, 40);
-    where.push(`(l.title LIKE ? ESCAPE '\\' OR l.tagline LIKE ? ESCAPE '\\' OR l.body LIKE ? ESCAPE '\\' OR p.title LIKE ? ESCAPE '\\'`
+    where.push(`(instr(lower(l.title), ?) > 0 OR instr(lower(l.tagline), ?) > 0 OR instr(lower(l.body), ?) > 0 OR instr(lower(COALESCE(p.title, '')), ?) > 0`
       + (byName.length ? ` OR l.member_id IN (${byName.map(() => '?').join(',')})` : '') + ')');
-    values.push(like, like, like, like, ...byName);
+    values.push(needle, needle, needle, needle, ...byName);
   }
   if (!top && from !== null) { where.push('l.id < ?'); values.push(from); }
   if (top) values.push(from || 0);
@@ -108,7 +126,7 @@ export async function launchFor(db, id, readerId) {
     try { tree = JSON.parse(stored); } catch { /* rebuilt below */ }
   }
   if (!Array.isArray(tree)) tree = treeOf(body);
-  return { ...readLine(line), body, tree, links, updates: await launchUpdates(db, launchId) };
+  return { ...readLine(line), body, tree, links, updates: await launchUpdates(db, launchId, readerId) };
 }
 
 // { title, tagline, body, projectId } checked, or { problem } saying why not.
@@ -152,9 +170,14 @@ export async function changeLaunch(db, memberId, id, input, deleting) {
   if (deleting) {
     const removed = await db.prepare('DELETE FROM member_launches WHERE id = ? AND member_id = ? AND revision = ?').bind(launchId, memberId, input.revision).run();
     if (!changed(removed)) return conflict;
-    // Its updates and its upvotes go with it.
-    await db.prepare('DELETE FROM launch_updates WHERE launch_id = ?').bind(launchId).run();
-    await db.prepare('DELETE FROM launch_votes WHERE launch_id = ?').bind(launchId).run();
+    // Its updates, upvotes and co-authors go with it.
+    const cleanups = [
+      db.prepare('DELETE FROM launch_updates WHERE launch_id = ?').bind(launchId),
+      db.prepare('DELETE FROM launch_votes WHERE launch_id = ?').bind(launchId),
+      db.prepare('DELETE FROM launch_coauthors WHERE launch_id = ?').bind(launchId),
+    ];
+    if (db.batch) await db.batch(cleanups);
+    else for (const stmt of cleanups) await stmt.run();
     return { status: 200, ok: true };
   }
   const launch = await cleanLaunch(db, memberId, input);
@@ -196,9 +219,12 @@ export async function voteOnLaunch(db, memberId, id, input) {
 // Short dated notes its author adds below it, in the way updates are added to an introduction:
 // plain text with links, numbered oldest first by whoever shows them.
 
-export async function launchUpdates(db, launchId) {
-  const { results } = await db.prepare(`SELECT id, day, body, revision, ${commentCount('launch-update', 'launch_updates.id')} AS commentCount FROM launch_updates WHERE launch_id = ? ORDER BY id`).bind(launchId).all();
-  return results.map(({ revision, ...update }) => linkedUpdate({ ...update, revision: Number(revision) }));
+// An update a moderator hid is left out for everyone but its author (`readerId`).
+export async function launchUpdates(db, launchId, readerId = null) {
+  const { results } = await db.prepare(`SELECT id, day, body, revision, ${commentCount('launch-update', 'launch_updates.id')} AS commentCount,
+    ${hiddenFlag('launch-update', 'launch_updates.id')} AS hidden FROM launch_updates
+    WHERE launch_id = ? AND (member_id = ? OR ${notHidden('launch-update', 'launch_updates.id')}) ORDER BY id`).bind(launchId, readerId || '').all();
+  return results.map(({ revision, hidden, ...update }) => linkedUpdate({ ...update, revision: Number(revision), ...(Number(hidden) ? { hidden: true } : {}) }));
 }
 
 const updateText = (input) => (typeof input.text === 'string' ? input.text.replace(/\r\n?/g, '\n').trim() : '');
@@ -219,7 +245,7 @@ export async function postLaunchUpdate(db, memberId, id, input) {
   const saved = await db.prepare('SELECT launch_id AS launchId, body FROM launch_updates WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `A launch can have up to ${MAX_LAUNCH_UPDATES} updates.` };
   if (saved.launchId !== launchId || saved.body !== body) return { status: 409, message: 'An earlier version was posted. Reload to see it.' };
-  return { status: 200, updates: await launchUpdates(db, launchId) };
+  return { status: 200, updates: await launchUpdates(db, launchId, memberId) };
 }
 
 export async function changeLaunchUpdate(db, memberId, id, input, deleting) {
@@ -235,5 +261,5 @@ export async function changeLaunchUpdate(db, memberId, id, input, deleting) {
     : await db.prepare(`UPDATE launch_updates SET body = ?, revision = revision + 1 WHERE id = ? AND member_id = ? AND revision = ? AND ${NOT_OMITTED}`)
       .bind(body, updateId, memberId, input.revision, memberId).run();
   if (!changed(result)) return conflict;
-  return { status: 200, updates: await launchUpdates(db, found.launchId) };
+  return { status: 200, updates: await launchUpdates(db, found.launchId, memberId) };
 }

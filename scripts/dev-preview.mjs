@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.js';
 import { ensureCatalog } from '../catalog-storage.js';
+import { normalizeCityKey } from '../radar.js';
 import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
 import { d1Adapter } from './sqlite-adapter.mjs';
@@ -148,14 +149,214 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 4').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (4)').run();
 }
 
+// Warm-intro network: sample contacts (including shared connectors), wishlists, and an intro request.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 5').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const contact = sqlite.prepare(
+    'INSERT OR IGNORE INTO network_contacts (member_id, request_id, day, name, handle, org, role, category, warmth, url, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  contact.run(second.id, 'preview-net-1', '12/1/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'Seed Partner', 'investor', 'close', 'https://northstar.example/', 'Advised my robotics club and backs technical student founders in AI + hardware.');
+  contact.run(fourth.id, 'preview-net-2', '12/2/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'Seed Partner', 'investor', 'warm', 'https://northstar.example/', 'Met at a hardware demo night; super responsive to crisp prototypes.');
+  contact.run(third.id, 'preview-net-3', '12/2/26', 'Kenji Sato', 'kenjisato', 'Anthropic', 'Research Scientist', 'researcher', 'close', 'https://research.example/', 'Worked on mech interp tooling together last summer. Loves clean visualizers.');
+  contact.run(first.id, 'preview-net-4', '12/3/26', 'Devon Brooks', 'devonb', 'Foundry Labs', 'Co-founder & CTO', 'founder', 'warm', '', 'Built embedded Rust firmware from scratch; happy to jam with folks doing robotics.');
+  contact.run(fourth.id, 'preview-net-5', '12/3/26', 'Nadia Patel', 'nadiapatel', 'Orbital Optics', 'Lead Mechanical Engineer', 'engineer', 'close', '', 'Former mentor on precision mounts and stepper drive control.');
+
+  const wish = sqlite.prepare(
+    'INSERT OR IGNORE INTO network_wishlist (member_id, request_id, day, target, handle, org, category, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  wish.run(first.id, 'preview-wish-1', '12/2/26', 'Interpretability researcher', 'kenjisato', 'Anthropic', 'researcher', 'Want candid feedback on my Feature Tracer diagrams before demo day.');
+  wish.run(second.id, 'preview-wish-2', '12/3/26', 'Stepper motor / precision mount engineer', '', 'Orbital Optics', 'engineer', 'Trying to cut tracking backlash on the $300 astrophotography rig.');
+  wish.run(third.id, 'preview-wish-3', '12/4/26', 'Elena Vance', 'elenavance', 'Northstar Ventures', 'investor', 'Exploring summer grants and early feedback for our developer tools sidequest.');
+
+  const elenaId = sqlite.prepare('SELECT id FROM network_contacts WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-net-1')?.id;
+  const devonId = sqlite.prepare('SELECT id FROM network_contacts WHERE member_id = ? AND request_id = ?').get(first.id, 'preview-net-4')?.id;
+  const intro = sqlite.prepare(
+    'INSERT OR IGNORE INTO intro_requests (request_id, day, updated_day, requester_id, connector_id, initiated_by, contact_id, wishlist_id, target_label, blurb, status, response_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  if (devonId) {
+    intro.run('preview-intro-1', '12/4/26', '12/4/26', fourth.id, first.id, 'requester', devonId, null,
+      'Devon Brooks @devonb — Co-founder & CTO @ Foundry Labs',
+      'Hey! I am moving Walker Mk IV onto embedded Rust and would love 15 minutes with Devon on real-time motor loops. Happy to send a 2-sentence forwardable blurb + demo video.',
+      'pending', '');
+  }
+  if (elenaId) {
+    intro.run('preview-intro-2', '12/3/26', '12/4/26', first.id, second.id, 'requester', elenaId, null,
+      'Elena Vance @elenavance — Seed Partner @ Northstar Ventures',
+      'Would love to share Feature Tracer with Elena — we have 400 students using the interactive walkthrough and would appreciate her take on developer education tools.',
+      'accepted', 'Happy to intro! DM me your email on Discord and I will send the double opt-in note tonight.');
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (5)').run();
+}
+
+// And later still: sample asks & offers with a couple of replies and one resolved post.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 6').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const projectId = (member, requestId) => sqlite.prepare('SELECT id FROM member_projects WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id ?? null;
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const insertAsk = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_asks (member_id, request_id, day, created, expires, kind, title, body, project_id, resolved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertAsk.run(
+    first.id, 'preview-ask-feedback', '12/4/26', now - 2 * dayMs, now + 12 * dayMs, 'feedback',
+    'Roast the onboarding flow on Feature Tracer',
+    'I rewrote the first two interactive steps so you do not need to read the paper first. Looking for 2–3 people to click through and tell me the exact spot where it stops making sense.\n\nDemo: https://github.com/',
+    projectId(first.id, 'preview-guide'), 0
+  );
+  insertAsk.run(
+    second.id, 'preview-ask-collab', '12/3/26', now - 3 * dayMs, now + 11 * dayMs, 'collaborator',
+    'Looking for someone who knows stepper drivers for a $35 star tracker',
+    'The printed mount works, but the stepper hums at low speeds and blurs exposures past 45 seconds. Would love to pair for an hour with anyone who has tuned TMC2209 microstepping.',
+    projectId(second.id, 'preview-sky'), 0
+  );
+  insertAsk.run(
+    third.id, 'preview-ask-offer', '12/5/26', now - dayMs, now + 13 * dayMs, 'offer',
+    'Happy to review cold emails, demo scripts, or 60-second pitch videos',
+    'I have spent the last year editing launch videos and founder decks. Drop a link in the thread or DM me and I will leave concrete notes within a day.',
+    null, 0
+  );
+  insertAsk.run(
+    fourth.id, 'preview-ask-intro', '12/5/26', now - dayMs, now + 13 * dayMs, 'intro',
+    'Intro to anyone building small quadrupeds or legged robotics in Rust',
+    'Walker Mk IV takes six steps now, and I want to compare notes on actuator backlash and cheap IMUs with someone who has shipped hardware.',
+    null, 0
+  );
+  insertAsk.run(
+    first.id, 'preview-ask-resolved', '11/28/26', now - 7 * dayMs, now + 7 * dayMs, 'other',
+    'Found a venue for Sunday study session — thanks everyone',
+    'We booked a quiet room near the library. Marking this closed so it stays out of the active board.',
+    projectId(first.id, 'preview-group'), 1
+  );
+  const feedbackAskId = sqlite.prepare('SELECT id FROM member_asks WHERE member_id = ? AND request_id = ?').get(first.id, 'preview-ask-feedback')?.id;
+  if (feedbackAskId) {
+    sqlite.prepare('INSERT OR IGNORE INTO ask_comments (ask_id, member_id, request_id, username, body, created) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(feedbackAskId, second.id, 'preview-ask-comment-1', second.discord, 'Tried step 1 — the color scale makes total sense, though I missed the reset button at first.', now - dayMs);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (6)').run();
+}
+
+// And later still: sample live "Now" statuses, current cities, and overlapping upcoming trips.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 7').get()) {
+  const [third, fourth, fifth] = [directory.students[2], directory.students[3], directory.students[4]];
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const isoDay = (offsetDays) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date(now + offsetDays * dayMs));
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day}`;
+  };
+  const insertStatus = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_status (member_id, building, looking_for, city, city_key, open_to_meet, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertStatus.run(
+    first.id,
+    'Interactive layer-by-layer diagrams for Feature Tracer',
+    'Beta testers who have never read an interpretability paper',
+    'San Francisco, CA', normalizeCityKey('San Francisco, CA'), 1, now - dayMs
+  );
+  insertStatus.run(
+    second.id,
+    '3D-printed $35 star tracker mount v2',
+    'Anyone who knows TMC2209 stepper tuning or dark-sky spots',
+    'Toronto, ON', normalizeCityKey('Toronto, ON'), 1, now - 2 * dayMs
+  );
+  insertStatus.run(
+    third.id,
+    'Short launch video essays for student hardware projects',
+    'Founders shipping a demo this month who want 60-second feedback',
+    'NYC', normalizeCityKey('NYC'), 1, now - 3 * dayMs
+  );
+  insertStatus.run(
+    fourth.id,
+    'Walker Mk IV gait controller in embedded Rust',
+    'Mechanical engineers who have built cheap planetary actuators',
+    'SF', normalizeCityKey('SF'), 1, now - 6 * 60 * 60 * 1000
+  );
+  if (fifth) {
+    insertStatus.run(
+      fifth.id,
+      'Local-first notes graph for research papers',
+      'Collaborators interested in keyboard-first UI',
+      'New York, NY', normalizeCityKey('New York, NY'), 0, now - 4 * dayMs
+    );
+  }
+  const insertTrip = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_trips (member_id, request_id, city, city_key, start_day, end_day, note) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertTrip.run(first.id, 'preview-trip-first-nyc', 'New York, NY', normalizeCityKey('New York, NY'), isoDay(5), isoDay(10), 'Visiting campus & open for coffee in Manhattan');
+  insertTrip.run(second.id, 'preview-trip-second-sf', 'SF', normalizeCityKey('SF'), isoDay(3), isoDay(8), 'In town for a hardware hackathon — happy to meet up');
+  insertTrip.run(third.id, 'preview-trip-third-sf', 'San Francisco, CA', normalizeCityKey('San Francisco, CA'), isoDay(4), isoDay(9), 'Filming cohort demos around Mission & Hayes Valley');
+  insertTrip.run(fourth.id, 'preview-trip-fourth-nyc', 'NYC', normalizeCityKey('NYC'), isoDay(7), isoDay(12), 'Demoing the walker robot at a robotics meetup');
+  sqlite.prepare('INSERT INTO preview_seed VALUES (7)').run();
+}
+
+// Two fictional reports on another member's launch, so the moderator (the first member) has a queue.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 8').get()) {
+  const sky = sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-launch-sky')?.id;
+  if (sky) {
+    const report = sqlite.prepare("INSERT OR IGNORE INTO reports (kind, target_id, reporter_id, reason, note, created, status) VALUES ('launch', ?, ?, ?, ?, ?, 'open')");
+    report.run(String(sky), directory.students[4].id, 'spam', 'Looks like an ad.', Date.now() - 3600000);
+    report.run(String(sky), directory.students[5].id, 'other', '', Date.now() - 600000);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (8)').run();
+}
+
+// Follows and saved posts: the first member follows two others and has saved one launch, and two
+// members follow the first, so the Following feed and the follower count have something to show.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 10').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const follow = sqlite.prepare('INSERT OR IGNORE INTO follows (follower_id, followee_id, created) VALUES (?, ?, ?)');
+  follow.run(first.id, second.id, now - 50 * hour);
+  follow.run(first.id, fourth.id, now - 40 * hour);
+  follow.run(second.id, first.id, now - 30 * hour);
+  follow.run(third.id, first.id, now - 3 * hour);
+  const sky = sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(second.id, 'preview-launch-sky')?.id;
+  if (sky) {
+    sqlite.prepare('INSERT OR IGNORE INTO bookmarks (member_id, kind, target_id, created) VALUES (?, ?, ?, ?)').run(first.id, 'launch', String(sky), now - 20 * hour);
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (10)').run();
+}
+
+// Co-authors and vouches: the walker launch names the first member (accepted), the sky launch has
+// invited the first member (waiting), and two members vouch for the first.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 11').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const launchId = (member, request) => sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(member, request)?.id;
+  const walker = launchId(fourth.id, 'preview-launch-walker'), sky = launchId(second.id, 'preview-launch-sky');
+  const coauthor = sqlite.prepare('INSERT OR IGNORE INTO launch_coauthors (launch_id, member_id, status, created) VALUES (?, ?, ?, ?)');
+  if (walker) coauthor.run(walker, first.id, 'accepted', now - 30 * hour);
+  if (sky) coauthor.run(sky, first.id, 'invited', now - 2 * hour);
+  const vouch = sqlite.prepare('INSERT OR IGNORE INTO vouches (voucher_id, vouchee_id, body, day, created, updated) VALUES (?, ?, ?, ?, ?, ?)');
+  vouch.run(second.id, first.id, 'Explained sparse autoencoders to me in ten minutes with a whiteboard and zero jargon. Patient, precise, and ships demos people actually use.', '12/2/26', now - 90 * hour, now - 90 * hour);
+  vouch.run(fourth.id, first.id, 'Debugged my walker’s IMU drift over a weekend call. Asks the right questions before touching code.', '12/4/26', now - 40 * hour, now - 40 * hour);
+  sqlite.prepare('INSERT INTO preview_seed VALUES (11)').run();
+}
+
+// Runs the scheduled upkeep once, as the hourly cron would.
+async function runUpkeep() {
+  const jobs = [];
+  await worker.scheduled({ scheduledTime: Date.now(), cron: '0 * * * *' }, env, { waitUntil(promise) { jobs.push(promise); } });
+  await Promise.all(jobs);
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
   DISCORD_GUILD_ID: 'local-preview', SESSION_SECRET: secret, DB: db,
+  // Fictional members stand in for configured roles in roles.js: one moderator and two Academy staff.
+  PREVIEW_ROLES: {
+    [directory.students[0].id]: { flair: 'Contributor', group: 'mod' },
+    [directory.students[2].id]: { flair: 'Guide', group: 'staff' },
+    [directory.students[3].id]: { flair: 'CEO, The Academy', group: 'staff' },
+  },
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/home.html', '/home.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -177,12 +378,16 @@ const server = createServer(async (incoming, outgoing) => {
       return;
     }
     const url = new URL(incoming.url, origin);
+    if (url.pathname === '/__preview/upkeep' && incoming.method === 'GET') {
+      await runUpkeep();
+      outgoing.writeHead(302, { Location: '/local' }).end(); return;
+    }
     const previewIndex = /^\/__preview\/as\/(\d+)$/.exec(url.pathname);
     if (previewIndex) {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|(?:feed|home)(?:#(?:following|saved))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

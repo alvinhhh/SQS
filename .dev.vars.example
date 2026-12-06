@@ -7,3 +7,6 @@ SESSION_SECRET=
 # For the account-installed Save to catalog command.
 DISCORD_PUBLIC_KEY=
 CATALOG_IMPORTER_ID=
+
+# Discord user IDs mapped to flair and group (mod or staff).
+CATALOG_ROLES=

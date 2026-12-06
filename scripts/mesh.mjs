@@ -21,6 +21,7 @@ import { acquireMaintenanceLock, maintenanceQuery, readChosenSubjects, readOmiss
 import { withoutOmissions } from '../omissions.js';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
+import { rolesFor } from '../roles.js';
 import { matchScore } from './match-score.mjs';
 
 const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
@@ -135,6 +136,7 @@ const messages = realDirectory ? maintenanceQuery('--remote', `SELECT m.*, a.hid
   LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`) : [];
 const roster = withChosenSubjects(includeMessages(directory, messages), chosen);
 const optOut = new Set(directory.optOut || []);
+const roles = rolesFor(process.env);
 const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 
 let cache = {};
@@ -263,7 +265,7 @@ saveCache();
 // How much "me" is likely to want to meet "other". The saved answer calls the smaller id "first".
 function pull(me, other) {
   const key = me.id < other.id ? pairKey(me, other) : pairKey(other, me);
-  return matchScore(me, other, cache[key]);
+  return matchScore(me, other, cache[key], roles);
 }
 
 const bulk = new Map(directory.students.map(person => [person.id, person]));
