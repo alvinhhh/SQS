@@ -365,7 +365,7 @@ const typingInto = (target) => target instanceof HTMLElement && (target.isConten
 
 export async function mountNav(theme, { linkClass = '' } = {}) {
   const nav = theme && theme.parentElement;
-  if (!nav || nav.dataset.mounted) return;
+  if (!nav || nav.dataset.mounted || theme.closest('[data-mounted="1"]') || document.querySelector('nav.topnav')) return;
   nav.dataset.mounted = '1';
   nav.classList.add('site-nav');
   if (nav.tagName !== 'NAV') nav.setAttribute('role', 'navigation');
