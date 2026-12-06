@@ -12,6 +12,7 @@ import { profileKey } from '../profile-identity.js';
 import { createPlaybook, markHelpful } from '../playbooks.js';
 import { changeBounty, createBounty, offerOnBounty } from '../bounties.js';
 import { cosignGuest, nominateGuest, saveGuestSharing } from '../guests.js';
+import { createOpening, createReachout, setInterest } from '../guest-board.js';
 import { d1Adapter } from './sqlite-adapter.mjs';
 import { previewBanner, previewRequestAllowed } from './preview-http.mjs';
 
@@ -448,6 +449,29 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 14').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (14)').run();
 }
 
+// The guest board: the first member takes requests from guests and has one from Dana waiting;
+// Dana has a post on the board with one member interested.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 15').get()) {
+  const third = directory.students[2];
+  const dana = sqlite.prepare("SELECT id FROM guests WHERE request_id = '00000000-0000-4000-8000-000000001401'").get();
+  await saveGuestSharing(db, first.id, { shares: ['page', 'launches', 'asks', 'playbooks', 'reach'], age: true });
+  if (dana) {
+    const asked = await createReachout(db, dana.id, first.id, { requestId: '00000000-0000-4000-8000-000000001501',
+      body: 'I back student founders at pre-seed. Feature Tracer looks like a real teaching tool. Could we talk for 20 minutes?' });
+    if (asked.reachout) {
+      sqlite.prepare("INSERT INTO notifications (member_id, kind, target_kind, target_id, meta, created) VALUES (?, 'guest-reachout', 'reachout', ?, ?, ?)")
+        .run(first.id, String(asked.reachout.id), JSON.stringify({ name: 'Dana Reyes' }), Date.now() - 1800000);
+    }
+    const role = await createOpening(db, dana.id, { requestId: '00000000-0000-4000-8000-000000001502', kind: 'role', title: 'Summer engineering intern at a portfolio company',
+      body: 'One of our companies builds classroom software and wants an intern who has shipped something real. Remote, paid, 10 weeks.' });
+    if (role.opening) {
+      const { ACTIVE } = await import('../guests.js');
+      await setInterest(db, third.id, role.opening.id, { on: true, note: 'I shipped Backyard Window and want to work on edtech. DM me on Discord or third@example.com.' }, ACTIVE);
+    }
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (15)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];
@@ -499,7 +523,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?|playbooks(?:#(?:top|new|(?:edit-)?\d{1,16}))?|bounties(?:#(?:finished|new|\d{1,16}))?|guests(?:#(?:waiting|new|\d{1,16}))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?|playbooks(?:#(?:top|new|(?:edit-)?\d{1,16}))?|bounties(?:#(?:finished|new|\d{1,16}))?|guests(?:#(?:waiting|new|board|requests|\d{1,16}))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

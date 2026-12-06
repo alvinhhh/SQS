@@ -10,7 +10,7 @@
 // Unread notifications about the same thing are folded into one with a count ("3 new comments").
 // Nothing here is sent outside the site: there is no email and no Discord bot.
 
-export const NOTICE_KINDS = ['comment', 'mention', 'upvote', 'intro-request', 'intro-answer', 'ask-expiring', 'hidden', 'digest', 'follow', 'followed-launch', 'coauthor-invite', 'coauthor-answer', 'vouch', 'bounty-offer', 'bounty-taken', 'bounty-done', 'guest-in'];
+export const NOTICE_KINDS = ['comment', 'mention', 'upvote', 'intro-request', 'intro-answer', 'ask-expiring', 'hidden', 'digest', 'follow', 'followed-launch', 'coauthor-invite', 'coauthor-answer', 'vouch', 'bounty-offer', 'bounty-taken', 'bounty-done', 'guest-in', 'guest-reachout'];
 export const INBOX_SIZE = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';

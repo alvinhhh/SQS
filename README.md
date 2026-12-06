@@ -53,6 +53,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/playbooks.html`, `public/playbooks.js` | Playbooks at `/playbooks`: newest or most helpful, search and subject filter, one in full at `#<id>`, and the editor. |
 | `public/bounties.html`, `public/bounties.js` | Bounties at `/bounties`: open and finished, offers, and the poster's tools. |
 | `guests.js` | Guests: nominating, cosigning and approving them, their sign-in links, and what each member shows them. |
+| `guest-board.js` | Guests asking to reach members (who accept or decline), and the board of what guests offer with members' notes of interest. |
 | `public/guests.html`, `public/guests.js` | Guests at `/guests`: the members' list, nominating, cosigning, sign-in links and the sharing switches. |
 | `public/guest.html`, `public/guest.js` | The guests' own page at `/guest`: sign-in by link, then people, launches, asks and playbooks members chose to show. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
@@ -153,6 +154,18 @@ launches, asks and offers, and playbooks, and their age with their page. Nothing
 turn it on, and a page set to "Only you" shows guests nothing. Guests read `GET /api/guest/view`
 (`tab`: people, launches, asks or playbooks) and `GET /api/guest/item` (`kind`: person, launch or
 playbook), with names but never Discord usernames, avatars, contact details or comments.
+
+Guests reach members only with the member's consent (`guest-board.js`). A member who ticks "Guests can
+ask to reach me" (`reach` in what they share) gets an "Ask to reach" button on their page for guests.
+The guest sends a message (`POST /api/guest/act`, `action: 'reach'`); the member gets a
+`guest-reachout` notice and accepts with a reply saying how to reach them, or declines
+(`POST /api/me/guests`, `action: 'answer'`). The guest sees the answer under Yours (`tab: 'mine'`).
+
+Guests also post up to three openings (a role, investing, mentoring or other) to a board members read on
+`/guests#board` (`action: 'open'`, `'close'`, `'delete'`). A member who is interested sends a note
+(`action: 'interest'`); only that guest sees it, and other members see only the count. A guest who is
+out drops off the board; a guest who is deleted takes their openings, the notes on them and their
+requests along.
 
 ## Notifications and scheduled upkeep
 

@@ -10,8 +10,10 @@ import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, upd
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, linkedUpdate, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
-import { GUEST_KINDS, MAX_COSIGNS, SHARE_KINDS, approveGuest, cosignGuest, guestForSession, guestForToken, guestList, guestSharing,
+import { ACTIVE as GUEST_ACTIVE, GUEST_KINDS, MAX_COSIGNS, SHARE_KINDS, approveGuest, cosignGuest, guestForSession, guestForToken, guestList, guestSharing,
   makeSignInLink, nominateGuest, removeGuest, saveGuestSharing, sharingMembers } from './guests.js';
+import { OPENING_KINDS, answerReachout, closeOpening, createOpening, createReachout, openingBoard, openingsOf, reachoutsFrom, reachoutsTo,
+  setInterest, withdrawReachout } from './guest-board.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { changeTrip, createTrip, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
@@ -94,7 +96,7 @@ async function route(request, env, ctx) {
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
       '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches', '/api/me/playbooks', '/api/me/bounties',
-      '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout'].includes(url.pathname);
+      '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -225,6 +227,8 @@ async function route(request, env, ctx) {
       return saving ? guestEnter(request, env, url) : new Response(null, { status: 405 });
     case '/api/guest/logout':
       return saving ? guestLogout(request, url) : new Response(null, { status: 405 });
+    case '/api/guest/act':
+      return saving ? guestAct(request, env) : new Response(null, { status: 405 });
     case '/api/guest/me':
       return guestMe(request, env);
     case '/api/guest/view':
@@ -1100,6 +1104,7 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'bounty') { url = '/bounties#' + row.targetId; title = bountyTitles.get(row.targetId) || null; }
     if (row.targetKind === 'vouch' && row.kind === 'vouch') url = profileOf(ownId);
     if (row.targetKind === 'guest') { url = '/guests#' + row.targetId; title = row.meta && row.meta.name ? String(row.meta.name) : null; }
+    if (row.targetKind === 'reachout') { url = '/guests#requests'; title = row.meta && row.meta.name ? String(row.meta.name) : null; }
     if (row.targetKind === 'post-comment' && postComments.has(row.targetId)) {
       const { kind, target_id: postId } = postComments.get(row.targetId);
       url = (kind === 'bounty' ? '/bounties#' : '/playbooks#') + postId;
@@ -1891,13 +1896,16 @@ async function guestsPage(request, env) {
   if (refusal) return refusal;
   const moderator = isModerator(viewer.id, rolesFor(env));
   const choices = { kinds: GUEST_KINDS, shareKinds: SHARE_KINDS, maxCosigns: MAX_COSIGNS };
-  if (!env.DB) return json({ guests: [], sharing: null, canNominate: false, moderator, ...choices });
+  if (!env.DB) return json({ guests: [], sharing: null, canNominate: false, moderator, ...choices, board: [], reachouts: [] });
   const { doc, ownId, db, members } = await readerContext(request, env, viewer);
   const guests = await guestList(db, ownId || '');
   return json({
     guests: guests.map((guest) => guestShown(guest, members, ownId, moderator)),
     sharing: ownId ? await guestSharing(db, ownId) : null,
     canNominate: Boolean(ownId && !doc.demo), moderator, ...choices,
+    // The board of what guests offer, and the requests guests sent this member.
+    board: (await openingBoard(db, ownId, GUEST_ACTIVE)).map(({ guestId, ...opening }) => opening),
+    reachouts: ownId ? (await reachoutsTo(db, ownId, GUEST_ACTIVE)).map(({ guestId, memberId, ...reachout }) => reachout) : [],
   });
 }
 
@@ -1941,7 +1949,13 @@ async function guestAction(request, env) {
   let result;
   if (action === 'nominate') result = await nominateGuest(db, ownId, input);
   else if (action === 'cosign' || action === 'uncosign') result = await cosignGuest(db, ownId, input.id, action === 'cosign');
-  else return json({ message: 'Reload and try again.' }, 400);
+  else if (action === 'answer') {
+    const { status, reachout, ...rest } = await answerReachout(db, ownId, input.id, input);
+    return json(reachout ? { reachout: { id: reachout.id, status: reachout.status, ...(reachout.reply ? { reply: reachout.reply } : {}) } } : rest, status);
+  } else if (action === 'interest') {
+    const { status, ...rest } = await setInterest(db, ownId, input.id, input, GUEST_ACTIVE);
+    return json(rest, status);
+  } else return json({ message: 'Reload and try again.' }, 400);
   if (result.status === 200 && result.became) await guestIn(db, result.guest, ownId);
   const { status, became, ...rest } = shown(result);
   return json(rest, status);
@@ -2050,12 +2064,13 @@ async function guestMe(request, env) {
 
 // Everything guests may read, newest first: people, launches, open asks and playbooks.
 async function guestView(request, env) {
-  const { refusal, db, asked } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
+  const { refusal, guest, db, asked } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   const { members, sharing, byline } = await guestReach(request, env, db);
   const tab = asked.get('tab') || 'people';
   if (tab === 'people') {
-    const people = [...sharing.page.keys()].map((memberId) => ({ ...byline(memberId), subjects: members.get(memberId).subjects.slice(0, 4) }))
+    const people = [...sharing.page.keys()].map((memberId) => ({ ...byline(memberId), subjects: members.get(memberId).subjects.slice(0, 4),
+      ...(sharing.reach.has(memberId) ? { canReach: true } : {}) }))
       .sort((a, b) => a.author.localeCompare(b.author));
     return json({ people });
   }
@@ -2075,7 +2090,41 @@ async function guestView(request, env) {
     return json({ next, playbooks: found.filter((line) => sharing.playbooks.has(line.memberId))
       .map(({ memberId, revision, marked, ...line }) => ({ ...line, ...byline(memberId) })) });
   }
+  if (tab === 'mine') {
+    // The guest's own requests and posts. Members who left the directory are not named.
+    const named = (memberId) => (members.has(memberId) ? byline(memberId) : { author: 'A former member' });
+    const reachouts = (await reachoutsFrom(db, guest.id)).map(({ guestId, memberId, ...reachout }) => ({ ...reachout, ...named(memberId) }));
+    const openings = (await openingsOf(db, guest.id)).map(({ guestId, interest, ...opening }) => ({ ...opening,
+      interest: interest.filter((row) => members.has(row.memberId)).map(({ memberId, ...row }) => ({ ...row, ...byline(memberId) })) }));
+    return json({ reachouts, openings, openingKinds: OPENING_KINDS });
+  }
   return json({ message: 'Reload and try again.' }, 400);
+}
+
+// What a guest does: { action: 'reach', key, body, requestId } asks to reach a member who allows it;
+// 'withdraw' { id } takes back an unanswered request; 'open' { kind, title, body, requestId } posts
+// on the board; 'close' and 'delete' { id } take a post off it.
+async function guestAct(request, env) {
+  const { refusal, guest, db } = await allowGuest(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  let result;
+  if (input.action === 'reach') {
+    const { doc, sharing } = await guestReach(request, env, db);
+    const memberId = await resolveProfile(doc, input.key);
+    if (!memberId || !sharing.reach.has(memberId)) return json({ message: 'This member does not take requests from guests.' }, 404);
+    result = await createReachout(db, guest.id, memberId, input);
+    if (result.created) await notify(db, { memberId, kind: 'guest-reachout', targetKind: 'reachout', targetId: result.reachout.id, meta: { name: guest.name } });
+    if (result.reachout) result = { status: 200, reachout: { id: result.reachout.id, status: result.reachout.status } };
+  } else if (input.action === 'withdraw') result = await withdrawReachout(db, guest.id, input.id);
+  else if (input.action === 'open') {
+    result = await createOpening(db, guest.id, input);
+    if (result.opening) result = { status: 200, opening: { id: result.opening.id } };
+  } else if (input.action === 'close' || input.action === 'delete') result = await closeOpening(db, guest.id, input.id, input.action === 'delete');
+  else return json({ message: 'Reload and try again.' }, 400);
+  const { status, ...rest } = result;
+  return json(rest, status);
 }
 
 // One person's page, launch or playbook in full, if its member shows that to guests.
@@ -2094,7 +2143,7 @@ async function guestItem(request, env) {
     const launches = sharing.launches.has(memberId)
       ? (await launchesBy(db, memberId, '')).map(({ memberId: _, revision, voted, ...line }) => line) : [];
     return json({ person: {
-      ...byline(memberId), subjects: members.get(memberId).subjects, ...(age !== null ? { age } : {}),
+      ...byline(memberId), subjects: members.get(memberId).subjects, ...(age !== null ? { age } : {}), ...(sharing.reach.has(memberId) ? { canReach: true } : {}),
       tree: pageHidden ? [] : await proxied(page.tree, env),
       projects: (await projectsFor(db, memberId)).map(({ revision, ...project }) => project),
       launches,

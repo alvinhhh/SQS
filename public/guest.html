@@ -283,6 +283,13 @@
   .updates { margin: 18px 0 0; padding: 0; list-style: none; max-width: 66ch; }
   .updates li { padding: 8px 0; border-top: 1px solid var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
   #signed-out { border-top: 5px solid var(--ink); padding: 24px 0; }
+  .entries { margin: 0; padding: 0; list-style: none; }
+  .entries .entry + .entry { margin-top: 32px; padding-top: 28px; border-top: 2px solid var(--ink); }
+  .board-title { margin: 0 0 14px; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+  .body .entries { margin: 22px 0 36px; }
+  .answer { max-width: 66ch; margin-top: 12px; }
+  .answer textarea { min-height: 5em; }
+  .said { max-width: 66ch; margin: 10px 0 0; padding: 8px 10px; border-left: 5px solid var(--mark); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.
@@ -312,6 +319,7 @@
         <button type="button" data-tab="launches" aria-pressed="false">Launches</button>
         <button type="button" data-tab="asks" aria-pressed="false">Asks</button>
         <button type="button" data-tab="playbooks" aria-pressed="false">Playbooks</button>
+        <button type="button" data-tab="mine" aria-pressed="false">Yours</button>
       </div>
     </div>
   </header>
@@ -330,7 +338,7 @@
 
   <footer class="row">
     <div class="side"><a href="/privacy">Privacy</a></div>
-    <p class="main">To reach someone, ask the member who let you in for an introduction. Please do not copy what you read here elsewhere: members chose to show it to you, not to everyone.</p>
+    <p class="main">To reach a member, use “Ask to reach” on their page if they take requests, or ask the member who let you in for an introduction. Please do not copy what you read here elsewhere: members chose to show it to you, not to everyone.</p>
   </footer>
 </div>
 <script type="module" src="/guest.js"></script>

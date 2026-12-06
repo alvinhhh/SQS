@@ -10,10 +10,14 @@
 // the old one started.
 //
 // Members choose what guests see: nothing unless they turn it on, and then only the kinds of post
-// they pick (`shares`), with their age only if they also choose that (`age`).
+// they pick (`shares`), with their age only if they also choose that (`age`). Guests can ask to reach
+// a member only if the member turned on 'reach'.
 
 export const GUEST_KINDS = ['investor', 'angel', 'hiring', 'mentor'];
-export const SHARE_KINDS = ['page', 'launches', 'asks', 'playbooks'];
+import { purgeGuest } from './guest-board.js';
+
+// 'reach': guests may ask to reach the member (see guest-board.js).
+export const SHARE_KINDS = ['page', 'launches', 'asks', 'playbooks', 'reach'];
 export const MAX_COSIGNS = 5;
 export const MAX_GUEST_NAME = 80;
 export const MAX_GUEST_FIRM = 80;
@@ -167,12 +171,15 @@ export async function removeGuest(db, id) {
   if (!guest) return missing;
   await db.prepare('DELETE FROM guest_cosigns WHERE guest_id = ?').bind(guest.id).run();
   await db.prepare('DELETE FROM guests WHERE id = ?').bind(guest.id).run();
+  await purgeGuest(db, guest.id);
   return { status: 200, removed: true };
 }
 
 export async function removeIfUnsigned(db, guestId) {
   const left = await db.prepare('DELETE FROM guests WHERE id = ? AND NOT EXISTS (SELECT 1 FROM guest_cosigns WHERE guest_id = ?)').bind(guestId, guestId).run();
-  return Boolean(left.meta && left.meta.changes);
+  if (!(left.meta && left.meta.changes)) return false;
+  await purgeGuest(db, guestId);
+  return true;
 }
 
 // ---------- signing in ----------

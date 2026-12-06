@@ -243,3 +243,85 @@ test('a new link ends the old link and every session it started', async (t) => {
   assert.equal((await f.asGuest(entered.cookie, '/api/guest/me')).status, 200);
   assert.equal((await f.enter('/guest#short')).status, 404);
 });
+
+// ---------- reaching members and the board ----------
+
+const guestAct = (f, cookie, body) => f.request('/api/guest/act', { cookie, method: 'POST', body });
+
+test('a guest can ask to reach only members who allow it, and sees only what the member writes back', async (t) => {
+  const f = await fixture(t);
+  await f.share('42', ['page']);
+  await f.share('44', ['page', 'reach']);
+  const { cookie } = await guestIn(f);
+  const people = (await f.asGuest(cookie, '/api/guest/view', { tab: 'people' })).body.people;
+  assert.deepEqual(people.map((person) => [person.author, Boolean(person.canReach)]), [['One', false], ['Two', true]]);
+
+  const refused = await guestAct(f, cookie, { action: 'reach', key: await profileKey('42'), body: 'Hello', requestId: randomUUID() });
+  assert.equal(refused.status, 404);
+  const sent = await guestAct(f, cookie, { action: 'reach', key: await profileKey('44'), body: 'I invest in student tools.', requestId: randomUUID() });
+  assert.equal(sent.status, 200);
+  assert.equal((await guestAct(f, cookie, { action: 'reach', key: await profileKey('44'), body: 'Again', requestId: randomUUID() })).status, 400);
+
+  const notices = (await f.request('/api/me/notifications', { member: '44' })).body.notices;
+  assert.equal(notices[0].kind, 'guest-reachout');
+  assert.equal(notices[0].url, '/guests#requests');
+  assert.equal(notices[0].title, 'Dana Reyes');
+  const asked = (await f.request('/api/guests', { member: '44' })).body.reachouts;
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].guest, { name: 'Dana Reyes', firm: 'Northbeam', kind: 'investor' });
+  assert.equal(asked[0].memberId, undefined);
+  assert.equal((await f.request('/api/guests', { member: '46' })).body.reachouts.length, 0);
+
+  // Only the member asked can answer, and accepting needs a reply.
+  assert.equal((await f.act('46', { action: 'answer', id: asked[0].id, accept: true, reply: 'x' })).status, 404);
+  assert.equal((await f.act('44', { action: 'answer', id: asked[0].id, accept: true, reply: '' })).status, 400);
+  const answered = await f.act('44', { action: 'answer', id: asked[0].id, accept: true, reply: 'Email two@example.com' });
+  assert.equal(answered.body.reachout.status, 'accepted');
+  const mine = (await f.asGuest(cookie, '/api/guest/view', { tab: 'mine' })).body;
+  assert.equal(mine.reachouts[0].author, 'Two');
+  assert.equal(mine.reachouts[0].reply, 'Email two@example.com');
+  assert.equal(mine.reachouts[0].memberId, undefined);
+  // An answered request can no longer be withdrawn.
+  assert.equal((await guestAct(f, cookie, { action: 'withdraw', id: asked[0].id })).status, 404);
+});
+
+test('guests post to the board; members say they are interested and only that guest sees the notes', async (t) => {
+  const f = await fixture(t);
+  const { id, cookie } = await guestIn(f);
+  const posted = await guestAct(f, cookie, { action: 'open', kind: 'role', title: 'Summer intern', body: 'Ship a feature with us.', requestId: randomUUID() });
+  assert.equal(posted.status, 200);
+  for (let i = 0; i < 2; i++) await guestAct(f, cookie, { action: 'open', kind: 'investing', title: 'Post ' + i, body: 'B', requestId: randomUUID() });
+  assert.equal((await guestAct(f, cookie, { action: 'open', kind: 'other', title: 'Fourth', body: 'B', requestId: randomUUID() })).status, 400);
+
+  const board = (await f.request('/api/guests', { member: '46' })).body.board;
+  assert.equal(board.length, 3);
+  const intern = board.find((opening) => opening.title === 'Summer intern');
+  assert.deepEqual(intern.guest, { name: 'Dana Reyes', firm: 'Northbeam', kind: 'investor' });
+  assert.equal(intern.guestId, undefined);
+  assert.equal((await f.act('46', { action: 'interest', id: intern.id, on: true, note: '' })).status, 400);
+  assert.equal((await f.act('46', { action: 'interest', id: intern.id, on: true, note: 'I shipped a robot. three@example.com' })).status, 200);
+  assert.equal((await f.act('48', { action: 'interest', id: intern.id, on: true, note: 'Me too.' })).status, 200);
+
+  // Other members see how many, never who or what they wrote.
+  const seen = (await f.request('/api/guests', { member: '48' })).body.board.find((opening) => opening.id === intern.id);
+  assert.equal(seen.interested, 2);
+  assert.equal(seen.note, 'Me too.');
+  assert.equal(JSON.stringify(seen).includes('robot'), false);
+
+  const mine = (await f.asGuest(cookie, '/api/guest/view', { tab: 'mine' })).body.openings.find((opening) => opening.id === intern.id);
+  assert.deepEqual(mine.interest.map((row) => [row.author, row.note]), [['Three', 'I shipped a robot. three@example.com'], ['Four', 'Me too.']]);
+  assert.equal(mine.interest[0].memberId, undefined);
+
+  assert.equal((await f.act('48', { action: 'interest', id: intern.id, on: false })).status, 200);
+  assert.equal((await guestAct(f, cookie, { action: 'close', id: intern.id })).status, 200);
+  assert.equal((await f.request('/api/guests', { member: '46' })).body.board.some((opening) => opening.id === intern.id), false);
+  assert.equal((await f.act('46', { action: 'interest', id: intern.id, on: true, note: 'Late' })).status, 404);
+
+  // A guest who is out leaves the board, and a removed guest takes their posts and requests along.
+  await f.act('44', { action: 'uncosign', id });
+  assert.equal((await f.request('/api/guests', { member: '46' })).body.board.length, 0);
+  await f.act('42', { action: 'uncosign', id });
+  for (const table of ['guest_openings', 'opening_interest', 'guest_reachouts']) {
+    assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
+  }
+});

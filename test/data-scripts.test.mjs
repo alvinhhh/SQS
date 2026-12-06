@@ -49,7 +49,7 @@ if (args[1] === 'd1') {
   if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'notifications'},{name:'notification_settings'},{name:'bookmarks'},{name:'launch_coauthors'},{name:'playbook_votes'},{name:'member_playbooks'},{name:'bounty_offers'},{name:'member_bounties'},{name:'post_comments'},{name:'guest_sharing'},{name:'guest_cosigns'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'notifications'},{name:'notification_settings'},{name:'bookmarks'},{name:'launch_coauthors'},{name:'playbook_votes'},{name:'member_playbooks'},{name:'bounty_offers'},{name:'member_bounties'},{name:'post_comments'},{name:'guest_sharing'},{name:'guest_cosigns'},{name:'guest_reachouts'},{name:'opening_interest'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -256,6 +256,9 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM guest_cosigns WHERE member_id = '1'/);
     assert.match(queries, /DELETE FROM guests WHERE NOT EXISTS \(SELECT 1 FROM guest_cosigns c WHERE c.guest_id = guests.id\)/);
     assert.match(queries, /UPDATE guests SET nominated_by = '' WHERE nominated_by = '1'/);
+    assert.match(queries, /DELETE FROM guest_reachouts WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM opening_interest WHERE member_id = '1'/);
+    assert.match(queries, /DELETE FROM guest_openings WHERE guest_id NOT IN \(SELECT id FROM guests\)/);
     assert.match(queries, /UPDATE guests SET approved_by = '' WHERE approved_by = '1'/);
     assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'bounty' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_bounties WHERE member_id = '1'\)/);
     assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'launch' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_launches WHERE member_id = '1'\)/);

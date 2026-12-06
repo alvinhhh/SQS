@@ -8,7 +8,9 @@ import { button, confirming, element, externalLink, field, issueLine, requestJSO
 const byId = (id) => document.getElementById(id);
 const VIEWS = ['board-view', 'editor-view'];
 const KIND_LABELS = new Map([['investor', 'Investor'], ['angel', 'Angel'], ['hiring', 'Hiring'], ['mentor', 'Mentor']]);
-const SHARE_LABELS = new Map([['page', 'My page and projects'], ['launches', 'My launches'], ['asks', 'My asks and offers'], ['playbooks', 'My playbooks']]);
+const SHARE_LABELS = new Map([['page', 'My page and projects'], ['launches', 'My launches'], ['asks', 'My asks and offers'], ['playbooks', 'My playbooks'], ['reach', 'Guests can ask to reach me (from my page)']]);
+const OPENING_LABELS = new Map([['role', 'Role'], ['investing', 'Investing'], ['mentoring', 'Mentoring'], ['other', 'Other']]);
+const guestLine = (guest) => guest.name + (guest.firm ? ', ' + guest.firm : '') + ' (' + (KIND_LABELS.get(guest.kind) || guest.kind).toLowerCase() + ')';
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 let shown = null;       // replaced on every route so late answers are dropped
@@ -160,6 +162,88 @@ function guestCard(guest) {
   return item;
 }
 
+// ---------- the board and requests ----------
+
+// A short form in place of the actions: one text box and a button.
+function noteForm(place, label, value, send, restore) {
+  const form = element('form', 'answer');
+  const box = field(form, label, element('textarea'));
+  box.maxLength = 300;
+  box.required = true;
+  box.value = value || '';
+  const issue = issueLine();
+  const actions = element('div', 'actions');
+  actions.append(submitButton('Send'), button('Cancel', restore));
+  form.append(issue, actions);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const result = await sending(form, issue, () => send(box.value));
+    if (result) { flash = result; route(); }
+  });
+  place.replaceWith(form);
+  box.focus();
+}
+
+function openingCard(opening) {
+  const item = element('li', 'entry row');
+  const side = element('div', 'side');
+  const by = element('p', 'by');
+  by.append(element('span', 'who', guestLine(opening.guest)));
+  const facts = element('div', 'facts');
+  facts.append(element('span', '', 'Posted ' + when.format(opening.created)),
+    element('span', '', opening.interested === 1 ? '1 member interested' : opening.interested + ' members interested'));
+  side.append(by, facts);
+  const main = element('div', 'main');
+  const badges = element('div', 'badges');
+  badges.append(element('span', 'badge-kind', OPENING_LABELS.get(opening.kind) || opening.kind));
+  main.append(badges, element('h2', '', opening.title), element('p', 'looking', opening.body));
+  const actions = element('div', 'actions');
+  const send = (note) => requestJSON('/api/me/guests', { method: 'POST', body: { action: 'interest', id: opening.id, on: true, note } })
+    .then(() => 'Sent. Only ' + opening.guest.name + ' sees your note.');
+  if (opening.note) {
+    main.append(element('p', 'said', 'Your note to them: ' + opening.note));
+    actions.append(button('Change my note', () => noteForm(actions, 'Your note', opening.note, send, () => route())),
+      button('Take it back', async () => {
+        try {
+          await requestJSON('/api/me/guests', { method: 'POST', body: { action: 'interest', id: opening.id, on: false } });
+        } catch (error) { notice(error.message); return; }
+        flash = 'Taken back.'; route();
+      }));
+  } else if (data.canNominate) {
+    actions.append(button('I’m interested', () => noteForm(actions, 'Why, and how they can reach you (only they see this)', '', send, () => route())));
+  }
+  if (actions.childNodes.length) main.append(actions);
+  item.append(side, main);
+  return item;
+}
+
+function reachoutCard(reachout) {
+  const item = element('li', 'entry row');
+  const side = element('div', 'side');
+  const by = element('p', 'by');
+  by.append(element('span', 'who', guestLine(reachout.guest)));
+  const facts = element('div', 'facts');
+  facts.append(element('span', '', 'Sent ' + when.format(reachout.created)));
+  side.append(by, facts);
+  const main = element('div', 'main');
+  const badges = element('div', 'badges');
+  badges.append(element('span', 'badge-status' + (reachout.status === 'open' ? ' status-in' : ''),
+    { open: 'Waiting for you', accepted: 'Accepted', declined: 'Declined' }[reachout.status]));
+  main.append(badges, element('p', 'looking', reachout.body));
+  if (reachout.status === 'accepted') main.append(element('p', 'said', 'They see: ' + reachout.reply));
+  if (reachout.status === 'open') {
+    const actions = element('div', 'actions');
+    const answer = (accept, reply = '') => requestJSON('/api/me/guests', { method: 'POST', body: { action: 'answer', id: reachout.id, accept, reply } });
+    actions.append(button('Accept', () => noteForm(actions, 'How they can reach you (only they see this)', '',
+      (reply) => answer(true, reply).then(() => 'Accepted. ' + reachout.guest.name + ' sees your reply.'), () => route())),
+    button('Decline', () => confirming(actions, 'Decline? They see only that you declined.', 'Decline',
+      async () => { await answer(false); flash = 'Declined.'; route(); }, () => route(), () => true)));
+    main.append(actions);
+  }
+  item.append(side, main);
+  return item;
+}
+
 // ---------- the lists ----------
 
 async function showBoard(current, signal, state, target = null) {
@@ -169,15 +253,26 @@ async function showBoard(current, signal, state, target = null) {
   const wanted = target === null ? null : data.guests.find((guest) => guest.id === target);
   if (target !== null && !wanted) throw new Error('This guest is no longer here.');
   if (wanted) state = wanted.active ? 'in' : 'waiting';
-  byId('tab-in').setAttribute('aria-pressed', String(state === 'in'));
-  byId('tab-waiting').setAttribute('aria-pressed', String(state === 'waiting'));
+  for (const tab of ['in', 'waiting', 'board', 'requests']) byId('tab-' + tab).setAttribute('aria-pressed', String(state === tab));
   const waiting = data.guests.filter((guest) => !guest.active).length;
   byId('tab-waiting').textContent = waiting ? 'Waiting (' + waiting + ')' : 'Waiting';
+  const asking = data.reachouts.filter((reachout) => reachout.status === 'open').length;
+  byId('tab-requests').textContent = asking ? 'Requests (' + asking + ')' : 'Requests';
+  byId('tab-board').textContent = data.board.length ? 'Board (' + data.board.length + ')' : 'Board';
   if (data.sharing) byId('sharing').replaceChildren(sharingForm(data.sharing));
-  const list = data.guests.filter((guest) => guest.active === (state === 'in'));
-  byId('list').replaceChildren(...list.map(guestCard));
-  byId('empty').hidden = list.length > 0;
-  byId('empty-text').textContent = state === 'in' ? 'No guests are in yet.' : 'Nobody is waiting.';
+  let cards;
+  let none;
+  if (state === 'board') { cards = data.board.map(openingCard); none = 'Guests have not posted anything yet.'; }
+  else if (state === 'requests') {
+    cards = data.reachouts.map(reachoutCard);
+    none = data.sharing && data.sharing.shares.includes('reach') ? 'No guest has asked to reach you yet.' : 'Guests cannot ask to reach you. Tick “Guests can ask to reach me” below to let them.';
+  } else {
+    cards = data.guests.filter((guest) => guest.active === (state === 'in')).map(guestCard);
+    none = state === 'in' ? 'No guests are in yet.' : 'Nobody is waiting.';
+  }
+  byId('list').replaceChildren(...cards);
+  byId('empty').hidden = cards.length > 0;
+  byId('empty-text').textContent = none;
   show('board-view');
   if (wanted) {
     const card = byId('guest-' + wanted.id);
@@ -234,6 +329,8 @@ async function showComposer(current, signal) {
 
 byId('tab-in').addEventListener('click', () => goTo(''));
 byId('tab-waiting').addEventListener('click', () => goTo('#waiting'));
+byId('tab-board').addEventListener('click', () => goTo('#board'));
+byId('tab-requests').addEventListener('click', () => goTo('#requests'));
 
 async function route() {
   loading?.abort();
@@ -252,6 +349,7 @@ async function route() {
   try {
     if (!hash) await showBoard(current, signal, 'in');
     else if (hash === 'waiting') await showBoard(current, signal, 'waiting');
+    else if (hash === 'board' || hash === 'requests') await showBoard(current, signal, hash);
     else if (hash === 'new') await showComposer(current, signal);
     else if (/^\d{1,16}$/.test(hash)) await showBoard(current, signal, 'in', Number(hash));
     else throw new Error('This view is unavailable.');

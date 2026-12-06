@@ -171,6 +171,18 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS guest_token ON guests(token_hash)',
   'CREATE TABLE IF NOT EXISTS guest_cosigns (guest_id INTEGER NOT NULL, member_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (guest_id, member_id))',
   'CREATE INDEX IF NOT EXISTS guest_cosign_member ON guest_cosigns(member_id)',
+  // A guest's request to reach a member, and the member's answer (see guest-board.js).
+  `CREATE TABLE IF NOT EXISTS guest_reachouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guest_id INTEGER NOT NULL, member_id TEXT NOT NULL, request_id TEXT NOT NULL, body TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'declined')), reply TEXT NOT NULL DEFAULT '',
+    created INTEGER NOT NULL, answered INTEGER, UNIQUE(guest_id, request_id))`,
+  'CREATE INDEX IF NOT EXISTS guest_reachout_member ON guest_reachouts(member_id, id)',
+  // What guests offer on the board (a role, investing, mentoring), and members interested in each.
+  `CREATE TABLE IF NOT EXISTS guest_openings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, guest_id INTEGER NOT NULL, request_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('role', 'investing', 'mentoring', 'other')), title TEXT NOT NULL, body TEXT NOT NULL,
+    created INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, UNIQUE(guest_id, request_id))`,
+  'CREATE TABLE IF NOT EXISTS opening_interest (opening_id INTEGER NOT NULL, member_id TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (opening_id, member_id))',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,

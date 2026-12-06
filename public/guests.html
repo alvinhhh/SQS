@@ -282,6 +282,9 @@
   .link-box input { flex: 1 1 auto; min-width: 0; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: 14px var(--mono); }
   .looking { max-width: 66ch; margin: 10px 0 0; font-size: 17px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
   #sharing-view { border-top: 5px solid var(--ink); padding: 24px 0; }
+  .answer { max-width: 66ch; margin-top: 12px; }
+  .answer textarea { min-height: 4em; }
+  .said { max-width: 66ch; margin: 10px 0 0; padding: 8px 10px; border-left: 5px solid var(--mark); white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.
@@ -310,6 +313,8 @@
       <div id="board-controls" hidden>
         <div class="board-bar">
           <div class="tabs" role="group" aria-label="Guests">
+            <button type="button" id="tab-board" aria-pressed="false">Board</button>
+            <button type="button" id="tab-requests" aria-pressed="false">Requests</button>
             <button type="button" id="tab-in" aria-pressed="true">In</button>
             <button type="button" id="tab-waiting" aria-pressed="false">Waiting</button>
           </div>
@@ -338,7 +343,7 @@
 
   <footer class="row">
     <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
-    <p class="main">Guests never sign in with Discord and never see the directory, contact details, Discord names or pictures. They see the pages, launches, asks and playbooks of members who chose to show them, and nothing else.</p>
+    <p class="main">Guests never sign in with Discord and never see the directory, contact details, Discord names or pictures. They see the pages, launches, asks and playbooks of members who chose to show them, and nothing else. They reach you only if you allow it, and learn how to reach you only from what you write when you accept.</p>
   </footer>
 </div>
 <script type="module" src="/guests.js"></script>
