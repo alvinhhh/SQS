@@ -53,6 +53,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/playbooks.html`, `public/playbooks.js` | Playbooks at `/playbooks`: newest or most helpful, search and subject filter, one in full at `#<id>`, and the editor. |
 | `public/bounties.html`, `public/bounties.js` | Bounties at `/bounties`: open and finished, offers, and the poster's tools. |
 | `guests.js` | Guests: nominating, cosigning and approving them, their sign-in links, and what each member shows them. |
+| `starter.js` | The starter checklist on Home, worked out from what a member already did. |
 | `guest-board.js` | Guests asking to reach members (who accept or decline), and the board of what guests offer with members' notes of interest. |
 | `public/guests.html`, `public/guests.js` | Guests at `/guests`: the members' list, nominating, cosigning, sign-in links and the sharing switches. |
 | `public/guest.html`, `public/guest.js` | The guests' own page at `/guest`: sign-in by link, then people, launches, asks and playbooks members chose to show. |
@@ -117,6 +118,11 @@ with a page key, from the launch page). An invited member is named only after th
 leave, and the author can take anyone off; only the author edits. Members vouch for each other with a
 short note on the other's page (`POST /api/me/vouches`), one a pair. The member it is about can take
 any vouch off; vouches follow the page's "Only you" switch and can be reported and hidden.
+
+Members with an entry also see a starter list on Home (`starter.js`, `GET /api/me/starter`): write a
+README, add a project, set a "Now" status, post a launch or update, post an ask or offer, choose subject
+tags, follow three members. Each step is worked out from what the member already did; only "Hide this"
+is stored (`POST /api/me/starter` with `hide`). The list goes away once every step is done.
 
 ## Playbooks and bounties
 

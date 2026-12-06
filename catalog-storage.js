@@ -183,6 +183,8 @@ export const catalogSchema = [
     kind TEXT NOT NULL CHECK (kind IN ('role', 'investing', 'mentoring', 'other')), title TEXT NOT NULL, body TEXT NOT NULL,
     created INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, UNIQUE(guest_id, request_id))`,
   'CREATE TABLE IF NOT EXISTS opening_interest (opening_id INTEGER NOT NULL, member_id TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (opening_id, member_id))',
+  // Members who hid the starter checklist on Home (see starter.js).
+  'CREATE TABLE IF NOT EXISTS starter_hidden (member_id TEXT PRIMARY KEY, created INTEGER NOT NULL)',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,

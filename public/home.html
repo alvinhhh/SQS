@@ -61,6 +61,13 @@
   .scopes button { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .scopes button[aria-pressed="true"] { font-weight: 700; text-decoration: none; background: var(--mark); color: var(--on-mark); padding: 0 5px; margin: 0 -5px; }
 
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 24px; }
+  .steps li { display: flex; gap: 10px; align-items: baseline; font-size: 16px; }
+  .steps .box { flex: 0 0 auto; display: inline-block; width: 1.1em; text-align: center; font-weight: 700; }
+  .steps li.done { color: var(--quiet); }
+  .steps li.done span:last-child { text-decoration: line-through; }
+  .steps li:not(.done) .box { background: var(--mark); color: var(--on-mark); }
+  #starter-hide { color: var(--quiet); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .feed { list-style: none; margin: 0; padding: 0; }
   .feed > li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 14px; padding: 14px 0 15px; border-bottom: 1px solid var(--rule); }
   .feed .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; }
@@ -129,6 +136,11 @@
       <p id="loading" class="quiet" aria-live="polite">Loading</p>
     </div>
   </header>
+
+  <section class="row" id="starter" hidden>
+    <div class="side"><h2>Starter</h2><p id="starter-count"></p><p><button type="button" id="starter-hide">Hide this</button></p></div>
+    <div class="main"><ol id="starter-steps" class="steps"></ol></div>
+  </section>
 
   <section class="row">
     <div class="side"><h2 id="list-heading">Latest</h2><p id="list-note"></p></div>

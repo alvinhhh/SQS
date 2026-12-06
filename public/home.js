@@ -186,3 +186,38 @@ function searchFromHash() {
 }
 window.addEventListener('hashchange', searchFromHash);
 if (!searchFromHash()) loadFeed();
+
+// ---------- the starter checklist ----------
+//
+// A few steps that make a member easy to find and work with, ticked off from what they already did.
+// It goes away once all are done, or for good when they choose Hide this.
+const STARTER_URL = /^\/(?:profile#[0-9a-f]{64}|radar#me|launches#new|asks#new)?$/;
+
+function showStarter(starter) {
+  byId('starter').hidden = !starter;
+  if (!starter) return;
+  byId('starter-count').textContent = starter.done + ' of ' + starter.total + ' done';
+  byId('starter-steps').replaceChildren(...starter.steps.map((step) => {
+    const item = element('li', step.done ? 'done' : '');
+    const box = element('span', 'box', step.done ? '✓' : '');
+    if (step.done) { box.setAttribute('role', 'img'); box.setAttribute('aria-label', 'Done:'); } else box.setAttribute('aria-hidden', 'true');
+    const label = step.done || !STARTER_URL.test(step.url) ? element('span', '', step.label) : element('a', '', step.label);
+    if (label.tagName === 'A') label.href = step.url;
+    item.append(box, label);
+    return item;
+  }));
+}
+
+byId('starter-hide').addEventListener('click', async () => {
+  byId('starter-hide').disabled = true;
+  try {
+    showStarter((await requestJSON('/api/me/starter', { method: 'POST', body: { hide: true } })).starter);
+    notice('Hidden. You will not see the starter list again.');
+  } catch (error) {
+    notice(error.message);
+  } finally {
+    byId('starter-hide').disabled = false;
+  }
+});
+
+requestJSON('/api/me/starter').then((result) => showStarter(result.starter)).catch(() => { /* Home works without it. */ });

@@ -12,6 +12,7 @@ import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, linkedUpdate, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { ACTIVE as GUEST_ACTIVE, GUEST_KINDS, MAX_COSIGNS, SHARE_KINDS, approveGuest, cosignGuest, guestForSession, guestForToken, guestList, guestSharing,
   makeSignInLink, nominateGuest, removeGuest, saveGuestSharing, sharingMembers } from './guests.js';
+import { hideStarter, starterFor } from './starter.js';
 import { OPENING_KINDS, answerReachout, closeOpening, createOpening, createReachout, openingBoard, openingsOf, reachoutsFrom, reachoutsTo,
   setInterest, withdrawReachout } from './guest-board.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
@@ -96,7 +97,7 @@ async function route(request, env, ctx) {
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
       '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches', '/api/me/playbooks', '/api/me/bounties',
-      '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act'].includes(url.pathname);
+      '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act', '/api/me/starter'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -209,6 +210,8 @@ async function route(request, env, ctx) {
       return navigation(request, env);
     case '/api/home':
       return home(request, env);
+    case '/api/me/starter':
+      return starter(request, env, saving);
     case '/api/search':
       return search(request, env);
     case '/api/me/follows':
@@ -785,6 +788,22 @@ async function readerContext(request, env, viewer) {
   const identities = await profileIndex(doc);
   const byline = bylineMaker(members, await allSharedProfileUrls(db, identities));
   return { doc, ownId, db, members, byline, identities };
+}
+
+// The starter checklist on Home (GET), or hiding it or showing it again (POST { hide }).
+async function starter(request, env, saving) {
+  const { refusal, viewer } = await allow(request, env, saving ? env.DETAIL_LIMITER : env.RATE_LIMITER, saving ? 'edit' : 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ starter: null });
+  const { ownId, db, identities } = await readerContext(request, env, viewer);
+  if (!ownId) return saving ? json({ message: 'You need a catalog entry of your own for this.' }, 403) : json({ starter: null });
+  if (saving) {
+    const { problem, input } = await readJson(request);
+    if (problem) return problem;
+    if (typeof input.hide !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
+    await hideStarter(db, ownId, input.hide);
+  }
+  return json({ starter: await starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) });
 }
 
 // The home feed: everyone's posts, the posts of members the reader follows, or the reader's saved posts.
