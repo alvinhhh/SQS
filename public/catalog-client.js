@@ -287,7 +287,7 @@ export function wireChrome(theme, logout, notice) {
   });
   systemDark.addEventListener('change', labelTheme);
   labelTheme();
-  mountInbox(theme);
+  mountNav(theme);
 
   logout.addEventListener('click', async () => {
     logout.disabled = true;
@@ -302,26 +302,68 @@ export function wireChrome(theme, logout, notice) {
   });
 }
 
-// An "Inbox" link before `before` (the theme button) in the page's navigation, with the number
-// of unread notifications. Members without an entry of their own have no inbox, so no link.
-export async function mountInbox(before, className = before && before.className) {
-  if (!before || !before.parentElement || document.getElementById('inbox-link')) return;
-  const link = element('a', className || '', 'Inbox');
-  link.id = 'inbox-link';
-  link.href = '/inbox';
-  link.hidden = true;
-  if (location.pathname === '/inbox') link.setAttribute('aria-current', 'page');
-  before.before(link);
+// The site navigation, the same on every page. Each page's HTML holds a few links and its own
+// controls; this rebuilds the list around the theme button in one order: Directory, Launches,
+// Network, Asks, Radar, Ship log, Inbox, My page, Organizer. Elements with an id (the theme button,
+// "Write a launch" and the like) are kept, with their listeners. Links that depend on who is
+// signed in stay hidden until /api/me/nav answers.
+const SITE_LINKS = [['/', 'Directory'], ['/launches', 'Launches'], ['/network', 'Network'], ['/asks', 'Asks'], ['/radar', 'Radar'], ['/sunday', 'Ship log']];
+
+export async function mountNav(theme, { linkClass = '' } = {}) {
+  const nav = theme && theme.parentElement;
+  if (!nav || nav.dataset.mounted) return;
+  nav.dataset.mounted = '1';
+  const kept = [...nav.children].filter((node) => node.id);
+  const byId = new Map(kept.map((node) => [node.id, node]));
+  const placed = new Set();
+  const take = (id) => { const node = byId.get(id); if (node) placed.add(node); return node; };
+  const link = (href, text, id = '') => {
+    const node = element('a', linkClass, text);
+    if (id) node.id = id;
+    if (href) node.href = href;
+    if (href && location.pathname === href) node.setAttribute('aria-current', 'page');
+    return node;
+  };
+  const items = [];
+  for (const [href, text] of SITE_LINKS) {
+    // The launches page has its own two links in place of "Launches".
+    if (href === '/launches' && byId.has('all')) {
+      items.push(take('all'));
+      if (byId.has('write')) items.push(take('write'));
+      continue;
+    }
+    items.push(link(href, text));
+  }
+  const inbox = link('/inbox', 'Inbox', 'inbox-link');
+  inbox.hidden = true;
+  items.push(inbox);
+  // The directory has its own "Edit my profile" link, which goes to the same page.
+  let mine = take('my-page');
+  if (!mine && !byId.has('edit-profile')) { mine = link('', 'My page', 'my-page'); mine.hidden = true; }
+  if (mine) items.push(mine);
+  if (byId.has('edit-profile')) items.push(take('edit-profile'));
+  let organizer = take('organizer-link');
+  if (!organizer) { organizer = link('/organizer', 'Organizer', 'organizer-link'); organizer.hidden = true; }
+  items.push(organizer);
+  // Everything else the page put there (the theme button, page tools) keeps its order, after.
+  items.push(...kept.filter((node) => !placed.has(node)));
+  nav.replaceChildren(...items);
+
   try {
-    const response = await fetch('/api/me/notifications', {
-      headers: { 'X-Catalog-Page': '1', 'X-Catalog-Query': 'only=count' }, credentials: 'same-origin',
-    });
+    const response = await fetch('/api/me/nav', { headers: { 'X-Catalog-Page': '1' }, credentials: 'same-origin' });
     if (!response.ok) return;
-    const { unread, canUse } = await response.json();
-    if (typeof unread !== 'number' || canUse === false) return;
-    showUnread(unread);
-    link.hidden = false;
-  } catch { /* The rest of the page works without it. */ }
+    const view = await response.json();
+    if (view.canUse && typeof view.unread === 'number') { showUnread(view.unread); inbox.hidden = false; }
+    if (mine && view.myPage) {
+      if (!mine.getAttribute('href')) mine.href = view.myPage;
+      if (location.pathname + location.hash === view.myPage) mine.setAttribute('aria-current', 'page');
+      mine.hidden = false;
+    }
+    if (view.organizer) {
+      organizer.textContent = 'Organizer' + (view.openReports ? ' (' + view.openReports + (view.openReports === 1 ? ' report)' : ' reports)') : '');
+      organizer.hidden = false;
+    }
+  } catch { /* The rest of the page works without these links. */ }
 }
 
 export function showUnread(unread) {

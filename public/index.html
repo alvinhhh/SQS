@@ -278,7 +278,7 @@
 </div>
 
 <script type="module">
-import { avatar, commentThread, flair, mountInbox, reportControl } from '/catalog-client.js';
+import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
@@ -1134,7 +1134,7 @@ import { avatar, commentThread, flair, mountInbox, reportControl } from '/catalo
       button.setAttribute('aria-pressed', String(button.dataset.sort === view.sort));
     });
     $('shot').hidden = !(view.top5 && view.top5.peers && view.top5.peers.length);
-    mountInbox($('organizer-link'), 'theme go');   // Once: the inbox link, with the unread count.
+    mountNav($('theme'), { linkClass: 'theme go' });   // Once: the shared site links.
     // Academy staff and moderators: the organizer view, with how many reported posts wait.
     $('organizer-link').hidden = !view.organizer;
     $('organizer-link').textContent = 'Organizer' + (view.openReports ? ' (' + view.openReports + (view.openReports === 1 ? ' report)' : ' reports)') : '');

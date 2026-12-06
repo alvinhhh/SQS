@@ -224,3 +224,21 @@ test('hourly upkeep: reminders once, old notifications pruned, stale radar clear
   assert.equal(notice.url, '/asks');
   assert.equal(notice.title, 'Look');
 });
+
+test('the shared navigation gets the unread count, the member page and the organizer link', async (t) => {
+  const f = await fixture(t);
+  const posted = await f.launch('44');
+  await f.comment('launch', posted.id, 'Hi');
+  const member = await f.request('/api/me/nav', { member: '44' });
+  assert.equal(member.status, 200);
+  assert.equal(member.body.canUse, true);
+  assert.equal(member.body.unread, 1);
+  assert.match(member.body.myPage, /^\/profile#[0-9a-f]{64}$/);
+  assert.equal(member.body.organizer, undefined);
+  const mod = await f.request('/api/me/nav', { member: JB });
+  assert.equal(mod.body.organizer, true);
+  assert.equal(mod.body.openReports, 0);
+  const none = await f.request('/api/me/nav', { member: '99' });
+  assert.deepEqual(none.body, { canUse: false, unread: 0, myPage: null });
+  assert.equal((await f.request('/api/me/nav', { member: null })).status, 401);
+});

@@ -19,7 +19,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
     sessionStorage: { getItem() { return null; } },
     setTimeout() {}, clearTimeout() {},
     // The page's imports from catalog-client.js, which this harness strips.
-    avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'),
+    avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'), mountNav: () => {},
     fetch: async (path, options = {}) => {
       requests.push({ path, ...options });
       if (path === '/api/me/subjects') {

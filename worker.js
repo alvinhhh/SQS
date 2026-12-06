@@ -172,6 +172,8 @@ async function route(request, env, ctx) {
       return organizer(request, env);
     case '/api/me/notifications':
       return inbox(request, env, saving);
+    case '/api/me/nav':
+      return navigation(request, env);
     case '/api/me/reports':
       return saving ? report(request, env) : new Response(null, { status: 405 });
     case '/api/mod/actions':
@@ -721,6 +723,25 @@ async function inbox(request, env, saving) {
     };
   });
   return json({ notices, unread: await unreadCount(db, ownId), digest: await digestWanted(db, ownId), canUse: true });
+}
+
+// What the shared navigation needs on every page: the unread count, the member's own page, and
+// for staff and moderators the organizer link (with how many reports wait, for moderators).
+async function navigation(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  const roles = rolesFor(env);
+  const organizing = canOrganize(viewer.id, roles);
+  const db = env.DB ? await database(env) : null;
+  const identities = ownId ? await profileIndex(doc) : null;
+  return json({
+    canUse: Boolean(ownId && db),
+    unread: ownId && db ? await unreadCount(db, ownId) : 0,
+    myPage: ownId && identities.byMember.has(ownId) ? '/profile#' + identities.byMember.get(ownId) : null,
+    ...(organizing ? { organizer: true, openReports: isModerator(viewer.id, roles) && db ? await openReportCount(db).catch(() => 0) : 0 } : {}),
+  });
 }
 
 // Hourly upkeep, and on Sunday evening the weekly digest. Returns what it did, for the logs.
