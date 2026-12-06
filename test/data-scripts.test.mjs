@@ -58,7 +58,7 @@ if (args[1] === 'd1') {
   if (process.env.FAIL_D1 && !sql.startsWith('INSERT OR IGNORE INTO catalog_omissions')) { console.error('D1 unavailable error'); process.exit(1); }
   if (process.env.PROJECT_TABLE) {
     fs.appendFileSync('d1-sql.log', sql + '\\n');
-    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'bookmarks'},{name:'launch_coauthors'},{name:'starter_hidden'},{name:'guest_sharing'},{name:'guest_cosigns'},{name:'guest_reachouts'},{name:'opening_interest'}]}])); process.exit(0); }
+    if (/FROM sqlite_master/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{name:'member_subjects'},{name:'member_projects'},{name:'launch_votes'},{name:'launch_updates'},{name:'comments'},{name:'member_launches'},{name:'profile_updates'},{name:'network_contacts'},{name:'network_wishlist'},{name:'ask_comments'},{name:'member_asks'},{name:'member_status'},{name:'member_trips'},{name:'member_avatars'},{name:'bookmarks'},{name:'launch_coauthors'},{name:'starter_hidden'},{name:'changelog_seen'},{name:'guest_sharing'},{name:'guest_cosigns'},{name:'guest_reachouts'},{name:'opening_interest'}]}])); process.exit(0); }
     if (/^SELECT COUNT/.test(sql)) { process.stdout.write(JSON.stringify([{results:[{remaining:0}]}])); process.exit(0); }
     process.stdout.write(JSON.stringify([{results:[]}])); process.exit(0);
   }
@@ -251,7 +251,7 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.match(queries, /DELETE FROM moderation_hides WHERE kind = 'launch' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM member_launches WHERE member_id = '1'\)/);
     assert.match(result.stdout, /projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips.*removed from D1/);
     // Starter, guests and the guest board.
-    for (const table of ['starter_hidden', 'guest_sharing', 'guest_cosigns', 'guest_reachouts', 'opening_interest']) {
+    for (const table of ['starter_hidden', 'changelog_seen', 'guest_sharing', 'guest_cosigns', 'guest_reachouts', 'opening_interest']) {
       assert.match(queries, new RegExp(`DELETE FROM ${table} WHERE member_id = '1'`));
       assert.match(queries, new RegExp(`SELECT COUNT\\(\\*\\) AS remaining FROM ${table} WHERE member_id = '1'`));
     }
@@ -260,7 +260,7 @@ test('full erasure deletes and verifies project metadata and both update types',
     assert.doesNotMatch(queries, /approved_by = ''|nominated_by = ''/);
     assert.match(queries, /DELETE FROM guests WHERE id IN \(SELECT id FROM guests WHERE NOT EXISTS/);
     assert.match(queries, /DELETE FROM reports WHERE kind = 'guest-reachout' AND target_id IN \(SELECT CAST\(id AS TEXT\) FROM guest_reachouts WHERE member_id = '1'\)/);
-    assert.match(result.stdout, /hidden starter checklist, what they show guests, their guest cosigns/);
+    assert.match(result.stdout, /hidden starter checklist, dismissed changelog record, what they show guests, their guest cosigns/);
     // Cloudflare D1 allows at most 5 SELECT terms in a compound query.
     for (const line of queries.split('\n').filter((sql) => sql.includes('UNION ALL'))) {
       assert.ok(line.split('UNION ALL').length - 1 <= 4, line);
@@ -278,6 +278,7 @@ test('erasure covers the starter checklist, guests and the guest board, and neve
   await ensureCatalog(d1Adapter(sql));
   sql.exec(`
     INSERT INTO starter_hidden VALUES ('1', 1), ('2', 1);
+    INSERT INTO changelog_seen VALUES ('1', '2026-12-06'), ('2', '2026-12-06');
     INSERT INTO guest_sharing VALUES ('1', '["page","reach"]', 1, 1), ('2', '["page"]', 0, 1);
     -- Guest 1: nominated and approved by the departing member, cosigned by them and by 2. It stays, without their name.
     INSERT INTO guests (id, nominated_by, request_id, name, kind, looking, created, approved_by, token_hash, token_created, token_version)
@@ -295,6 +296,7 @@ test('erasure covers the starter checklist, guests and the guest board, and neve
   assert.equal(result.status, 0, result.stderr + result.stdout);
   const all = (query) => sql.prepare(query).all().map((row) => ({ ...row }));
   assert.deepEqual(all('SELECT member_id FROM starter_hidden'), [{ member_id: '2' }]);
+  assert.deepEqual(all('SELECT member_id FROM changelog_seen'), [{ member_id: '2' }]);
   assert.deepEqual(all('SELECT member_id FROM guest_sharing'), [{ member_id: '2' }]);
   const kept = all('SELECT id, nominated_by, approved_by, token_hash, token_version FROM guests');
   assert.equal(kept.length, 1);

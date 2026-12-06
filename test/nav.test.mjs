@@ -132,18 +132,22 @@ test('the directory keeps Edit my profile in place of My page', async () => {
   assert.ok(meta.contains(document.getElementById('shot')));
 });
 
-test('a search box on every page but the Feed, and "/" reaches it', async () => {
-  for (const path of ['/', '/local', '/launches', '/times', '/asks', '/network', '/profile', '/organizer']) {
-    const { nav } = mount(path);
+test('no double search bars: nav search appears only on pages without their own search box, and "/" reaches it', async () => {
+  for (const path of ['/times', '/guests', '/profile', '/organizer']) {
+    const { nav } = mount(path, { file: 'guests.html' });
     assert.equal(nav.querySelectorAll('.nav-search input').length, 1, path);
   }
-  for (const path of ['/feed', '/home']) {
-    const { document, nav } = mount(path, { file: 'home.html' });
+  const ownSearchPages = [
+    ['/', 'index.html'], ['/feed', 'home.html'], ['/home', 'home.html'],
+    ['/local', 'radar.html'], ['/launches', 'launches.html'], ['/asks', 'asks.html'], ['/network', 'network.html'],
+  ];
+  for (const [path, file] of ownSearchPages) {
+    const { document, nav } = mount(path, { file });
     assert.equal(nav.querySelector('.nav-search'), null, path + ' has its own box');
-    assert.equal(document.querySelectorAll('input[type="search"]').length, 1, 'one search box on the Feed');
+    assert.equal(document.querySelectorAll('input[type="search"]').length, 1, 'one search box on ' + path);
   }
 
-  const { window, document, location } = mount('/asks');
+  const { window, document, location } = mount('/times', { file: 'sunday.html' });
   const input = document.getElementById('nav-q');
   let focused = 0;
   input.focus = () => { focused++; };
@@ -155,7 +159,7 @@ test('a search box on every page but the Feed, and "/" reaches it', async () => 
   };
   assert.equal(press(document.body).defaultPrevented, true);
   assert.equal(focused, 1);
-  press(document.getElementById('q'));
+  press(input);
   assert.equal(focused, 1, 'typing "/" into a field is just typing');
 
   const stored = new Map();
@@ -172,7 +176,7 @@ test('a search box on every page but the Feed, and "/" reaches it', async () => 
   assert.equal(stored.get(SEARCH_HANDOFF_KEY), 'a b');
 });
 
-test('pageLink rejects non-internal paths and Directory does not claim staff are excluded from matching', () => {
+test('pageLink rejects non-internal paths and Directory does not render separate Academy team strip', () => {
   const { document } = parseHTML('<!doctype html><html><body></body></html>');
   globalThis.document = document;
   assert.equal(pageLink('Good', '/profile#' + 'a'.repeat(64)).tagName, 'A');
@@ -180,10 +184,11 @@ test('pageLink rejects non-internal paths and Directory does not claim staff are
   assert.equal(pageLink('JS', 'javascript:alert(1)').tagName, 'SPAN');
   assert.equal(pageLink('Proto', '//evil.example').tagName, 'SPAN');
   assert.doesNotMatch(read('index.html'), /Not part of peer matching/i);
+  assert.doesNotMatch(read('index.html'), /id="team"/i);
 });
 
 test('on a narrow screen, Menu folds the list away and opens it', async () => {
-  const { nav, done } = mount('/asks');
+  const { nav, done } = mount('/times', { file: 'sunday.html' });
   await done;
   const bar = nav.querySelector('.nav-bar');
   const menu = bar.querySelector('.nav-menu');
@@ -268,4 +273,41 @@ test('the Feed consumes a sessionStorage search handoff without putting words in
   assert.equal(document.getElementById('times-link').getAttribute('href'), '/times');
   assert.equal(document.getElementById('times-label').textContent, 'Latest edition: Nov 23 – 29, 2026.');
   assert.equal(document.querySelector('h1').textContent, 'Feed');
+});
+
+test('mountNav renders the one-time changelog dialog, keeps it open to retry on failed POST, and dismisses once saved', async () => {
+  const html = read('asks.html');
+  const { window, document } = parseHTML(html);
+  const posted = [];
+  let failNext = true;
+  Object.assign(globalThis, {
+    window, document, HTMLElement: window.HTMLElement,
+    location: { pathname: '/asks', hash: '', assigned: null, assign(url) { this.assigned = url; } },
+  });
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/me/nav') {
+      return Response.json({
+        changelog: { version: '2026-12-06', date: 'Dec 2026', title: 'What’s new', items: [{ title: 'Rogues', body: 'Welcome.', href: '/feed', link: 'Open Feed' }] },
+      });
+    }
+    posted.push({ url, method: opts.method, body: JSON.parse(opts.body) });
+    if (failNext) { failNext = false; return new Response('slow down', { status: 429 }); }
+    return Response.json({ dismissed: true });
+  };
+  await mountNav(document.getElementById('theme'));
+  const dialog = document.getElementById('changelog-dialog');
+  assert.ok(dialog, 'changelog dialog is shown');
+  assert.match(dialog.textContent, /What’s new/);
+  assert.equal(dialog.querySelector('a').getAttribute('href'), '/feed');
+  // First click hits 429: dialog stays open with an error and button re-enabled for retry.
+  dialog.querySelector('.changelog-dismiss').click();
+  await settle(); await settle();
+  assert.ok(document.getElementById('changelog-dialog'), 'dialog stays open on failed dismiss');
+  assert.equal(dialog.querySelector('.changelog-dismiss').disabled, false);
+  // Retry succeeds and removes dialog.
+  dialog.querySelector('.changelog-dismiss').click();
+  await settle(); await settle();
+  assert.equal(document.getElementById('changelog-dialog'), null);
+  assert.equal(posted.length, 2);
+  assert.deepEqual(posted[1], { url: '/api/me/changelog', method: 'POST', body: { version: '2026-12-06' } });
 });

@@ -214,5 +214,6 @@ test('searching the directory by a staff name returns a match', async t => {
   const result = await f.request('/api/directory', { query: { q: 'Zelda', sort: 'new' } });
   assert.equal(result.status, 200);
   assert.equal(result.body.matched, 1);
-  assert.equal(result.body.team[0].name, 'Zelda');
+  assert.equal(result.body.entries[0].name, 'Zelda');
+  assert.deepEqual(result.body.team, []);
 });

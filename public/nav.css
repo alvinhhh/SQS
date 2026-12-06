@@ -158,3 +158,58 @@ nav.site-nav, div.site-nav {
   .topnav .nav-primary { gap: 6px 18px; }
   .topnav .nav-primary a { font-size: 16px; }
 }
+
+/* ---------- one-time login changelog dialog ---------- */
+.changelog-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 24px 26px 22px;
+  border: 3px solid var(--ink);
+  border-radius: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.5 "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+.changelog-dialog::backdrop { background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.changelog-head { padding-bottom: 14px; border-bottom: 3px solid var(--ink); }
+.changelog-kicker {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 2px 7px;
+  background: var(--mark);
+  color: var(--on-mark, #0c0c0b);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.changelog-head h2 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; }
+.changelog-list { margin: 0; padding: 0; list-style: none; }
+.changelog-list li { padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); }
+.changelog-list li:last-child { border-bottom: 0; }
+.changelog-list strong { display: block; font-size: 15px; line-height: 1.3; }
+.changelog-list p { margin: 3px 0 0; color: var(--quiet); font-size: 14px; line-height: 1.45; }
+.changelog-list a { display: inline-block; margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--ink); }
+.changelog-actions {
+  position: sticky;
+  bottom: -22px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 14px -26px -22px;
+  padding: 14px 26px 20px;
+  border-top: 2px solid var(--ink);
+  background: var(--paper);
+}
+.changelog-dismiss {
+  padding: 6px 14px;
+  border: 2px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font: 700 14px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif;
+  cursor: pointer;
+}
+.changelog-dismiss:hover { background: var(--mark); color: var(--on-mark, #0c0c0b); border-color: var(--ink); }
+.changelog-note { font-size: 13px; color: var(--quiet); }

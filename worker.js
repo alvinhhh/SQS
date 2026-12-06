@@ -32,6 +32,7 @@ import { GUEST_KINDS, LINK_DAYS, MAX_COSIGNS, SHARE_KINDS, activeGuest, admitted
 import { OPENING_KINDS, answerReachout, closeOpening, createOpening, createReachout, interestOf, openingBoard, openingsOf, reachoutsFrom,
   reachoutsTo, retractReply, setInterest, withdrawReachout } from './guest-board.js';
 import { hideStarter, starterFor } from './starter.js';
+import { dismissChangelog, unseenChangelog } from './changelog.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
   createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
 
@@ -94,7 +95,7 @@ async function route(request, env, ctx) {
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
       '/api/me/reports', '/api/mod/actions', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches',
-      '/api/me/starter', '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act'].includes(url.pathname);
+      '/api/me/starter', '/api/me/changelog', '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -203,6 +204,8 @@ async function route(request, env, ctx) {
       return search(request, env);
     case '/api/me/starter':
       return starter(request, env, saving);
+    case '/api/me/changelog':
+      return saving ? changelogDismiss(request, env) : new Response(null, { status: 405 });
     case '/api/guests':
       return guestsPage(request, env);
     case '/api/me/guests':
@@ -1015,11 +1018,28 @@ async function navigation(request, env) {
   const organizing = canOrganize(viewer.id, roles);
   const db = env.DB ? await database(env) : null;
   const identities = ownId ? await profileIndex(doc) : null;
+  const optedOut = [viewer.id, viewer.username].some((id) => doc.optOut?.includes(id));
   return json({
     canUse: Boolean(ownId && db),
     myPage: ownId && identities.byMember.has(ownId) ? '/profile#' + identities.byMember.get(ownId) : null,
     organizer: organizing, openReports: organizing && db ? await openReportCount(db) : 0,
+    changelog: !doc.demo && !optedOut && db ? await unseenChangelog(db, viewer.id).catch(() => null) : null,
   });
+}
+
+// { version } marks the current member changelog dismissed until the next release version.
+async function changelogDismiss(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc } = await storedDirectory(request, env);
+  if (doc.demo || [viewer.id, viewer.username].some((id) => doc.optOut?.includes(id))) {
+    return json({ message: 'This action is unavailable.' }, 403);
+  }
+  const { status, ...result } = await dismissChangelog(await database(env), viewer.id, input.version);
+  return json(result, status);
 }
 
 // Prune stale Local statuses and trips.

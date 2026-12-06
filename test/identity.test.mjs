@@ -64,7 +64,7 @@ test('only the local preview replaces the roles, and only with mod or staff grou
 
 const student = (id, name, posted, more = {}) => ({ id, name, discord: name.toLowerCase(), intro: 'Hi.', subjects: ['AI'], posted, ...more });
 
-test('Academy staff are listed apart, and ranked like everyone else', () => {
+test('Academy staff appear in the main directory with their flairs and are ranked like everyone else', () => {
   const peers = ['11', '12', '13', '14', '15', '16'];
   const doc = { students: [
     student('10', 'Viewer', '2026-01-10', { matches: [ZELDA, ...peers, GAGAN] }),
@@ -74,27 +74,27 @@ test('Academy staff are listed apart, and ranked like everyone else', () => {
     student(JB, 'JB', '2026-01-07'),
   ] };
   const page = listView(doc, { id: '10' }, {}, new Map(), configured).build();
-  assert.deepEqual(page.team.map((p) => [p.name, p.flair, p.staff]), [['Gagan', 'CEO, The Academy', true], ['Zelda', 'Guide', true]]);
+  assert.deepEqual(page.team, []);
   assert.equal(listView(doc, { id: '10' }, { q: 'Zelda', sort: 'new' }, new Map(), configured).build().matched, 1);
-  assert.equal(page.total, 8);
-  assert.equal(page.teamTotal, 2);
+  assert.equal(page.total, 10);
   // "For you": the viewer first, then their ranking, staff included where it puts them. Top 5 too.
   assert.equal(page.sort, 'you');
   assert.deepEqual(page.entries.slice(0, 9).map((p) => p.name), ['Viewer', 'Zelda', 'Peer0', 'Peer1', 'Peer2', 'Peer3', 'Peer4', 'Peer5', 'Gagan']);
   assert.equal(page.entries[1].staff, true);
+  assert.equal(page.entries[1].flair, 'Guide');
   assert.deepEqual(page.top5.peers.map((p) => p.name), ['Zelda', 'Peer0', 'Peer1', 'Peer2', 'Peer3']);
-  // In the other orders staff are only in the team strip.
-  assert.ok(listView(doc, { id: '10' }, { sort: 'new' }, new Map(), configured).build().entries.every((p) => !p.staff));
+  // In the other orders staff stay right in the register with their flair.
+  const newest = listView(doc, { id: '10' }, { sort: 'new' }, new Map(), configured).build().entries;
+  assert.ok(newest.some((p) => p.name === 'Zelda' && p.staff && p.flair === 'Guide'));
+  assert.ok(newest.some((p) => p.name === 'Gagan' && p.staff && p.flair === 'CEO, The Academy'));
   // A moderator stays in the list, with their flair.
   const jb = page.entries.find((p) => p.name === 'JB');
   assert.deepEqual([jb.flair, jb.mod, jb.staff], ['Contributor', true, undefined]);
-  // The team is shown once, above the first page.
-  assert.deepEqual(listView(doc, { id: '10' }, { page: 1 }, new Map(), configured).build().team, []);
   // A staff member sees their own entry in the list, where they can edit it.
   const own = listView(doc, { id: ZELDA }, {}, new Map(), configured).build();
   assert.equal(own.entries[0].name, 'Zelda');
   assert.equal(own.entries[0].you, true);
-  assert.deepEqual(own.team.map((p) => p.name), ['Gagan']);
+  assert.deepEqual(own.team, []);
 });
 
 test('bylines carry the flair, but never a Discord ID', () => {

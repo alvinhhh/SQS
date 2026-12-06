@@ -232,7 +232,6 @@
     </div>
   </header>
 
-  <section id="team" class="team" aria-label="Academy team" hidden></section>
   <div class="sort" role="group" aria-label="Order">
     <button type="button" data-sort="you" hidden>For you</button>
     <button type="button" data-sort="new">Newest</button>
@@ -344,8 +343,6 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       if (data.version !== view.version) { details.clear(); open.clear(); }
       data.entries.forEach(function (person) { person._version = data.version; });
       data.entries = fromTheTop ? data.entries : view.entries.concat(data.entries);
-      // The Academy team comes with the first page only.
-      data.team = fromTheTop ? (data.team || []) : (view.team || []);
       view = data;
       render();
       return true;
@@ -1023,32 +1020,6 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     return li;
   }
 
-  // The Academy team: founders and staff of the Horowitz Andreessen Academy, listed above the
-  // register and apart from it. They are not ranked as anyone's peer.
-  function renderTeam() {
-    var host = $('team');
-    var people = view.team || [];
-    host.hidden = !people.length;
-    var list = el('ul');
-    people.forEach(function (person) {
-      var li = el('li');
-      li.append(avatar(person.name, person.avatar));
-      if (person.catalogProfileUrl) {
-        var link = el('a', 'who', person.name);
-        link.href = person.catalogProfileUrl;
-        li.append(link);
-      } else {
-        li.append(el('span', 'who', person.name));
-      }
-      var role = flair(person);
-      if (role) li.append(role);
-      if (person.discord) li.append(el('span', 'handle', '@' + person.discord));
-      list.append(li);
-    });
-    host.replaceChildren(el('h2', '', 'Academy team'),
-      el('p', '', 'Founders and staff of the Horowitz Andreessen Academy.'), list);
-  }
-
   // Shown first to a signed-in member who has no entry.
   function notListedRow() {
     var li = el('li', 'entry row');
@@ -1069,7 +1040,6 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     index.textContent = '';
     view.subjects.forEach(function (pair) { index.append(subjectButton(pair[0], pair[1])); });
 
-    renderTeam();
     var list = $('list');
     list.textContent = '';
     if (!filtered && !view.listed && view.total) list.append(notListedRow());
@@ -1077,9 +1047,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
 
     $('pager').hidden = !view.more;
     $('pager-text').textContent = 'Loading more';
-    // Searching for an Academy staff member finds them in the team strip, not the register:
-    // that is a result, so "Nobody matches that" stays away.
-    $('empty').hidden = view.matched > 0 || view.entries.length > 0 || (view.team || []).length > 0 || view.total === 0;
+    $('empty').hidden = view.matched > 0 || view.entries.length > 0 || view.total === 0;
     $('clear').hidden = !filtered;
     $('count').textContent = (filtered
       ? view.matched + ' of ' + view.total
