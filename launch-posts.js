@@ -8,6 +8,7 @@
 
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
+import { notify } from './notifications.js';
 import { linkedUpdate } from './profiles.js';
 import { MAX_README, README_VERSION, renderReadme } from './readme.js';
 
@@ -189,8 +190,10 @@ export async function voteOnLaunch(db, memberId, id, input) {
   if (!launch) return missing;
   if (launch.memberId === memberId) return { status: 400, message: 'A launch cannot be upvoted by its own author.' };
   if (input.up) {
-    await db.prepare(`INSERT INTO launch_votes (launch_id, member_id) SELECT ?, ? WHERE ${NOT_OMITTED} ON CONFLICT(launch_id, member_id) DO NOTHING`)
+    const added = await db.prepare(`INSERT INTO launch_votes (launch_id, member_id) SELECT ?, ? WHERE ${NOT_OMITTED} ON CONFLICT(launch_id, member_id) DO NOTHING`)
       .bind(launchId, memberId, memberId).run();
+    // Upvotes are anonymous, so the author is told that one came, never from whom.
+    if (added.meta && added.meta.changes) await notify(db, { memberId: launch.memberId, kind: 'upvote', targetKind: 'launch', targetId: launchId });
   } else {
     await db.prepare('DELETE FROM launch_votes WHERE launch_id = ? AND member_id = ?').bind(launchId, memberId).run();
   }

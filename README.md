@@ -44,6 +44,8 @@ intro in full, searchable by subject, with their links and any contact details t
 | `moderation.js` | Reports, hidden posts and the moderation log. `notHidden()` is the SQL every feed uses to leave hidden posts out. |
 | `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals for staff and moderators, and the report queue for moderators. |
+| `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
+| `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`; `mountInbox()` in `catalog-client.js` adds the "Inbox (n)" link to every page. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
 | `public/embed.png` | The picture shown when the site's link is pasted somewhere (1200×630). |
@@ -81,6 +83,21 @@ and showing it again restores it as it was. Every action goes to `moderation_log
 The same page shows Academy staff and moderators community totals: members, posts per week, subjects,
 asks, the warm-intro network, Radar and the most upvoted recent launches. They are counted from what
 any member can see, so pages set to "Only you", hidden posts and private intro requests stay out.
+
+## Notifications and scheduled upkeep
+
+Each member with an entry has an inbox at `/inbox` (`GET`/`POST /api/me/notifications`). It gets a
+notification for a comment on their post, an `@username` mention, an
+upvote (never with who gave it), an intro request or its answer, an ask about to leave the open board,
+a post a moderator hid, and the weekly ship log. Unread notifications about the same thing fold into
+one with a count. Nothing is sent outside the site.
+
+The Worker's `scheduled` handler runs on the two crons in `wrangler.jsonc`. Every hour it prunes
+notifications (read after 90 days, all after 180), removes expired signed-out sessions, clears Radar
+"Now" lines untouched for 30 days and trips that ended 30 days ago, and sends ask reminders. At 02:00
+UTC on Monday (Sunday evening in California) it also puts the week's ship log in the inbox of every
+member who has not turned it off. In the local preview, open `/__preview/upkeep` (add `?digest=1` for
+the digest) to run it once.
 
 ## Against scraping
 

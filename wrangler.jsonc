@@ -43,6 +43,11 @@
     { "name": "IMAGE_LIMITER", "namespace_id": "1003", "simple": { "limit": 240, "period": 60 } }
   ],
 
+  // Scheduled upkeep (worker.js, `scheduled`): every hour, old notifications and stale radar entries
+  // are cleared and ask reminders go out; late on Sunday (02:00 UTC Monday) the weekly ship log
+  // goes to members' inboxes. Nothing is sent outside the site.
+  "triggers": { "crons": ["0 * * * *", "0 2 * * 1"] },
+
   // Keeps only the lines the Worker writes itself (the sign-in redirect address, rate limit hits).
   // Cloudflare's per-request logs are off, so visits are not recorded.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },

@@ -2,6 +2,8 @@
 // who members want to meet (wishlist), and private double opt-in intro requests and offers.
 // Every write takes the member id from the verified session, never from the browser.
 
+import { notify } from './notifications.js';
+
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
 const conflict = { status: 409, message: 'This changed in another tab. Reload before saving again.' };
@@ -509,6 +511,8 @@ export async function createIntroRequest(db, memberId, members, input) {
     'SELECT * FROM intro_requests WHERE requester_id = ? AND connector_id = ? AND request_id = ?'
   ).bind(requesterId, connectorId, input.requestId).first();
   if (!saved) return { status: 403, message: 'This intro request could not be sent.' };
+  await notify(db, { memberId: initiatedBy === 'requester' ? connectorId : requesterId, kind: 'intro-request', actorId: memberId,
+    targetKind: 'intro', targetId: saved.id, meta: { offer: initiatedBy === 'connector' } });
   return { status: 200, request: readRequestRow(saved) };
 }
 
@@ -542,6 +546,11 @@ export async function updateIntroRequest(db, memberId, id, input) {
      WHERE id = ? AND status = 'pending' AND revision = ? AND ${NOT_OMITTED}`
   ).bind(nextStatus, nextStatus === 'withdrawn' ? '' : responseNote, pacificDate.format(new Date()), reqId, input.revision, memberId).run();
   if (!changed(saved)) return conflict;
+  // The member who sent it hears the answer. A withdrawn request just goes quiet.
+  if (nextStatus !== 'withdrawn') {
+    await notify(db, { memberId: row.initiated_by === 'requester' ? row.requester_id : row.connector_id, kind: 'intro-answer', actorId: memberId,
+      targetKind: 'intro', targetId: reqId, meta: { status: nextStatus } });
+  }
   const updated = await db.prepare('SELECT * FROM intro_requests WHERE id = ?').bind(reqId).first();
   return { status: 200, request: readRequestRow(updated) };
 }

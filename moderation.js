@@ -9,6 +9,8 @@
 // A hidden post is kept from every member but its author, who sees that a moderator hid it. Nothing
 // is deleted: restoring a post shows it again as it was.
 
+import { notify } from './notifications.js';
+
 export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page'];
 export const REASONS = ['spam', 'harassment', 'personal-info', 'inappropriate', 'other'];
 export const MAX_REPORT_NOTE = 500;
@@ -118,8 +120,10 @@ export async function moderate(db, actorId, input, now = Date.now()) {
   if (typeof input.note === 'string' && input.note.length > MAX_ACTION_NOTE) return { status: 400, message: `A note can be up to ${MAX_ACTION_NOTE} characters.` };
   const note = oneLine(input.note, MAX_ACTION_NOTE);
   let changed;
+  let hiddenTarget = null;
   if (input.action === 'hide') {
-    if (!await targetOf(db, kind, id)) return { status: 404, message: 'That post is no longer there.' };
+    hiddenTarget = await targetOf(db, kind, id);
+    if (!hiddenTarget) return { status: 404, message: 'That post is no longer there.' };
     changed = await db.prepare('INSERT INTO moderation_hides (kind, target_id, hidden_by, reason, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, target_id) DO NOTHING')
       .bind(kind, id, actorId, note, now).run();
     await db.prepare("UPDATE reports SET status = 'actioned' WHERE kind = ? AND target_id = ? AND status = 'open'").bind(kind, id).run();
@@ -131,6 +135,11 @@ export async function moderate(db, actorId, input, now = Date.now()) {
   if (!changed.meta || !changed.meta.changes) return { status: 409, message: 'Someone already did that. Reload to see the latest.' };
   await db.prepare('INSERT INTO moderation_log (actor_id, action, kind, target_id, note, created) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(actorId, input.action, kind, id, note, now).run();
+  // The author is told their post was hidden; not by whom.
+  if (hiddenTarget) {
+    await notify(db, { memberId: hiddenTarget.owner, kind: 'hidden', targetKind: kind, targetId: id,
+      meta: hiddenTarget.launchId ? { launchId: Number(hiddenTarget.launchId) } : null, now });
+  }
   return { status: 200, ok: true };
 }
 

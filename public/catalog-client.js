@@ -122,7 +122,7 @@ export function setBusy(form, busy) {
 }
 
 // The pages someone can be taken back to after signing in again: a member's page, launches, the network, the ship log, radar, asks or the organizer view.
-export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer)$/;
+export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox)$/;
 
 export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
@@ -287,6 +287,7 @@ export function wireChrome(theme, logout, notice) {
   });
   systemDark.addEventListener('change', labelTheme);
   labelTheme();
+  mountInbox(theme);
 
   logout.addEventListener('click', async () => {
     logout.disabled = true;
@@ -299,6 +300,35 @@ export function wireChrome(theme, logout, notice) {
       logout.disabled = false;
     }
   });
+}
+
+// An "Inbox" link before `before` (the theme button) in the page's navigation, with the number
+// of unread notifications. Members without an entry of their own have no inbox, so no link.
+export async function mountInbox(before, className = before && before.className) {
+  if (!before || !before.parentElement || document.getElementById('inbox-link')) return;
+  const link = element('a', className || '', 'Inbox');
+  link.id = 'inbox-link';
+  link.href = '/inbox';
+  link.hidden = true;
+  if (location.pathname === '/inbox') link.setAttribute('aria-current', 'page');
+  before.before(link);
+  try {
+    const response = await fetch('/api/me/notifications', {
+      headers: { 'X-Catalog-Page': '1', 'X-Catalog-Query': 'only=count' }, credentials: 'same-origin',
+    });
+    if (!response.ok) return;
+    const { unread, canUse } = await response.json();
+    if (typeof unread !== 'number' || canUse === false) return;
+    showUnread(unread);
+    link.hidden = false;
+  } catch { /* The rest of the page works without it. */ }
+}
+
+export function showUnread(unread) {
+  const link = document.getElementById('inbox-link');
+  if (!link) return;
+  link.textContent = unread > 0 ? 'Inbox (' + unread + ')' : 'Inbox';
+  link.setAttribute('aria-label', unread > 0 ? 'Inbox, ' + unread + ' unread' : 'Inbox');
 }
 
 // The text of an update, with the web addresses the server found in it made into links.

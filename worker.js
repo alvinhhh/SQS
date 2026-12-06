@@ -22,6 +22,8 @@ import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveA
 import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
 import { organizerStats } from './organizer.js';
+import { askReminders, digestWanted, markRead, noticesFor, pruneNotices, setDigest, unreadCount, weeklyDigest } from './notifications.js';
+import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
   createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
@@ -66,7 +68,13 @@ export default {
     }
     return withSecurityHeaders(response);
   },
+  // Scheduled upkeep (the crons are in wrangler.jsonc): every hour, and the weekly digest late on Sunday.
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(upkeep(env, controller.scheduledTime || Date.now(), controller.cron === DIGEST_CRON).catch((error) => console.error(error)));
+  },
 };
+
+export const DIGEST_CRON = '0 2 * * 1';   // 02:00 UTC on Monday: Sunday evening in California
 
 async function route(request, env, ctx) {
   const missing = REQUIRED.filter((name) => !env[name]);
@@ -79,7 +87,7 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/notifications'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -139,6 +147,8 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/asks.html' : '/login.html');
     case '/organizer':
       return page(request, env, (await readSession(request, env)) ? '/organizer.html' : '/login.html');
+    case '/inbox':
+      return page(request, env, (await readSession(request, env)) ? '/inbox.html' : '/login.html');
     case '/catalog-client.js':
     case '/profile.js':
     case '/launches.js':
@@ -147,6 +157,7 @@ async function route(request, env, ctx) {
     case '/radar.js':
     case '/sunday.js':
     case '/organizer.js':
+    case '/inbox.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css':
@@ -159,6 +170,8 @@ async function route(request, env, ctx) {
       return readComments(request, env);
     case '/api/organizer':
       return organizer(request, env);
+    case '/api/me/notifications':
+      return inbox(request, env, saving);
     case '/api/me/reports':
       return saving ? report(request, env) : new Response(null, { status: 405 });
     case '/api/mod/actions':
@@ -643,6 +656,97 @@ async function modAction(request, env) {
   const { doc } = await storedDirectory(request, env);
   const { status, ...body } = await moderate(await database(env), viewer.id, await withPageMember(doc, input));
   return json(body, status);
+}
+
+// ---------- notifications ----------
+
+const NO_INBOX = { notices: [], unread: 0, digest: false, canUse: false };
+
+// The member's inbox: GET lists it (or only counts what is unread), POST marks it read or changes
+// whether the weekly ship log comes. Only members with an entry of their own have one.
+async function inbox(request, env, saving) {
+  const { refusal, viewer, asked } = await allow(request, env, saving ? env.DETAIL_LIMITER : env.RATE_LIMITER, saving ? 'edit' : 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json(NO_INBOX);
+  const { doc } = await storedDirectory(request, env);
+  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
+  if (!ownId) return saving ? json({ message: 'You need a catalog entry of your own for an inbox.' }, 403) : json(NO_INBOX);
+  const db = await database(env);
+  if (saving) {
+    const { problem, input } = await readJson(request);
+    if (problem) return problem;
+    if (typeof input.digest === 'boolean') await setDigest(db, ownId, input.digest);
+    if (input.read === 'all') await markRead(db, ownId);
+    else if (Number.isSafeInteger(input.read) && input.read > 0) await markRead(db, ownId, input.read);
+    return json({ unread: await unreadCount(db, ownId), digest: await digestWanted(db, ownId) });
+  }
+  if (asked.get('only') === 'count') return json({ unread: await unreadCount(db, ownId) });
+
+  const rows = await noticesFor(db, ownId);
+  const members = await membersFor(doc, viewer, env);
+  const identities = await profileIndex(doc);
+  const ids = (kind) => [...new Set(rows.filter((row) => row.targetKind === kind).map((row) => Number(row.targetId)).filter(Number.isSafeInteger))];
+  const launchIds = [...new Set([...ids('launch'), ...rows.map((row) => Number(row.meta?.launchId)).filter((id) => Number.isSafeInteger(id) && id > 0)])];
+  const lookup = async (sql, list, ...more) => (list.length
+    ? (await db.prepare(sql.replace('(?)', '(' + list.map(() => '?').join(',') + ')')).bind(...list, ...more).all()).results : []);
+  // Titles only of what the reader may still see: their own, or what is on a page members can see.
+  const visibleTo = (alias, kind) => `(${alias}.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias}.member_id AND g.visibility = 'private')
+    AND ${notHidden(kind, alias + '.id')}))`;
+  const launchTitles = new Map((await lookup(`SELECT l.id, l.title FROM member_launches l WHERE l.id IN (?) AND ${visibleTo('l', 'launch')}`, launchIds, ownId)).map((r) => [String(r.id), r.title]));
+  const askTitles = new Map((await lookup(`SELECT a.id, a.title FROM member_asks a WHERE a.id IN (?) AND ${visibleTo('a', 'ask')}`, ids('ask'), ownId)).map((r) => [String(r.id), r.title]));
+  const updateOwners = new Map((await lookup('SELECT seq, member_id FROM profile_updates WHERE seq IN (?)', ids('update'))).map((r) => [String(r.seq), r.member_id]));
+  const introLabels = new Map((await lookup('SELECT id, target_label FROM intro_requests WHERE id IN (?) AND (requester_id = ? OR connector_id = ?)', ids('intro'), ownId, ownId))
+    .map((r) => [String(r.id), r.target_label]));
+  const profileOf = (memberId) => (identities.byMember.has(memberId) ? '/profile#' + identities.byMember.get(memberId) : null);
+
+  const notices = rows.map((row) => {
+    const launchId = row.targetKind === 'launch' ? row.targetId : row.meta?.launchId ? String(row.meta.launchId) : null;
+    let url = null;
+    let title = null;
+    if (launchId) {
+      url = '/launches#' + launchId + (row.targetKind === 'launch' && ['comment', 'mention'].includes(row.kind) ? '-comments' : '');
+      title = launchTitles.get(launchId) || null;
+    }
+    if (row.targetKind === 'ask' || row.targetKind === 'ask-comment') { url = '/asks'; title = askTitles.get(row.targetId) || null; }
+    if (row.targetKind === 'update') url = profileOf(updateOwners.get(row.targetId));
+    if (row.targetKind === 'page') url = profileOf(ownId);
+    if (row.targetKind === 'intro') { url = '/network#requests'; title = introLabels.get(row.targetId) || null; }
+    if (row.targetKind === 'week') url = '/sunday#' + row.targetId;
+    const actor = row.actorId ? members.get(row.actorId) : null;
+    return {
+      id: row.id, kind: row.kind, about: row.targetKind, count: row.count, read: row.read, created: row.created,
+      ...(row.actorId ? { actor: actor ? { name: actor.name, ...bylineIdentity(actor) } : { name: 'A member' } } : {}),
+      ...(title ? { title } : {}), ...(url ? { url } : {}),
+      ...(row.kind === 'digest' || row.kind === 'intro-answer' || row.kind === 'intro-request' ? { meta: row.meta } : {}),
+    };
+  });
+  return json({ notices, unread: await unreadCount(db, ownId), digest: await digestWanted(db, ownId), canUse: true });
+}
+
+// Hourly upkeep, and on Sunday evening the weekly digest. Returns what it did, for the logs.
+async function upkeep(env, now = Date.now(), digest = false) {
+  if (!env.DB) return {};
+  const db = await database(env);
+  const { doc } = await storedDirectory(new Request('https://upkeep.invalid/'), env);
+  const members = listedMembers(doc, {}, rolesFor(env));
+  const done = { pruned: await pruneNotices(db, now) };
+  await db.prepare('DELETE FROM revoked_sessions WHERE expires <= ?').bind(now).run().catch(() => {});
+  // Radar stays current: a "Now" line nobody has touched in 30 days is cleared (the city stays),
+  // and trips are deleted 30 days after they end.
+  const month = 30 * 24 * 60 * 60 * 1000;
+  done.staleStatuses = Number((await db.prepare("UPDATE member_status SET building = '', looking_for = '' WHERE updated < ? AND (building <> '' OR looking_for <> '')")
+    .bind(now - month).run()).meta?.changes || 0);
+  const cutoff = new Date(now - month).toISOString().slice(0, 10);
+  done.oldTrips = Number((await db.prepare('DELETE FROM member_trips WHERE end_day < ?').bind(cutoff).run()).meta?.changes || 0);
+  if (doc.demo) return done;
+  done.reminders = await askReminders(db, members, notHidden('ask', 'a.id'), now);
+  if (digest) {
+    const week = sundayWeekOf(pacificTodayDate(now)).week;
+    const issue = await sundayIssue(db, null, members, () => ({}), { week, now });
+    done.digest = issue.status === 200 ? await weeklyDigest(db, members, week, issue.stats, now) : 0;
+  }
+  console.log('Upkeep: ' + JSON.stringify(done));
+  return done;
 }
 
 // ---------- launches ----------

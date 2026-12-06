@@ -1,5 +1,6 @@
 import { bylineIdentity } from './public-view.js';
 import { notHidden } from './moderation.js';
+import { mentionedIn, notify } from './notifications.js';
 
 // The launch ID on a launch-update comment also ties its lifetime to the whole launch.
 const targets = {
@@ -66,13 +67,14 @@ export async function commentsFor(db, members, reader, username, method, params)
       const body = typeof params.text === 'string' ? params.text.trim() : '';
       if (!body || body.length > 1000) return { status: 400, message: 'Write a comment of up to 1,000 characters.' };
       if (typeof params.requestId !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(params.requestId)) return { status: 400, message: 'Reload and try again.' };
+      let inserted;
       if (kind === 'ask') {
-        await db.prepare(`INSERT INTO ask_comments (member_id, request_id, username, body, created, ask_id)
+        inserted = await db.prepare(`INSERT INTO ask_comments (member_id, request_id, username, body, created, ask_id)
           SELECT ?, ?, ?, ?, ?, ? FROM (${permitted}) WHERE 1
           ON CONFLICT(member_id, request_id) DO NOTHING`)
           .bind(reader, params.requestId, username, body, Date.now(), id, ...scope, reader).run();
       } else {
-        await db.prepare(`INSERT INTO comments (member_id, request_id, username, body, created, launch_id, launch_update_id, profile_update_id)
+        inserted = await db.prepare(`INSERT INTO comments (member_id, request_id, username, body, created, launch_id, launch_update_id, profile_update_id)
           SELECT ?, ?, ?, ?, ?, launchId, ?, ? FROM (${permitted}) WHERE 1
           ON CONFLICT(member_id, request_id) DO NOTHING`)
           .bind(reader, params.requestId, username, body, Date.now(), kind === 'launch-update' ? id : null,
@@ -81,6 +83,14 @@ export async function commentsFor(db, members, reader, username, method, params)
       const saved = await db.prepare(`SELECT c.id FROM ${table} c WHERE ${thread} AND c.member_id = ? AND c.request_id = ? AND c.body = ?`)
         .bind(id, reader, params.requestId, body).first();
       if (!saved) return { status: 409, message: 'This discussion changed. Reload before posting.' };
+      // A new comment (not a retry of the same one) tells the post's author, and anyone it mentions.
+      if (inserted.meta && inserted.meta.changes) {
+        const about = { targetKind: kind, targetId: id, meta: parent.launchId ? { launchId: Number(parent.launchId) } : null };
+        await notify(db, { memberId: parent.owner, kind: 'comment', actorId: reader, ...about });
+        for (const mentioned of mentionedIn(body, members)) {
+          if (mentioned !== parent.owner) await notify(db, { memberId: mentioned, kind: 'mention', actorId: reader, ...about });
+        }
+      }
     } else {
       if (!validId(params.commentId)) return missing;
       const removed = await db.prepare(`UPDATE ${table} AS c SET body = '', username = '' WHERE c.id = ? AND ${thread}

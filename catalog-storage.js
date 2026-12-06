@@ -129,6 +129,13 @@ export const catalogSchema = [
   `CREATE TABLE IF NOT EXISTS moderation_hides (
     kind TEXT NOT NULL, target_id TEXT NOT NULL, hidden_by TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
     PRIMARY KEY (kind, target_id))`,
+  // A member's inbox, and whether they want the weekly ship log in it (notifications.js).
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, kind TEXT NOT NULL, actor_id TEXT,
+    target_kind TEXT NOT NULL, target_id TEXT NOT NULL, meta TEXT, count INTEGER NOT NULL DEFAULT 1,
+    read INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)`,
+  'CREATE INDEX IF NOT EXISTS notification_inbox ON notifications(member_id, read, created)',
+  'CREATE TABLE IF NOT EXISTS notification_settings (member_id TEXT PRIMARY KEY, digest INTEGER NOT NULL DEFAULT 1)',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,

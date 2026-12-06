@@ -5,7 +5,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import worker from '../worker.js';
+import worker, { DIGEST_CRON } from '../worker.js';
 import { ensureCatalog } from '../catalog-storage.js';
 import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
@@ -302,6 +302,36 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 8').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (8)').run();
 }
 
+// A filled-in inbox for the first member: comments, a mention, upvotes, intros, a reminder, a digest.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 9').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const id = (sql, ...args) => sqlite.prepare(sql).get(...args)?.id;
+  const guide = id('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?', first.id, 'preview-launch-guide');
+  const ask = id('SELECT id FROM member_asks WHERE member_id = ? AND request_id = ?', first.id, 'preview-ask-feedback');
+  const asked = id('SELECT id FROM intro_requests WHERE request_id = ?', 'preview-intro-1');
+  const answered = id('SELECT id FROM intro_requests WHERE request_id = ?', 'preview-intro-2');
+  const now = Date.now(), hour = 3600000;
+  const add = sqlite.prepare('INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, meta, count, read, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  if (guide) {
+    add.run(first.id, 'comment', second.id, 'launch', String(guide), JSON.stringify({ launchId: guide }), 2, 0, now - hour / 2);
+    add.run(first.id, 'upvote', null, 'launch', String(guide), null, 3, 0, now - 2 * hour);
+    add.run(first.id, 'mention', third.id, 'launch', String(guide), JSON.stringify({ launchId: guide }), 1, 0, now - 5 * hour);
+  }
+  if (asked) add.run(first.id, 'intro-request', fourth.id, 'intro', String(asked), JSON.stringify({ offer: false }), 1, 0, now - 20 * hour);
+  if (answered) add.run(first.id, 'intro-answer', second.id, 'intro', String(answered), JSON.stringify({ status: 'accepted' }), 1, 1, now - 30 * hour);
+  if (ask) add.run(first.id, 'ask-expiring', null, 'ask', String(ask), null, 1, 1, now - 40 * hour);
+  const lastSunday = new Date(now - ((new Date(now).getUTCDay() || 7) * 24 * hour)).toISOString().slice(0, 10);
+  add.run(first.id, 'digest', null, 'week', lastSunday, JSON.stringify({ launches: 3, updates: 5, builders: 4 }), 1, 1, now - 3 * 24 * hour);
+  sqlite.prepare('INSERT INTO preview_seed VALUES (9)').run();
+}
+
+// Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
+async function runUpkeep(digest) {
+  const jobs = [];
+  await worker.scheduled({ scheduledTime: Date.now(), cron: digest ? DIGEST_CRON : '0 * * * *' }, env, { waitUntil(promise) { jobs.push(promise); } });
+  await Promise.all(jobs);
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
@@ -315,7 +345,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -337,12 +367,16 @@ const server = createServer(async (incoming, outgoing) => {
       return;
     }
     const url = new URL(incoming.url, origin);
+    if (url.pathname === '/__preview/upkeep' && incoming.method === 'GET') {
+      await runUpkeep(url.searchParams.get('digest') === '1');
+      outgoing.writeHead(302, { Location: '/inbox' }).end(); return;
+    }
     const previewIndex = /^\/__preview\/as\/(\d+)$/.exec(url.pathname);
     if (previewIndex) {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);
