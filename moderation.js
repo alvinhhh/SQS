@@ -11,7 +11,7 @@
 
 import { notify } from './notifications.js';
 
-export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch'];
+export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch', 'playbook', 'bounty'];
 export const REASONS = ['spam', 'harassment', 'personal-info', 'inappropriate', 'other'];
 export const MAX_REPORT_NOTE = 500;
 export const MAX_ACTION_NOTE = 300;
@@ -35,6 +35,8 @@ const TARGETS = {
   'ask-comment': 'SELECT member_id AS owner, body AS text FROM ask_comments WHERE id = ? AND body <> \'\'',
   page: 'SELECT member_id AS owner, readme AS text FROM member_pages WHERE member_id = ? AND readme <> \'\'',
   vouch: 'SELECT voucher_id AS owner, body AS text, vouchee_id AS pageOwner FROM vouches WHERE id = ?',
+  playbook: "SELECT member_id AS owner, title || ': ' || summary AS text FROM member_playbooks WHERE id = ?",
+  bounty: "SELECT member_id AS owner, title || ' (' || reward || '): ' || body AS text FROM member_bounties WHERE id = ?",
 };
 
 const wholeNumber = (value) => Number.isSafeInteger(value) && value > 0;
@@ -155,6 +157,8 @@ export const ownedTargets = (member) => ({
   'ask-comment': `SELECT CAST(id AS TEXT) FROM ask_comments WHERE member_id = ${member}`,
   page: `SELECT ${member}`,
   vouch: `SELECT CAST(id AS TEXT) FROM vouches WHERE voucher_id = ${member}`,
+  playbook: `SELECT CAST(id AS TEXT) FROM member_playbooks WHERE member_id = ${member}`,
+  bounty: `SELECT CAST(id AS TEXT) FROM member_bounties WHERE member_id = ${member}`,
 });
 
 // How many reports are waiting, for the moderator's link to the queue.

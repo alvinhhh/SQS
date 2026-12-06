@@ -144,6 +144,14 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS launch_coauthor_member ON launch_coauthors(member_id, status)',
   'CREATE TABLE IF NOT EXISTS vouches (id INTEGER PRIMARY KEY AUTOINCREMENT, voucher_id TEXT NOT NULL, vouchee_id TEXT NOT NULL, body TEXT NOT NULL, day TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, UNIQUE(voucher_id, vouchee_id), CHECK (voucher_id <> vouchee_id))',
   'CREATE INDEX IF NOT EXISTS vouch_vouchee ON vouches(vouchee_id, created)',
+  // How-to guides members write, and who marked each one helpful.
+  "CREATE TABLE IF NOT EXISTS member_playbooks (id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, tree TEXT NOT NULL DEFAULT '[]', rendered INTEGER NOT NULL DEFAULT 0, subjects TEXT NOT NULL DEFAULT '[]', revision INTEGER NOT NULL DEFAULT 1, UNIQUE(member_id, request_id))",
+  'CREATE INDEX IF NOT EXISTS member_playbook_owner ON member_playbooks(member_id, id)',
+  'CREATE TABLE IF NOT EXISTS playbook_votes (playbook_id INTEGER NOT NULL, member_id TEXT NOT NULL, PRIMARY KEY (playbook_id, member_id))',
+  // Small tasks members post with what they offer for them, and who offered to take each one.
+  "CREATE TABLE IF NOT EXISTS member_bounties (id INTEGER PRIMARY KEY AUTOINCREMENT, member_id TEXT NOT NULL, request_id TEXT NOT NULL, day TEXT NOT NULL, created INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, reward TEXT NOT NULL, due_day TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'taken', 'done', 'closed')), taker_id TEXT, revision INTEGER NOT NULL DEFAULT 1, UNIQUE(member_id, request_id))",
+  'CREATE INDEX IF NOT EXISTS member_bounty_status ON member_bounties(status, id)',
+  "CREATE TABLE IF NOT EXISTS bounty_offers (bounty_id INTEGER NOT NULL, member_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY (bounty_id, member_id))",
   'CREATE TABLE IF NOT EXISTS bookmarks (member_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member_id, kind, target_id))',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,

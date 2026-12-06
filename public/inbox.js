@@ -8,7 +8,7 @@ wireChrome(byId('theme'), byId('logout'), notice);
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Only addresses on this site, in the forms the server makes.
 const safeUrl = (url) => (typeof url === 'string'
-  && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|network#requests|sunday#\d{4}-\d{2}-\d{2})$/.test(url) ? url : null);
+  && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|network#requests|sunday#\d{4}-\d{2}-\d{2}|playbooks#\d{1,16}|bounties#\d{1,16})$/.test(url) ? url : null);
 const GLYPHS = { upvote: '▲', 'ask-expiring': '⏳', hidden: '!', digest: '☀' };
 const plural = (n, one, many) => (n === 1 ? one : n + ' ' + many);
 
@@ -22,7 +22,7 @@ function linked(text, url) {
 
 const THINGS = new Map([
   ['launch', 'your launch'], ['launch-update', 'your launch update'], ['update', 'your progress update'], ['ask', 'your ask'],
-  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'], ['vouch', 'your vouch'],
+  ['ask-comment', 'your comment'], ['comment', 'your comment'], ['page', 'your README'], ['intro', 'an intro'], ['vouch', 'your vouch'], ['playbook', 'your playbook'], ['bounty', 'your bounty'],
 ]);
 const thing = (item) => THINGS.get(item.about) || 'your post';
 
@@ -38,7 +38,9 @@ function sentence(item) {
   switch (item.kind) {
     case 'comment': return [who, others + ' commented on ', linked(target, item.url)];
     case 'mention': return [who, others + ' mentioned you in a comment on ', linked(item.title ? target : 'a post', item.url)];
-    case 'upvote': return [plural(item.count, 'A member', 'members') + ' upvoted ', linked(target, item.url)];
+    case 'upvote': return item.about === 'playbook'
+      ? [plural(item.count, 'A member', 'members') + ' found ', linked(target, item.url), ' helpful']
+      : [plural(item.count, 'A member', 'members') + ' upvoted ', linked(target, item.url)];
     case 'intro-request': return [who, (item.meta && item.meta.offer ? ' offered you an intro to ' : ' asked you for an intro to '), linked(item.title || 'one of your contacts', item.url)];
     case 'intro-answer': return [who, (item.meta && item.meta.status === 'accepted' ? ' accepted' : ' declined') + ' your intro for ', linked(item.title || 'a contact', item.url)];
     case 'follow': return [who, others + ' started following you. ', linked(item.count > 1 ? 'See the latest' : 'See their page', item.url)];
@@ -46,6 +48,9 @@ function sentence(item) {
     case 'coauthor-invite': return [who, ' invited you to be named as a co-author of ', linked(item.title ? '“' + item.title + '”' : 'a launch', item.url), '. Accept or decline on the launch.'];
     case 'coauthor-answer': return [who, ' accepted your invitation to co-author ', linked(target, item.url)];
     case 'vouch': return [who, others + ' vouched for you. ', linked('See it on your page', item.url)];
+    case 'bounty-offer': return [who, others + ' offered to take your bounty ', linked(target, item.url)];
+    case 'bounty-taken': return [who, ' gave you the bounty ', linked(item.title ? '“' + item.title + '”' : 'a bounty', item.url)];
+    case 'bounty-done': return [who, ' marked ', linked(item.title ? '“' + item.title + '”' : 'a bounty', item.url), ' done, crediting you.'];
     case 'ask-expiring': return ['Your ask ', linked(target, item.url), ' leaves the open board within two days. Resolve it, or post it again to keep it up.'];
     case 'hidden': return ['A moderator hid ', linked(thing(item), item.url), '. Only you can see it now. Edit it, or ask a moderator on Discord.'];
     case 'digest': {

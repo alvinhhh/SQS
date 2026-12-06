@@ -9,6 +9,8 @@ import worker, { DIGEST_CRON } from '../worker.js';
 import { ensureCatalog } from '../catalog-storage.js';
 import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
+import { createPlaybook, markHelpful } from '../playbooks.js';
+import { changeBounty, createBounty, offerOnBounty } from '../bounties.js';
 import { d1Adapter } from './sqlite-adapter.mjs';
 import { previewBanner, previewRequestAllowed } from './preview-http.mjs';
 
@@ -363,6 +365,46 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 11').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (11)').run();
 }
 
+// Playbooks and bounties: three playbooks (two marked helpful), and three bounties: the first
+// member's open one with two offers, one the first member offered on, and one already done.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 12').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const key = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const guide = await createPlaybook(db, first.id, { requestId: key(1201), title: 'How I got my first 100 users without ads',
+    summary: 'For anyone with a working demo and no audience yet: the four channels that worked, in order.', subjects: ['Startups', 'Marketing'],
+    body: '## Who this is for\n\nYou have a demo that works and nobody using it.\n\n## What I did\n\n1. **Wrote down 20 people by name** who had the problem. Not personas: names.\n2. Sent each one a 3-line message with a 40-second screen recording.\n3. Posted a build log every Sunday on the ship log and linked it everywhere.\n4. Asked every user who stayed a week for one intro.\n\n## What did not work\n\n- Launch-day posts with no follow-up.\n- Cold email to people who had never heard of the problem.\n\n## Numbers\n\n| Week | Users | Source |\n| --- | --- | --- |\n| 1 | 12 | Messages |\n| 3 | 41 | Intros |\n| 6 | 104 | Ship log + intros |\n' });
+  const essays = await createPlaybook(db, second.id, { requestId: key(1202), title: 'What I learned writing my Academy application',
+    summary: 'Draft early, cut hard, and show the thing you built.', subjects: ['Education', 'Writing'],
+    body: '## Start with the project\n\nReaders remember one concrete thing. Lead with what you built and what broke.\n\n## Cut to the word limit, then cut 10% more\n\n> If a sentence could be in anyone else\'s essay, delete it.\n\n## Get two readers\n\nOne who knows you, one who does not.\n' });
+  await createPlaybook(db, third.id, { requestId: key(1203), title: 'Setting up a cheap GPU box for side projects',
+    summary: 'A used workstation card, a quiet case, and the three settings that matter.', subjects: ['AI', 'Hardware'],
+    body: '## Parts\n\n- A used 24 GB card\n- Any case with two front fans\n\n## Settings that matter\n\n```\nnvidia-smi -pl 250\n```\n\nPower-limit it. You lose 5% speed and half the noise.\n' });
+  if (guide.playbook) {
+    await markHelpful(db, second.id, guide.playbook.id, { up: true });
+    await markHelpful(db, fourth.id, guide.playbook.id, { up: true });
+  }
+  if (essays.playbook) await markHelpful(db, first.id, essays.playbook.id, { up: true });
+
+  const due = new Date(Date.now() + 9 * 24 * 3600000).toISOString().slice(0, 10);
+  const landing = await createBounty(db, first.id, { requestId: key(1211), title: 'Review my landing page copy', reward: '$40 or a coffee chat', due,
+    body: 'I need a sharp read of the hero and pricing sections. Tell me what is unclear in the first 10 seconds. Draft: https://example.com/draft' });
+  if (landing.bounty) {
+    await offerOnBounty(db, second.id, landing.bounty.id, { offer: true, note: 'I rewrote two landing pages this fall. Can send notes by Friday.' });
+    await offerOnBounty(db, third.id, landing.bounty.id, { offer: true, note: '' });
+  }
+  const android = await createBounty(db, fourth.id, { requestId: key(1212), title: 'Test my walker robot app on Android', reward: 'A shout-out in my launch',
+    body: 'Install the beta, pair with the simulator, and tell me where it crashes. 20 minutes.' });
+  if (android.bounty) await offerOnBounty(db, first.id, android.bounty.id, { offer: true, note: 'I have a Pixel 6 and can do it tonight.' });
+  const icons = await createBounty(db, second.id, { requestId: key(1213), title: 'Draw five icons for my sky map', reward: '$25',
+    body: 'Simple line icons: star, planet, moon, comet, galaxy. SVG.' });
+  if (icons.bounty) {
+    await offerOnBounty(db, fourth.id, icons.bounty.id, { offer: true, note: 'Done icons like these before.' });
+    const taken = await changeBounty(db, second.id, icons.bounty.id, { assign: fourth.id, revision: icons.bounty.revision });
+    if (taken.bounty) await changeBounty(db, second.id, icons.bounty.id, { status: 'done', revision: taken.bounty.revision });
+  }
+  sqlite.prepare('INSERT INTO preview_seed VALUES (12)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];
@@ -383,7 +425,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js', '/playbooks.html', '/playbooks.js', '/bounties.html', '/bounties.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -414,7 +456,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?|playbooks(?:#(?:top|new|(?:edit-)?\d{1,16}))?|bounties(?:#(?:finished|new|\d{1,16}))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

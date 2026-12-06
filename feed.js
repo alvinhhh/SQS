@@ -16,13 +16,13 @@ export const FEED_PAGE = 20;
 export const FEED_DEPTH = 200;          // how far back each kind of post is read for the feed
 export const MAX_FOLLOWS = 500;
 export const MAX_BOOKMARKS = 500;
-export const BOOKMARK_KINDS = ['launch', 'launch-update', 'update', 'ask'];
+export const BOOKMARK_KINDS = ['launch', 'launch-update', 'update', 'ask', 'playbook', 'bounty'];
 export const MIN_SEARCH = 2;
 export const MAX_SEARCH = 80;
 const SEARCH_EACH = 6;
 const EXCERPT = 280;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
-const RANK = { launch: 0, 'launch-update': 1, update: 2, ask: 3 };
+const RANK = { launch: 0, playbook: 1, 'launch-update': 2, update: 3, ask: 4, bounty: 5 };
 
 const fold = (text) => String(text || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const excerpt = (text) => {
@@ -104,7 +104,7 @@ async function posts(db, reader, { extra = () => ({ sql: '', values: [] }), limi
     const { results } = await db.prepare(sql.replace('/*more*/', more.sql) + ` LIMIT ${Number(limit) | 0}`).bind(...before, reader, ...more.values).all();
     return results;
   };
-  const [launches, launchUpdates, progress, asks] = await Promise.all([
+  const [launches, launchUpdates, progress, asks, playbooks, bounties] = await Promise.all([
     run(`SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline AS text,
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes, ${commentCount('launch', 'l.id')} AS comments
       FROM member_launches l WHERE ${shown('l', 'launch')} /*more*/ ORDER BY l.id DESC`, 'l', 'launch'),
@@ -115,12 +115,18 @@ async function posts(db, reader, { extra = () => ({ sql: '', values: [] }), limi
       FROM profile_updates u WHERE u.deleted = 0 AND ${shown('u', 'update', 'u.seq')} /*more*/ ORDER BY u.seq DESC`, 'u', 'update'),
     run(`SELECT a.id, a.member_id AS memberId, a.day, a.created, a.kind AS askKind, a.title, a.body AS text, ${commentCount('ask', 'a.id')} AS comments
       FROM member_asks a WHERE a.resolved = 0 AND a.expires > ? AND ${shown('a', 'ask')} /*more*/ ORDER BY a.id DESC`, 'a', 'ask', [now]),
+    run(`SELECT b.id, b.member_id AS memberId, b.day, b.created, b.title, b.summary AS text, (SELECT COUNT(*) FROM playbook_votes v WHERE v.playbook_id = b.id) AS votes
+      FROM member_playbooks b WHERE ${shown('b', 'playbook')} /*more*/ ORDER BY b.id DESC`, 'b', 'playbook'),
+    run(`SELECT t.id, t.member_id AS memberId, t.day, t.created, t.title, t.body AS text, t.reward
+      FROM member_bounties t WHERE t.status = 'open' AND ${shown('t', 'bounty')} /*more*/ ORDER BY t.id DESC`, 't', 'bounty'),
   ]);
   return [
     ...launches.map((row) => ({ type: 'launch', ...row })),
     ...launchUpdates.map((row) => ({ type: 'launch-update', ...row })),
     ...progress.map((row) => ({ type: 'update', ...row })),
     ...asks.map((row) => ({ type: 'ask', ...row })),
+    ...playbooks.map((row) => ({ type: 'playbook', ...row })),
+    ...bounties.map((row) => ({ type: 'bounty', ...row })),
   ];
 }
 
@@ -129,7 +135,8 @@ function line(row, saved) {
     type: row.type, id: Number(row.id), memberId: row.memberId, day: row.day,
     ...(row.title ? { title: row.title } : {}), text: excerpt(row.text),
     comments: Number(row.comments || 0),
-    ...(row.type === 'launch' ? { votes: Number(row.votes || 0) } : {}),
+    ...(row.type === 'launch' || row.type === 'playbook' ? { votes: Number(row.votes || 0) } : {}),
+    ...(row.reward ? { reward: row.reward } : {}),
     ...(row.launchId ? { launchId: Number(row.launchId) } : {}),
     ...(row.askKind ? { askKind: row.askKind } : {}),
   };
@@ -195,7 +202,7 @@ export async function searchAll(db, readerId, members, query, now = Date.now()) 
   const has = (...columns) => '(' + columns.map((column) => `${column} LIKE ? ESCAPE '\\'`).join(' OR ') + ')';
   const run = async (sql, count, ...before) => (await db.prepare(sql + ` LIMIT ${SEARCH_EACH * 2}`).bind(...before, reader, ...Array(count).fill(like)).all()).results;
   const saved = await bookmarksOf(db, readerId);
-  const [launches, asks, updates, projects] = await Promise.all([
+  const [launches, asks, updates, projects, playbooks, bounties] = await Promise.all([
     run(`SELECT 'launch' AS type, l.id, l.member_id AS memberId, l.day, l.title, l.tagline AS text, ${commentCount('launch', 'l.id')} AS comments,
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes
       FROM member_launches l WHERE ${shown('l', 'launch')} AND ${has('l.title', 'l.tagline', 'l.body')} ORDER BY l.id DESC`, 3),
@@ -207,6 +214,10 @@ export async function searchAll(db, readerId, members, query, now = Date.now()) 
       WHERE (p.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = p.member_id AND g.visibility = 'private'))
         AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)
         AND ${has('p.title', 'p.description')} ORDER BY p.id DESC`, 2),
+    run(`SELECT 'playbook' AS type, b.id, b.member_id AS memberId, b.day, b.title, b.summary AS text, (SELECT COUNT(*) FROM playbook_votes v WHERE v.playbook_id = b.id) AS votes
+      FROM member_playbooks b WHERE ${shown('b', 'playbook')} AND ${has('b.title', 'b.summary', 'b.body')} ORDER BY b.id DESC`, 3),
+    run(`SELECT 'bounty' AS type, t.id, t.member_id AS memberId, t.day, t.title, t.body AS text, t.reward
+      FROM member_bounties t WHERE t.status = 'open' AND ${shown('t', 'bounty')} AND ${has('t.title', 't.body', 't.reward')} ORDER BY t.id DESC`, 3),
   ]);
   const keep = (rows) => rows.filter((row) => members.has(row.memberId)).slice(0, SEARCH_EACH);
   return {
@@ -216,6 +227,8 @@ export async function searchAll(db, readerId, members, query, now = Date.now()) 
     launches: keep(launches).map((row) => line(row, saved)),
     asks: keep(asks).map((row) => line(row, saved)),
     updates: keep(updates).map((row) => line(row, saved)),
+    playbooks: keep(playbooks).map((row) => line(row, saved)),
+    bounties: keep(bounties).map((row) => line(row, saved)),
     projects: keep(projects).map((row) => ({ id: Number(row.id), memberId: row.memberId, title: row.title, text: excerpt(row.text) })),
   };
 }

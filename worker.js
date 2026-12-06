@@ -9,7 +9,7 @@ import { HIDEABLE, bylineIdentity, cleanAdditions, cleanHide, detailView, listVi
 import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
-import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
+import { SECTIONS, changeProject, changeUpdate, createProject, linkedUpdate, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { changeTrip, createTrip, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
@@ -24,6 +24,8 @@ import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openRepor
 import { organizerStats } from './organizer.js';
 import { askReminders, digestWanted, markRead, noticesFor, notify, pruneNotices, setDigest, unreadCount, weeklyDigest } from './notifications.js';
 import { followerIds, homeFeed, isFollowing, searchAll, setBookmark, setFollow } from './feed.js';
+import { bountyFor, bountyList, changeBounty, createBounty, offerOnBounty } from './bounties.js';
+import { changePlaybook, createPlaybook, markHelpful, playbookFor, playbookList } from './playbooks.js';
 import { answerCoauthor, coauthoredIds, coauthorsOf, deleteVouch, dismissVouch, saveVouch, setCoauthor, vouchesFor } from './collab.js';
 import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
@@ -89,17 +91,18 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches', '/api/me/playbooks', '/api/me/bounties'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
-  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks|trips)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks|trips|playbooks|bounties)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
+  const marking = request.method === 'POST' ? /^\/api\/me\/(playbooks|bounties)\/([1-9]\d{0,15})\/(helpful|offer)$/.exec(url.pathname) : null;
   const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates|coauthors)$/.exec(url.pathname) : null;
   const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
   const loggingOut = request.method === 'POST' && url.pathname === '/auth/logout';
   const interaction = request.method === 'POST' && url.pathname === '/discord/interactions';
-  if (request.method !== 'GET' && !saving && !updating && !updatingNetwork && !updatingIntro && !acting && !writingComment && !loggingOut && !interaction) {
+  if (request.method !== 'GET' && !saving && !updating && !updatingNetwork && !updatingIntro && !acting && !marking && !writingComment && !loggingOut && !interaction) {
     return new Response('Method not allowed.', { status: 405 });
   }
   if (url.pathname !== '/robots.txt' && isCrawler(request.headers.get('User-Agent') || '')) {
@@ -120,7 +123,8 @@ async function route(request, env, ctx) {
   if (writingComment) return profileWrite(request, env, 'comment');
   if (updatingNetwork) return profileWrite(request, env, updatingNetwork[1] === 'contacts' ? 'contact' : 'wish', updatingNetwork[2]);
   if (updatingIntro) return profileWrite(request, env, 'intro-request', updatingIntro[1]);
-  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask', trips: 'trip' }[updating[1]], updating[2]);
+  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask', trips: 'trip', playbooks: 'playbook', bounties: 'bounty' }[updating[1]], updating[2]);
+  if (marking) return profileWrite(request, env, marking[3], marking[2]);
   if (acting && acting[2] === 'coauthors') return coauthorInvite(request, env, Number(acting[1]));
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
@@ -148,6 +152,10 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/network.html' : '/login.html');
     case '/asks':
       return page(request, env, (await readSession(request, env)) ? '/asks.html' : '/login.html');
+    case '/playbooks':
+      return page(request, env, (await readSession(request, env)) ? '/playbooks.html' : '/login.html');
+    case '/bounties':
+      return page(request, env, (await readSession(request, env)) ? '/bounties.html' : '/login.html');
     case '/organizer':
       return page(request, env, (await readSession(request, env)) ? '/organizer.html' : '/login.html');
     case '/inbox':
@@ -159,6 +167,8 @@ async function route(request, env, ctx) {
     case '/launches.js':
     case '/network.js':
     case '/asks.js':
+    case '/playbooks.js':
+    case '/bounties.js':
     case '/radar.js':
     case '/sunday.js':
     case '/organizer.js':
@@ -216,12 +226,22 @@ async function route(request, env, ctx) {
       return saving ? profileWrite(request, env, 'new-intro-request') : new Response(null, { status: 405 });
     case '/api/asks':
       return asks(request, env);
+    case '/api/playbooks':
+      return playbooks(request, env);
+    case '/api/playbook':
+      return playbook(request, env);
+    case '/api/bounties':
+      return bounties(request, env);
     case '/api/sunday':
       return sunday(request, env);
     case '/api/me/launches':
       return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
     case '/api/me/asks':
       return saving ? profileWrite(request, env, 'new-ask') : new Response(null, { status: 405 });
+    case '/api/me/playbooks':
+      return saving ? profileWrite(request, env, 'new-playbook') : new Response(null, { status: 405 });
+    case '/api/me/bounties':
+      return saving ? profileWrite(request, env, 'new-bounty') : new Response(null, { status: 405 });
     case '/api/radar':
       return radar(request, env);
     case '/api/me/status':
@@ -650,6 +670,8 @@ function describer(doc, members, identities) {
     else if (target.kind === 'comment') url = target.launchId ? '/launches#' + target.launchId + '-comments' : profileOf(target.pageOwner);
     else if (target.kind === 'update' || target.kind === 'page') url = profileOf(target.owner);
     else if (target.kind === 'vouch') url = profileOf(target.pageOwner);
+    else if (target.kind === 'playbook') url = '/playbooks#' + target.id;
+    else if (target.kind === 'bounty') url = '/bounties#' + target.id;
     else url = '/asks';
     return { author, ...(url ? { url } : {}) };
   };
@@ -711,6 +733,8 @@ function bylineMaker(members, shared) {
 function feedLine({ memberId, ...item }, byline, ownId) {
   const by = byline(memberId);
   const url = item.type === 'launch' ? '/launches#' + item.id
+    : item.type === 'playbook' ? '/playbooks#' + item.id
+      : item.type === 'bounty' ? '/bounties#' + item.id
     : item.type === 'launch-update' ? '/launches#' + item.launchId
       : item.type === 'ask' ? '/asks'
         : by.profileUrl || null;
@@ -744,7 +768,7 @@ async function home(request, env) {
 async function search(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
-  if (!env.DB) return json({ query: '', members: [], launches: [], asks: [], updates: [], projects: [] });
+  if (!env.DB) return json({ query: '', members: [], launches: [], asks: [], updates: [], playbooks: [], bounties: [], projects: [] });
   const { ownId, db, members, byline } = await readerContext(request, env, viewer);
   const { status, ...result } = await searchAll(db, ownId, members, asked.get('q') || '');
   if (status !== 200) return json(result, status);
@@ -763,6 +787,8 @@ async function search(request, env) {
     launches: result.launches.map(line),
     asks: result.asks.map(line),
     updates: result.updates.map(line),
+    playbooks: result.playbooks.map(line),
+    bounties: result.bounties.map(line),
     projects: result.projects.map((item) => feedLine({ ...item, type: 'project' }, byline, ownId)),
   });
 }
@@ -808,6 +834,67 @@ async function tellFollowers(db, memberId, launchId) {
   for (const followerId of await followerIds(db, memberId)) {
     await notify(db, { memberId: followerId, kind: 'followed-launch', actorId: memberId, targetKind: 'launch', targetId: launchId, once: true });
   }
+}
+
+// ---------- playbooks and bounties ----------
+
+async function playbookShown({ memberId, body, tree, revision, ...line }, env, doc, viewer, ownId) {
+  const members = await membersFor(doc, viewer, env);
+  const byline = bylineMaker(members, await allSharedProfileUrls(env.DB, await profileIndex(doc)));
+  return { ...line, ...byline(memberId), ...(tree ? { tree: await proxied(tree, env) } : {}),
+    ...(memberId === ownId ? { you: true, revision, ...(body !== undefined ? { body } : {}) } : {}) };
+}
+
+// Everyone's playbooks, newest or most helpful first, a page at a time.
+async function playbooks(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ playbooks: [], next: null, canWrite: false, subjects: subjectNames });
+  const { doc, ownId, db, members, byline } = await readerContext(request, env, viewer);
+  const { status, ...result } = await playbookList(db, ownId, { sort: asked.get('sort') || 'new', q: asked.get('q') || '', subject: asked.get('subject') || '', next: asked.get('next') });
+  if (status !== 200) return json(result, status);
+  return json({
+    playbooks: result.playbooks.filter((line) => members.has(line.memberId))
+      .map(({ memberId, revision, ...line }) => ({ ...line, ...byline(memberId), ...(memberId === ownId ? { you: true } : {}) })),
+    next: result.next, canWrite: Boolean(ownId && !doc.demo), subjects: subjectNames,
+  });
+}
+
+// One playbook in full.
+async function playbook(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'This playbook is unavailable.' }, 404);
+  const { doc, ownId, db, members } = await readerContext(request, env, viewer);
+  const found = await playbookFor(db, asked.get('id'), ownId);
+  if (!found || !members.has(found.memberId)) return json({ message: 'This playbook is unavailable.' }, 404);
+  return json({ playbook: await playbookShown(found, env, doc, viewer, ownId), canMark: Boolean(ownId) && found.memberId !== ownId, subjects: subjectNames });
+}
+
+// Names for a bounty's poster and taker, and for its poster the members who offered (by page key,
+// which is what choosing one sends back).
+async function bountiesShown(lines, env, doc, viewer, ownId) {
+  const members = await membersFor(doc, viewer, env);
+  const identities = await profileIndex(doc);
+  const byline = bylineMaker(members, await allSharedProfileUrls(env.DB, identities));
+  const person = (memberId) => ({ ...byline(memberId), ...(memberId === ownId ? { you: true } : {}) });
+  return lines.filter((line) => members.has(line.memberId)).map(({ memberId, takerId, offerList, revision, ...line }) => ({
+    ...linkedUpdate(line), ...byline(memberId),
+    ...(takerId && members.has(takerId) ? { taker: person(takerId) } : {}),
+    ...(memberId === ownId ? { you: true, revision,
+      offerList: (offerList || []).filter((offer) => members.has(offer.memberId))
+        .map((offer) => ({ ...person(offer.memberId), key: identities.byMember.get(offer.memberId), note: offer.note })) } : {}),
+  }));
+}
+
+// Open or finished bounties.
+async function bounties(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ bounties: [], canWrite: false });
+  const { doc, ownId, db } = await readerContext(request, env, viewer);
+  const { bounties: found } = await bountyList(db, ownId, { state: asked.get('state') === 'finished' ? 'finished' : 'open', mine: asked.get('mine') === '1' });
+  return json({ bounties: await bountiesShown(found, env, doc, viewer, ownId), canWrite: Boolean(ownId && !doc.demo) });
 }
 
 // ---------- co-authors and vouches ----------
@@ -955,6 +1042,8 @@ async function inbox(request, env, saving) {
     AND ${notHidden(kind, alias + '.id')}))`;
   const launchTitles = new Map((await lookup(`SELECT l.id, l.title FROM member_launches l WHERE l.id IN (?) AND ${visibleTo('l', 'launch')}`, launchIds, ownId)).map((r) => [String(r.id), r.title]));
   const askTitles = new Map((await lookup(`SELECT a.id, a.title FROM member_asks a WHERE a.id IN (?) AND ${visibleTo('a', 'ask')}`, ids('ask'), ownId)).map((r) => [String(r.id), r.title]));
+  const playbookTitles = new Map((await lookup(`SELECT b.id, b.title, b.member_id FROM member_playbooks b WHERE b.id IN (?) AND ${visibleTo('b', 'playbook')}`, ids('playbook'), ownId)).map((r) => [String(r.id), r.title]));
+  const bountyTitles = new Map((await lookup(`SELECT t.id, t.title, t.member_id FROM member_bounties t WHERE t.id IN (?) AND ${visibleTo('t', 'bounty')}`, ids('bounty'), ownId)).map((r) => [String(r.id), r.title]));
   const updateOwners = new Map((await lookup('SELECT seq, member_id FROM profile_updates WHERE seq IN (?)', ids('update'))).map((r) => [String(r.seq), r.member_id]));
   const introLabels = new Map((await lookup('SELECT id, target_label FROM intro_requests WHERE id IN (?) AND (requester_id = ? OR connector_id = ?)', ids('intro'), ownId, ownId))
     .map((r) => [String(r.id), r.target_label]));
@@ -974,6 +1063,8 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'intro') { url = '/network#requests'; title = introLabels.get(row.targetId) || null; }
     if (row.targetKind === 'week') url = '/sunday#' + row.targetId;
     if (row.targetKind === 'member') url = profileOf(row.targetId);
+    if (row.targetKind === 'playbook') { url = '/playbooks#' + row.targetId; title = playbookTitles.get(row.targetId) || null; }
+    if (row.targetKind === 'bounty') { url = '/bounties#' + row.targetId; title = bountyTitles.get(row.targetId) || null; }
     if (row.targetKind === 'vouch' && row.kind === 'vouch') url = profileOf(ownId);
     const actor = row.actorId ? members.get(row.actorId) : null;
     return {
@@ -1442,6 +1533,24 @@ async function profileWrite(request, env, action, id) {
     case 'ask':
       result = action === 'new-ask' ? await createAsk(db, memberId, input) : await changeAsk(db, memberId, id, input, deleting);
       if (result.ask) result.ask = await askBylined(result.ask, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
+      break;
+    case 'new-playbook':
+    case 'playbook':
+    case 'helpful':
+      result = action === 'new-playbook' ? await createPlaybook(db, memberId, input)
+        : action === 'helpful' ? await markHelpful(db, memberId, id, input) : await changePlaybook(db, memberId, id, input, deleting);
+      if (result.playbook) result.playbook = await playbookShown(result.playbook, env, doc, viewer, memberId);
+      break;
+    case 'new-bounty':
+    case 'bounty':
+    case 'offer':
+      if (action === 'bounty' && typeof input.assign === 'string') {
+        input.assign = await resolveProfile(doc, input.assign);
+        if (!input.assign) return json({ message: 'Choose one of the members who offered to take it.' }, 400);
+      }
+      result = action === 'new-bounty' ? await createBounty(db, memberId, input)
+        : action === 'offer' ? await offerOnBounty(db, memberId, id, input) : await changeBounty(db, memberId, id, input, deleting);
+      if (result.bounty) result.bounty = (await bountiesShown([result.bounty], env, doc, viewer, memberId))[0];
       break;
     case 'status': result = await saveStatus(db, memberId, input); break;
     case 'new-trip': result = await createTrip(db, memberId, input); break;

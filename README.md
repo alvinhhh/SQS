@@ -47,6 +47,10 @@ intro in full, searchable by subject, with their links and any contact details t
 | `feed.js` | The home feed, follows, saved posts and the one search box, with the same visibility rules as each post's own page. |
 | `public/home.html`, `public/home.js` | Home at `/home`: Everyone, Following and Saved, and search across members, launches, asks, updates and projects. |
 | `collab.js` | Co-authors on launches (invite, accept, leave) and vouches on member pages. |
+| `playbooks.js` | Playbooks: how-to guides in Markdown with up to three subjects, and helpful marks (counted, never named). |
+| `bounties.js` | Bounties: small tasks with a promised reward, offers to take them, and the poster's choice of taker. The site holds no money. |
+| `public/playbooks.html`, `public/playbooks.js` | Playbooks at `/playbooks`: newest or most helpful, search and subject filter, one in full at `#<id>`, and the editor. |
+| `public/bounties.html`, `public/bounties.js` | Bounties at `/bounties`: open and finished, offers, and the poster's tools. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
 | `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page, with the "Inbox (n)" link. |
 | `public/login.html` | The sign-in page. |
@@ -78,7 +82,7 @@ through `PREVIEW_ROLES`; the deployed Worker always uses the list in the file.
 ## Moderation and the organizer view
 
 Any signed-in member can report a launch, a launch update, a progress update, an ask or offer, a
-comment, a vouch or a README (`POST /api/me/reports`). Moderators work the queue at `/organizer`: reports are
+comment, a vouch, a playbook, a bounty or a README (`POST /api/me/reports`). Moderators work the queue at `/organizer`: reports are
 grouped by post with their reasons and notes, never with who sent them. Hiding a post
 (`POST /api/mod/actions`) keeps it from everyone but its author, who sees a note; nothing is deleted,
 and showing it again restores it as it was. Every action goes to `moderation_log`.
@@ -89,14 +93,15 @@ any member can see, so pages set to "Only you", hidden posts and private intro r
 
 ## Home, search, following and saving
 
-`/home` (`GET /api/home`) lists launches, launch updates, progress updates and open asks and offers,
+`/home` (`GET /api/home`) lists launches, launch updates, progress updates, playbooks, open bounties
+and open asks and offers,
 newest first, read with the same visibility rules as their own pages. "Following" narrows it to
 members the reader follows (`POST /api/me/follows` with a page key, from the Follow button on a
 member's page); "Saved" to the posts the reader saved (`POST /api/me/bookmarks`). Follows and saved
 posts are private to the member who made them; the followed member gets a notification and sees only
 a count. A new launch tells its author's followers. `GET /api/search` gives the best few of each
-kind: members (name, Discord username, subjects), launches, open asks and offers, progress updates
-and projects.
+kind: members (name, Discord username, subjects), launches, open asks and offers, progress updates,
+playbooks, open bounties and projects.
 
 ## Co-authors and vouches
 
@@ -106,6 +111,22 @@ with a page key, from the launch page). An invited member is named only after th
 leave, and the author can take anyone off; only the author edits. Members vouch for each other with a
 short note on the other's page (`POST /api/me/vouches`), one a pair. The member it is about can take
 any vouch off; vouches follow the page's "Only you" switch and can be reported and hidden.
+
+## Playbooks and bounties
+
+A playbook is a how-to guide: a title, a one-line summary, a Markdown body (rendered like a README)
+and up to three subjects (`POST /api/me/playbooks`, `PATCH`/`DELETE /api/me/playbooks/<id>`).
+`GET /api/playbooks` lists them newest or most helpful first (`sort=top`), with `q` and `subject`
+filters, 20 at a time; `GET /api/playbook?id=` gives one in full. Members mark a playbook helpful
+(`POST /api/me/playbooks/<id>/helpful`); the count is shown, never who.
+
+A bounty is a small task with what its poster offers for it (`POST /api/me/bounties`). Members offer to
+take an open bounty with an optional note (`POST /api/me/bounties/<id>/offer`). Only the poster sees
+who offered; they give it to one of them (`PATCH` with `assign` set to a page key), take it back
+(`assign: null`), mark it done, close it or open it again (`status`). Each offer goes to the poster's
+inbox; the member chosen hears when it is given to them and when it is marked done. The site holds no
+money. Both follow the page's
+"Only you" switch and can be reported and hidden.
 
 ## Notifications and scheduled upkeep
 

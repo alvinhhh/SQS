@@ -8,7 +8,7 @@ wireChrome(byId('theme'), byId('logout'), notice);
 const SCOPES = ['all', 'following', 'saved'];
 const HEADINGS = { all: 'Latest', following: 'Following', saved: 'Saved' };
 const NOTES = {
-  all: 'Launches, updates and open asks from every member, newest first.',
+  all: 'Launches, updates, playbooks, open asks and open bounties from every member, newest first.',
   following: 'Posts from the members you follow. Follow someone from their page.',
   saved: 'Posts you saved, latest first. Only you see this list.',
 };
@@ -17,10 +17,10 @@ const EMPTY = {
   following: 'Nothing here yet. Open a member’s page and choose Follow to see their posts here.',
   saved: 'Nothing saved yet. Choose Save on a post to keep it here.',
 };
-const KINDS = { launch: 'Launch', 'launch-update': 'Launch update', update: 'Update', ask: 'Ask', project: 'Project' };
+const KINDS = { launch: 'Launch', 'launch-update': 'Launch update', update: 'Update', ask: 'Ask', project: 'Project', playbook: 'Playbook', bounty: 'Bounty' };
 const ASK_KINDS = new Map([['feedback', 'Feedback'], ['intro', 'Intro'], ['collaborator', 'Collaborator'], ['offer', 'Offer'], ['other', 'Ask']]);
 // Only addresses on this site, in the forms the server makes.
-const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}|profile#[0-9a-f]{64}|asks)$/.test(url) ? url : null);
+const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}|profile#[0-9a-f]{64}|asks|playbooks#\d{1,16}|bounties#\d{1,16})$/.test(url) ? url : null);
 
 let scope = SCOPES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
 let next = null;
@@ -67,7 +67,9 @@ function postRow(item) {
   if (item.text) body.append(element('p', 'text', item.text));
   const meta = element('div', 'meta');
   if (item.type === 'launch') meta.append(element('span', '', '▲ ' + (item.votes || 0)));
-  if (item.type !== 'project') meta.append(element('span', '', item.comments === 1 ? '1 comment' : (item.comments || 0) + ' comments'));
+  if (item.type === 'playbook') meta.append(element('span', '', (item.votes || 0) + ' found it helpful'));
+  if (item.type === 'bounty' && item.reward) meta.append(element('span', '', 'Offers: ' + item.reward));
+  if (!['project', 'playbook', 'bounty'].includes(item.type)) meta.append(element('span', '', item.comments === 1 ? '1 comment' : (item.comments || 0) + ' comments'));
   if (!item.title && safeUrl(item.url)) meta.append(linkOr(item.type === 'update' ? 'On their page' : 'Open', item.url));
   if (canFollow && item.type !== 'project') meta.append(saveButton(item));
   body.append(meta);
@@ -140,6 +142,8 @@ async function runSearch(words) {
     group('Launches', view.launches.map(postRow), 'feed');
     group('Asks & offers', view.asks.map(postRow), 'feed');
     group('Updates', view.updates.map(postRow), 'feed');
+    group('Playbooks', (view.playbooks || []).map(postRow), 'feed');
+    group('Bounties', (view.bounties || []).map(postRow), 'feed');
     group('Projects', view.projects.map(postRow), 'feed');
     host.hidden = false;
     byId('list-heading').textContent = 'Search';
