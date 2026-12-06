@@ -20,7 +20,7 @@ const ZELDA = '917885545105997884';
 const GAGAN = '769301199346204692';
 const HASH = 'a'.repeat(32);
 
-test('the hardcoded roles: two moderators and three Academy staff', () => {
+test('the hardcoded roles: two catalog moderators and three Academy staff, all of whom moderate', () => {
   assert.equal(ROLES.size, 5);
   for (const id of [ALVIN, JB]) {
     assert.equal(isModerator(id), true);
@@ -29,7 +29,7 @@ test('the hardcoded roles: two moderators and three Academy staff', () => {
     assert.equal(flairOf(id).mod, true);
   }
   for (const id of [AMIT, ZELDA, GAGAN]) {
-    assert.equal(isModerator(id), false);
+    assert.equal(isModerator(id), true);
     assert.equal(canOrganize(id), true);
     assert.equal(isStaffEntry({ id }), true);
     assert.equal(flairOf(id).staff, true);

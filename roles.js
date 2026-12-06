@@ -1,8 +1,11 @@
 // Who has a role on the catalog, by Discord ID, and what it lets them do.
 //
 // - "mod": the people who built and run the catalog. They moderate posts and see the organizer view.
-// - "staff": founders and staff of the Academy. They see the organizer view, are listed apart from
-//   SQS members as the Academy team, and are left out of peer matching. They do not moderate.
+// - "staff": founders and staff of the Academy. They moderate posts and see the organizer view too,
+//   and are also listed apart from SQS members as the Academy team and left out of peer matching.
+//
+// The group decides how a name is shown (its flair and the Academy team), not what the person may do:
+// everyone with a role moderates.
 //
 // The flair is the short label shown beside the name, as on a forum.
 export const ROLES = new Map([
@@ -26,8 +29,8 @@ export function rolesFor(env) {
 }
 
 export const roleOf = (memberId, roles = ROLES) => roles.get(String(memberId || '')) || null;
-export const isModerator = (memberId, roles = ROLES) => roleOf(memberId, roles)?.group === 'mod';
-// Anyone with a role sees the organizer view.
+// Anyone with a role moderates and sees the organizer view.
+export const isModerator = (memberId, roles = ROLES) => Boolean(roleOf(memberId, roles));
 export const canOrganize = (memberId, roles = ROLES) => Boolean(roleOf(memberId, roles));
 
 // Academy staff: by role, or by the "Academy Staff" badge the operator can put on an entry.
