@@ -20,6 +20,29 @@ function confirming(actions, question, label, work, restore) {
   confirmingWhile(actions, question, label, work, restore, () => profile === current);
 }
 
+const shortDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+const fullDay = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+function parseIsoDay(iso) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!match) return null;
+  return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+}
+
+function formatDayRange(startDay, endDay) {
+  const start = parseIsoDay(startDay);
+  const end = parseIsoDay(endDay);
+  if (!start || !end) return startDay && endDay ? `${startDay} – ${endDay}` : startDay || endDay || '';
+  const nowYear = new Date().getUTCFullYear();
+  const showYear = start.getUTCFullYear() !== nowYear || end.getUTCFullYear() !== nowYear;
+  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
+  const sameMonth = sameYear && start.getUTCMonth() === end.getUTCMonth();
+  if (sameMonth && start.getUTCDate() === end.getUTCDate()) return (showYear ? fullDay : shortDay).format(start);
+  if (sameMonth) return `${shortDay.format(start)}–${end.getUTCDate()}${showYear ? ', ' + end.getUTCFullYear() : ''}`;
+  if (sameYear) return `${shortDay.format(start)} – ${shortDay.format(end)}${showYear ? ', ' + end.getUTCFullYear() : ''}`;
+  return `${fullDay.format(start)} – ${fullDay.format(end)}`;
+}
+
 // ---------- who they are ----------
 
 function paintWho() {
@@ -35,7 +58,64 @@ function paintWho() {
   }
   byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
   paintSeen();
+  paintLive();
   byId('who').hidden = false;
+}
+
+function paintLive() {
+  const host = byId('live');
+  const status = profile.status;
+  const trips = profile.trips || [];
+  const hasStatus = Boolean(status && (status.building || status.lookingFor || status.city));
+  const hasTrips = trips.length > 0;
+  if (!hasStatus && !hasTrips) {
+    if (!profile.canEdit) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    host.className = 'live-edit';
+    host.replaceChildren(pageLink('Update Now & trips', '/radar#me'));
+    host.hidden = false;
+    return;
+  }
+  host.className = 'live';
+  const nodes = [];
+  const head = element('div', 'live-head');
+  head.append(element('span', 'live-label', 'Now'));
+  if (status && status.city) {
+    const city = element('span', 'live-city' + (status.openToMeet ? ' open' : ''),
+      (status.openToMeet ? 'Open to meet · ' : '') + status.city);
+    head.append(city);
+  }
+  nodes.push(head);
+  if (status && status.building) {
+    const line = element('p', 'live-line');
+    line.append(element('strong', '', 'Building: '), status.building);
+    nodes.push(line);
+  }
+  if (status && status.lookingFor) {
+    const line = element('p', 'live-line');
+    line.append(element('strong', '', 'Looking for: '), status.lookingFor);
+    nodes.push(line);
+  }
+  if (hasTrips) {
+    const list = element('ul', 'live-trips');
+    for (const trip of trips) {
+      const item = element('li');
+      item.append(element('strong', '', trip.city), ' · ' + formatDayRange(trip.startDay, trip.endDay));
+      if (trip.note) item.append(' — ' + trip.note);
+      list.append(item);
+    }
+    nodes.push(list);
+  }
+  if (profile.canEdit) {
+    const edit = element('p', 'live-edit');
+    edit.append(pageLink('Update Now & trips', '/radar#me'));
+    nodes.push(edit);
+  }
+  host.replaceChildren(...nodes);
+  host.hidden = false;
 }
 
 // The page's own switch. Shown only to the member whose page it is.

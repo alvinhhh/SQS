@@ -127,6 +127,29 @@
   .tag-add:has(select:disabled) { opacity: .5; }
   .tag-add select:disabled { cursor: default; }
 
+  .now-strip {
+    max-width: 66ch;
+    margin: 0 0 12px;
+    padding: 6px 0 6px 12px;
+    border-left: 3px solid var(--ink);
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .now-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .now-label {
+    display: inline-block;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: var(--mark);
+    color: var(--on-mark);
+  }
+  .now-city { font-size: 13px; color: var(--quiet); }
+  .now-city.open { color: var(--ink); font-weight: 700; }
+  .now-line { margin: 3px 0 0; }
   .intro { max-width: 66ch; margin: 2px 0 0; font-size: 17px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
   .more { font-weight: 700; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .links { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 14px; font-size: 15px; overflow-wrap: anywhere; }
@@ -188,6 +211,8 @@
     .facts { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
     .tags { margin-top: 4px; }
     #member-tags { margin: 6px 0 0; }
+    .now-strip { margin: 12px 0 10px; }
+    .now-strip + .intro { margin-top: 0; }
     .intro { margin-top: 12px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
@@ -213,6 +238,7 @@
         <a href="/launches" class="theme go">Launches</a>
         <a href="/network" class="theme go">Network</a>
         <a href="/asks" class="theme go">Asks</a>
+        <a href="/radar" class="theme go">Radar</a>
         <a id="edit-profile" class="theme go" hidden>Edit my profile</a>
         <button type="button" id="theme" class="theme"></button>
         <button type="button" id="shot" class="theme" hidden>Screenshot top 5 matches</button>
@@ -255,7 +281,7 @@ import { commentThread } from '/catalog-client.js';
   // Someone who followed a link to a profile, a launch, the network or an ask and had to sign in first is taken on to it.
   try {
     var returnTo = sessionStorage.getItem('sqs-return');
-    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
+    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
   } catch (e) {}
 
   // What the reader has asked for. An empty sort lets the server choose: "For you" when the
@@ -679,6 +705,30 @@ import { commentThread } from '/catalog-client.js';
       notice.setAttribute('role', 'alert');
       notice.hidden = !tagNotice;
       main.append(memberTags(person), notice);
+    }
+    var now = person.now;
+    if (now && (now.building || now.lookingFor || now.city)) {
+      var strip = el('div', 'now-strip');
+      var head = el('div', 'now-head');
+      head.append(el('span', 'now-label', 'Now'));
+      if (now.city) {
+        var cityBadge = el('span', 'now-city' + (now.openToMeet ? ' open' : ''));
+        if (now.openToMeet) cityBadge.append('Open to meet · ');
+        cityBadge.append(highlight(now.city, terms));
+        head.append(cityBadge);
+      }
+      strip.append(head);
+      if (now.building) {
+        var buildingLine = el('p', 'now-line');
+        buildingLine.append(el('strong', '', 'Building: '), highlight(now.building, terms));
+        strip.append(buildingLine);
+      }
+      if (now.lookingFor) {
+        var lookingLine = el('p', 'now-line');
+        lookingLine.append(el('strong', '', 'Looking for: '), highlight(now.lookingFor, terms));
+        strip.append(lookingLine);
+      }
+      main.append(strip);
     }
     main.append(intro, links);
     li.append(side, main);

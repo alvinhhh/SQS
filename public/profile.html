@@ -51,6 +51,16 @@
   .seen { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 14px; font-size: 14px; }
   .seen span, .seen button { color: var(--quiet); }
   .seen button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .live { max-width: 66ch; margin-top: 16px; padding: 8px 0 8px 14px; border-left: 3px solid var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+  .live-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .live-label { display: inline-block; padding: 0 5px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: var(--mark); color: var(--on-mark); }
+  .live-city { font-size: 13px; color: var(--quiet); }
+  .live-city.open { color: var(--ink); font-weight: 700; }
+  .live-line { margin: 3px 0 0; }
+  .live-trips { margin: 8px 0 0; padding: 0; list-style: none; }
+  .live-trips li { margin-top: 3px; color: var(--quiet); }
+  .live-trips strong { color: var(--ink); }
+  .live-edit { margin: 10px 0 0; font-size: 14px; }
 
   /* ---------- the sections ---------- */
   section { border-top: 2px solid var(--ink); padding: 16px 0 44px; }
@@ -158,7 +168,7 @@
   <header class="top row">
     <div class="side">
       <a class="home" href="/">SQS Catalog</a>
-      <div class="tools"><a href="/launches">Launches</a><a href="/network">Network</a><a href="/asks">Asks</a><button type="button" id="theme"></button></div>
+      <div class="tools"><a href="/launches">Launches</a><a href="/network">Network</a><a href="/asks">Asks</a><a href="/radar">Radar</a><button type="button" id="theme"></button></div>
     </div>
     <div class="main">
       <p id="notice" role="status" hidden></p>
@@ -169,6 +179,7 @@
         <div id="facts" class="facts"></div>
         <div id="subjects" class="facts"></div>
         <div id="seen" class="seen" role="group" aria-label="Who can see this page" hidden></div>
+        <div id="live" class="live" hidden></div>
       </div>
     </div>
   </header>

@@ -32,6 +32,8 @@ intro in full, searchable by subject, with their links and any contact details t
 | `network.js` | Storage, grouping, wishlist matching and double opt-in intro requests for the warm-intro network. |
 | `public/asks.html`, `public/asks.js` | The Asks & Offers board: short, auto-expiring posts for feedback, intros, collaborators and help. |
 | `asks.js` | Storage, filtering and 14-day expiry for the Asks & Offers board. |
+| `public/radar.html`, `public/radar.js` | Live "Now" status board and opt-in city / travel radar with cohort overlap matching. |
+| `radar.js` | Storage, city normalization, trip validation, and overlap matching for live "Now" status and Radar. |
 | `readme.js` | Markdown to a short list of allowed tags and attributes, sent to the page as data. |
 | `image-proxy.js` | Fetches README pictures on the reader's behalf, from signed addresses only. |
 | `public/login.html` | The sign-in page. |

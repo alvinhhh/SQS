@@ -88,6 +88,33 @@ export const catalogSchema = [
     ask_id INTEGER NOT NULL REFERENCES member_asks(id) ON DELETE CASCADE,
     UNIQUE(member_id, request_id))`,
   'CREATE INDEX IF NOT EXISTS ask_comment_ask ON ask_comments(ask_id, id)',
+  // Opt-in live "Now" status and current city for the Radar page (separate from intro location).
+  `CREATE TABLE IF NOT EXISTS member_status (
+    member_id TEXT PRIMARY KEY,
+    building TEXT NOT NULL DEFAULT '',
+    looking_for TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    city_key TEXT NOT NULL DEFAULT '',
+    open_to_meet INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1
+  )`,
+  'CREATE INDEX IF NOT EXISTS member_status_city ON member_status(city_key)',
+  // Opt-in upcoming trips for IRL cohort overlap matching.
+  `CREATE TABLE IF NOT EXISTS member_trips (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    city TEXT NOT NULL,
+    city_key TEXT NOT NULL,
+    start_day TEXT NOT NULL,
+    end_day TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    revision INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(member_id, request_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS member_trip_owner ON member_trips(member_id, start_day)',
+  'CREATE INDEX IF NOT EXISTS member_trip_city ON member_trips(city_key, end_day)',
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text

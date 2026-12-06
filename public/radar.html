@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate">
+<title>Radar · SQS Catalog</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23ffe500'/%3E%3Ctext x='32' y='32' dy='.36em' text-anchor='middle' font-family='Helvetica Neue,Helvetica,Arial,sans-serif' font-size='30' font-weight='700' letter-spacing='-1.5' fill='%230c0c0b'%3ESC%3C/text%3E%3C/svg%3E">
+<style>
+  /* The same Swiss editorial register as the directory, profiles, and launches: narrow left
+     column for who/where/when, wide right column for what they are building and where they go. */
+  :root {
+    --paper: #ffffff;
+    --ink: #0c0c0b;
+    --quiet: #6e6a5e;
+    --mark: #ffe500;
+    --on-mark: #0c0c0b;
+    --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { --paper: #111110; --ink: #f2f0ea; --quiet: #9d988b; color-scheme: dark; }
+
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .page { max-width: 980px; margin: 0 auto; padding: 56px 24px 96px; }
+  .row { display: grid; grid-template-columns: minmax(170px, 26%) minmax(0, 1fr); column-gap: 40px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; padding: 0; border: 0; border-radius: 0; background: none; }
+  a, .tools button, .actions button, footer button, .inline-btn { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  @media (hover: hover) {
+    a:hover, button:hover { background: var(--mark); color: var(--on-mark); }
+    button:hover sup { color: inherit; }
+  }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  button:disabled { cursor: default; color: var(--quiet); }
+  @media (hover: hover) { button:disabled:hover { background: none; color: var(--quiet); } }
+
+  /* ---------- top: masthead on the left, tabs and filters on the right ---------- */
+  .top { padding-bottom: 28px; }
+  .home { font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; text-decoration: none; }
+  .tools { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 12px; font-size: 14px; }
+  .tools a[aria-current="page"] { font-weight: 700; text-decoration: none; background: var(--mark); color: var(--on-mark); padding: 0 5px; margin-left: -5px; }
+  .tools button { color: var(--quiet); }
+  h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.98; letter-spacing: -0.045em; overflow-wrap: anywhere; }
+  .lede { max-width: 46ch; margin: 14px 0 0; font-size: 20px; line-height: 1.35; letter-spacing: -0.01em; }
+  .you, .badge-mark { display: inline-block; padding: 1px 6px; font-size: 12px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
+  .badge-ink { display: inline-block; padding: 1px 6px; font-size: 12px; font-weight: 700; background: var(--ink); color: var(--paper); }
+  #notice, .issue { display: inline-block; margin: 0 0 14px; padding: 2px 6px; background: var(--mark); color: var(--on-mark); font-size: 14px; }
+  #only-you { display: block; max-width: 66ch; margin: 0 0 18px; padding: 8px 12px; border: 2px solid var(--ink); background: var(--mark); color: var(--on-mark); font-size: 14px; line-height: 1.45; }
+  #only-you a { color: var(--on-mark); font-weight: 700; }
+  .quiet { margin: 2px 0 0; color: var(--quiet); }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; }
+
+  /* ---------- primary tabs ---------- */
+  .tabs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-top: 22px; font-size: 15px; }
+  .tabs a { text-decoration: none; color: var(--quiet); padding: 2px 0; border-bottom: 2px solid transparent; }
+  .tabs a[aria-current="page"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--ink); }
+  .tabs a.cta { margin-left: auto; padding: 3px 10px; background: var(--ink); color: var(--paper); font-weight: 700; border-bottom: 0; }
+  .tabs a.cta[aria-current="page"] { background: var(--mark); color: var(--on-mark); }
+  @media (hover: hover) {
+    .tabs a:hover { background: var(--mark); color: var(--on-mark); }
+  }
+
+  /* ---------- search and city filters ---------- */
+  .controls { margin-top: 18px; }
+  .search-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 18px; }
+  #q {
+    flex: 1 1 240px; min-width: 0; padding: 4px 0 10px; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0;
+    background: none; color: inherit; font: inherit; font-size: 20px; letter-spacing: -0.01em; outline: none;
+    -webkit-appearance: none; appearance: none;
+  }
+  #q::placeholder { color: var(--quiet); opacity: 1; }
+  #q:focus { box-shadow: 0 2px 0 var(--ink); }
+  .toggle-btn {
+    padding: 3px 8px; border: 1px solid var(--ink); font-size: 14px; white-space: nowrap;
+  }
+  .toggle-btn[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); font-weight: 700; }
+  #clear-filters { font-size: 14px; color: var(--quiet); }
+
+  .city-pills { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 14px; font-size: 14px; }
+  .city-pill { margin: 0 -3px; padding: 1px 4px; text-align: left; }
+  .city-pill sup { margin-left: 2px; font-size: 0.7em; line-height: 0; color: var(--quiet); }
+  .city-pill[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); font-weight: 700; }
+  .city-pill[aria-pressed="true"] sup { color: inherit; }
+
+  /* ---------- overlaps callout ---------- */
+  .overlaps { margin: 0 0 28px; border: 2px solid var(--ink); padding: 16px 20px; }
+  .overlaps-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; margin-bottom: 12px; }
+  .overlaps-title { display: inline-block; padding: 1px 7px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; background: var(--mark); color: var(--on-mark); }
+  .overlap-list { margin: 0; padding: 0; list-style: none; }
+  .overlap-item + .overlap-item { margin-top: 14px; padding-top: 14px; border-top: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
+  .overlap-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+  .overlap-summary { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .overlap-filter { font-size: 13px; white-space: nowrap; }
+  .peer-chips { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; font-size: 14px; }
+  .peer-chip { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); }
+  .peer-chip .meta-note { font-size: 12px; color: var(--quiet); }
+
+  /* ---------- list views (Now, Cities, Trips) ---------- */
+  #loading, .empty-box { margin: 0; border-top: 5px solid var(--ink); padding: 24px 0 44px; }
+  .register { margin: 0; padding: 0; list-style: none; }
+  .entry { border-top: 2px solid var(--ink); padding: 18px 0 36px; }
+  .entry:first-child { border-top-width: 5px; }
+  .entry h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.18; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+  .entry .you { margin: 0 6px 6px 0; }
+  .facts { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts .handle { color: var(--ink); }
+  .tags { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 10px; font-size: 13px; color: var(--quiet); }
+
+  .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; font-size: 13px; }
+  .city-tag { padding: 1px 7px; border: 1px solid var(--ink); font-size: 13px; font-weight: 700; text-decoration: none; }
+  .trip-chip { padding: 1px 7px; border: 1px dashed var(--quiet); color: var(--quiet); font-size: 13px; text-decoration: none; }
+  .status-line { max-width: 66ch; margin: 4px 0 0; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+  .status-line .kicker { font-weight: 700; }
+
+  /* ---------- Cities view ---------- */
+  .cluster-group + .cluster-group { margin-top: 20px; }
+  .cluster-group h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
+  .cluster-list { margin: 0; padding: 0; list-style: none; }
+  .cluster-person + .cluster-person { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
+  .person-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; }
+  .person-head .who { font-weight: 700; }
+  .person-head .handle { font-size: 14px; color: var(--quiet); }
+  .person-head .dates { font-size: 14px; font-weight: 700; }
+  .person-note { max-width: 66ch; margin: 4px 0 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+  .person-note .kicker { font-weight: 700; }
+
+  /* ---------- Trips view ---------- */
+  .trip-dates { font-size: 18px; font-weight: 700; line-height: 1.2; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+  .trip-note { max-width: 66ch; margin: 8px 0 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+  .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 0; font-size: 15px; }
+  .by .who { font-weight: 700; }
+  .by .handle { font-size: 14px; color: var(--quiet); }
+
+  /* ---------- My Now & Trips editor ---------- */
+  .me-section { border-top: 2px solid var(--ink); padding: 20px 0 44px; }
+  .me-section.first { border-top-width: 5px; }
+  .me-section h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; }
+  .me-section .side .quiet { margin-top: 8px; font-size: 14px; }
+
+  form { max-width: 64ch; margin: 0; font-size: 15px; }
+  form label { display: block; margin: 16px 0 4px; font-size: 14px; font-weight: 700; }
+  form label:first-child { margin-top: 0; }
+  .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 16px 0 4px; }
+  .field-head:first-child { margin-top: 0; }
+  .field-head label { margin: 0; }
+  .char-count { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  form input[type="text"], form input[type="date"], form textarea {
+    width: 100%; padding: 6px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0;
+    background: none; color: inherit; font: inherit; outline: none;
+  }
+  form textarea { padding: 8px; border: 1px solid var(--ink); background: var(--paper); resize: vertical; min-height: 3.8em; }
+  form input[type="text"]:focus, form input[type="date"]:focus { box-shadow: 0 2px 0 var(--ink); }
+  .date-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+  .date-pair label { margin-top: 0; }
+  .check-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; font-size: 15px; cursor: pointer; }
+  .check-row input[type="checkbox"] { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--ink); cursor: pointer; }
+  .check-row.disabled { color: var(--quiet); cursor: default; }
+  .check-row.disabled input { cursor: default; }
+  form .note { margin: 6px 0 0; font-size: 13px; color: var(--quiet); }
+  form .actions { margin-top: 16px; font-size: 15px; }
+  form .actions button[type="submit"] { font-weight: 700; }
+  form .issue { margin: 12px 0 0; }
+
+  .my-trips { margin: 0 0 28px; padding: 0; list-style: none; max-width: 64ch; }
+  .my-trip { padding: 14px 0; border-bottom: 1px solid color-mix(in srgb, var(--ink) 25%, transparent); }
+  .my-trip:first-child { padding-top: 0; }
+  .my-trip-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 16px; }
+  .my-trip-head strong { font-weight: 700; }
+  .my-trip-head .dates { color: var(--quiet); font-size: 14px; font-variant-numeric: tabular-nums; }
+  .my-trip .trip-note { margin-top: 4px; font-size: 14px; }
+  .add-trip-box { max-width: 64ch; padding-top: 4px; }
+  .add-trip-box h3 { margin: 0 0 12px; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; }
+
+  footer { border-top: 2px solid var(--ink); padding-top: 14px; font-size: 14px; color: var(--quiet); }
+  footer p { max-width: 66ch; margin: 0; }
+  footer .side { display: flex; flex-direction: column; align-items: flex-start; }
+
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 22px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; margin-bottom: 24px; }
+    .tools { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; margin-top: 0; }
+    .tools a[aria-current="page"] { margin-left: 0; }
+    h1 { font-size: 40px; }
+    .lede { font-size: 18px; }
+    .tabs a.cta { margin-left: 0; }
+    #q { font-size: 18px; }
+    .entry { padding: 16px 0 28px; }
+    .entry .side, .me-section .side { margin-bottom: 12px; }
+    .facts { flex-direction: row; flex-wrap: wrap; gap: 2px 12px; }
+    .date-pair { grid-template-columns: 1fr; gap: 12px; }
+    .overlaps { padding: 14px; }
+    footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
+  }
+</style>
+<script>
+  // Apply a remembered light or dark choice before anything is drawn.
+  try {
+    var savedTheme = localStorage.getItem('sqs-theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="page">
+  <header class="top row">
+    <div class="side">
+      <a class="home" href="/">SQS Catalog</a>
+      <nav class="tools" aria-label="Primary">
+        <a href="/">Directory</a>
+        <a href="/launches">Launches</a>
+        <a href="/radar" aria-current="page">Radar</a>
+        <a id="my-page" hidden>My page</a>
+        <button type="button" id="theme"></button>
+      </nav>
+    </div>
+    <div class="main">
+      <p id="notice" role="status" hidden></p>
+      <p id="only-you" role="status" hidden></p>
+      <h1 id="heading">Radar</h1>
+      <p id="lede" class="lede">What SQS members are building right now, where they are, and where they’re headed.</p>
+      <nav id="tabs" class="tabs" aria-label="Radar views">
+        <a href="#" data-view="now" id="tab-now">Now</a>
+        <a href="#cities" data-view="cities" id="tab-cities">Cities</a>
+        <a href="#trips" data-view="trips" id="tab-trips">Trips</a>
+        <a href="#me" data-view="me" id="tab-me" class="cta" hidden>Update mine</a>
+      </nav>
+      <div id="controls" class="controls" hidden>
+        <div class="search-line">
+          <input id="q" type="search" autocomplete="off" spellcheck="false"
+                 placeholder="Search projects, cities, people, notes" aria-label="Search radar">
+          <button type="button" id="meet-toggle" class="toggle-btn" aria-pressed="false">Open to meet</button>
+          <button type="button" id="clear-filters" class="inline-btn" hidden>Clear filters</button>
+        </div>
+        <div id="city-pills" class="city-pills" role="group" aria-label="Filter by city" hidden></div>
+      </div>
+    </div>
+  </header>
+
+  <section id="overlaps" class="overlaps" aria-label="Your overlaps" hidden></section>
+
+  <p id="loading" class="row" aria-live="polite"><span class="side"></span><span class="main quiet" id="loading-text">Loading</span></p>
+
+  <main>
+    <div id="now-view" hidden>
+      <ol id="now-list" class="register"></ol>
+      <p id="now-empty" class="empty-box row" hidden><span class="side"></span><span class="main quiet" id="now-empty-body"></span></p>
+    </div>
+
+    <div id="cities-view" hidden>
+      <ol id="cities-list" class="register"></ol>
+      <p id="cities-empty" class="empty-box row" hidden><span class="side"></span><span class="main quiet" id="cities-empty-body"></span></p>
+    </div>
+
+    <div id="trips-view" hidden>
+      <ol id="trips-list" class="register"></ol>
+      <p id="trips-empty" class="empty-box row" hidden><span class="side"></span><span class="main quiet" id="trips-empty-body"></span></p>
+    </div>
+
+    <div id="me-view" hidden></div>
+  </main>
+
+  <footer class="row">
+    <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
+    <p class="main">Radar is opt-in and visible only to signed-in SQS members. Your current city and trips are separate from your Discord introduction.</p>
+  </footer>
+</div>
+<script type="module" src="/radar.js"></script>
+</body>
+</html>

@@ -234,6 +234,63 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 6').get())
   sqlite.prepare('INSERT INTO preview_seed VALUES (6)').run();
 }
 
+// And later still: sample live "Now" statuses, current cities, and overlapping upcoming trips.
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 7').get()) {
+  const [third, fourth, fifth] = [directory.students[2], directory.students[3], directory.students[4]];
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const isoDay = (offsetDays) => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date(now + offsetDays * dayMs));
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    return `${map.year}-${map.month}-${map.day}`;
+  };
+  const insertStatus = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_status (member_id, building, looking_for, city, city_key, open_to_meet, updated) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertStatus.run(
+    first.id,
+    'Interactive layer-by-layer diagrams for Feature Tracer',
+    'Beta testers who have never read an interpretability paper',
+    'San Francisco, CA', 'san francisco', 1, now - dayMs
+  );
+  insertStatus.run(
+    second.id,
+    '3D-printed $35 star tracker mount v2',
+    'Anyone who knows TMC2209 stepper tuning or dark-sky spots',
+    'Toronto, ON', 'toronto', 1, now - 2 * dayMs
+  );
+  insertStatus.run(
+    third.id,
+    'Short launch video essays for student hardware projects',
+    'Founders shipping a demo this month who want 60-second feedback',
+    'NYC', 'new york', 1, now - 3 * dayMs
+  );
+  insertStatus.run(
+    fourth.id,
+    'Walker Mk IV gait controller in embedded Rust',
+    'Mechanical engineers who have built cheap planetary actuators',
+    'SF', 'san francisco', 1, now - 6 * 60 * 60 * 1000
+  );
+  if (fifth) {
+    insertStatus.run(
+      fifth.id,
+      'Local-first notes graph for research papers',
+      'Collaborators interested in keyboard-first UI',
+      'New York, NY', 'new york', 0, now - 4 * dayMs
+    );
+  }
+  const insertTrip = sqlite.prepare(
+    'INSERT OR IGNORE INTO member_trips (member_id, request_id, city, city_key, start_day, end_day, note) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  );
+  insertTrip.run(first.id, 'preview-trip-first-nyc', 'New York, NY', 'new york', isoDay(5), isoDay(10), 'Visiting campus & open for coffee in Manhattan');
+  insertTrip.run(second.id, 'preview-trip-second-sf', 'SF', 'san francisco', isoDay(3), isoDay(8), 'In town for a hardware hackathon — happy to meet up');
+  insertTrip.run(third.id, 'preview-trip-third-sf', 'San Francisco, CA', 'san francisco', isoDay(4), isoDay(9), 'Filming cohort demos around Mission & Hayes Valley');
+  insertTrip.run(fourth.id, 'preview-trip-fourth-nyc', 'NYC', 'new york', isoDay(7), isoDay(12), 'Demoing the walker robot at a robotics meetup');
+  sqlite.prepare('INSERT INTO preview_seed VALUES (7)').run();
+}
+
 const secret = randomBytes(32).toString('hex');
 const env = {
   DISCORD_CLIENT_ID: 'local-fictional-preview', DISCORD_CLIENT_SECRET: 'unused-local-preview',
@@ -241,7 +298,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -268,7 +325,7 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);

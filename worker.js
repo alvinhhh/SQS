@@ -12,6 +12,7 @@ import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
+import { changeTrip, createTrip, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
@@ -72,11 +73,11 @@ async function route(request, env, ctx) {
   // Everything is read-only except saving additions and deliberately ending a session.
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
-      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks'].includes(url.pathname);
+      '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
-  // One update, project, launch, launch update or ask/offer of the member's own, changed or deleted.
-  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
+  // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
+  const updating = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/(updates|projects|launches|launch-updates|asks|trips)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // Something done to one launch: an upvote given or taken back, or an update added to it.
   const acting = request.method === 'POST' ? /^\/api\/me\/launches\/([1-9]\d{0,15})\/(vote|updates)$/.exec(url.pathname) : null;
   const writingComment = ['POST', 'DELETE'].includes(request.method) && url.pathname === '/api/me/comments';
@@ -103,7 +104,7 @@ async function route(request, env, ctx) {
   if (writingComment) return profileWrite(request, env, 'comment');
   if (updatingNetwork) return profileWrite(request, env, updatingNetwork[1] === 'contacts' ? 'contact' : 'wish', updatingNetwork[2]);
   if (updatingIntro) return profileWrite(request, env, 'intro-request', updatingIntro[1]);
-  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask' }[updating[1]], updating[2]);
+  if (updating) return profileWrite(request, env, { updates: 'update', projects: 'project', launches: 'launch', 'launch-updates': 'launch-update', asks: 'ask', trips: 'trip' }[updating[1]], updating[2]);
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
   switch (url.pathname) {
@@ -120,6 +121,8 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/profile.html' : '/login.html');
     case '/launches':
       return page(request, env, (await readSession(request, env)) ? '/launches.html' : '/login.html');
+    case '/radar':
+      return page(request, env, (await readSession(request, env)) ? '/radar.html' : '/login.html');
     case '/network':
       return page(request, env, (await readSession(request, env)) ? '/network.html' : '/login.html');
     case '/asks':
@@ -129,6 +132,7 @@ async function route(request, env, ctx) {
     case '/launches.js':
     case '/network.js':
     case '/asks.js':
+    case '/radar.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css': {
@@ -162,6 +166,12 @@ async function route(request, env, ctx) {
       return saving ? profileWrite(request, env, 'new-launch') : new Response(null, { status: 405 });
     case '/api/me/asks':
       return saving ? profileWrite(request, env, 'new-ask') : new Response(null, { status: 405 });
+    case '/api/radar':
+      return radar(request, env);
+    case '/api/me/status':
+      return saving ? profileWrite(request, env, 'status') : new Response(null, { status: 405 });
+    case '/api/me/trips':
+      return saving ? profileWrite(request, env, 'new-trip') : new Response(null, { status: 405 });
     case '/api/me/page':
       return saving ? profileWrite(request, env, 'page') : new Response(null, { status: 405 });
     case '/api/me/readme-preview':
@@ -408,6 +418,13 @@ async function directory(request, env) {
     const days = dates.get(list.memberIds[i]);
     if (days?.length) person.updateDates = days;
   });
+  if (env.DB && !doc.demo) {
+    const statuses = await statusesFor(await database(env), list.memberIds, ownId).catch(() => new Map());
+    page.entries.forEach((person, i) => {
+      const live = statuses.get(list.memberIds[i]);
+      if (live) person.now = live;
+    });
+  }
   const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
   // A member can choose their own subject tags, from the catalog's list. The revision says
   // whether they have chosen before (0: the tags are still the ones worked out for them).
@@ -442,7 +459,7 @@ async function profile(request, env) {
   const additions = await additionsFor(env, [memberId]);
   const person = memberProfile(doc, viewer, memberId, await hiddenChoices(env), additions.get(memberId));
   if (!person) return unavailable();
-  if (!env.DB) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [] });
+  if (!env.DB) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [], status: null, trips: [] });
   const db = await database(env);
   if (await db.prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) return unavailable();
 
@@ -450,6 +467,7 @@ async function profile(request, env) {
   const page = await pageFor(db, memberId);
   const shown = own || page.visibility !== 'private';
   const tree = shown ? await proxied(page.tree, env) : [];
+  const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
   return json({
     person,
     canEdit: own && !doc.demo,
@@ -460,6 +478,8 @@ async function profile(request, env) {
     launches: shown ? (await launchesBy(db, memberId, ownEntryId(doc, viewer))).map(({ memberId: owner, ...line }) => line) : [],
     // Oldest first, as the entry in the directory shows them.
     updates: await updatesFor(db, memberId, own),
+    status: live.status,
+    trips: live.trips,
   });
 }
 
@@ -668,6 +688,55 @@ async function networkRequests(request, env) {
   return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending });
 }
 
+// ---------- live "now" status & travel radar ----------
+
+// Live "Now" feed, opt-in city clusters, upcoming trips, and viewer overlaps.
+async function radar(request, env) {
+  const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  if (!env.DB) {
+    return json({
+      today: '',
+      nowItems: [],
+      cities: [],
+      citySummary: [],
+      trips: [],
+      overlaps: [],
+      myStatus: null,
+      myTrips: [],
+      totals: { nowCount: 0, cityCount: 0, tripCount: 0, overlapCount: 0 },
+      onlyYou: false,
+      mine: null,
+    });
+  }
+  const { doc } = await storedDirectory(request, env);
+  const ownId = ownEntryId(doc, viewer);
+  const db = await database(env);
+  const members = listedMembers(doc, viewer);
+  const identities = await profileIndex(doc);
+  const shared = await allSharedProfileUrls(db, identities);
+  const byline = (memberId) => {
+    const { name, discord, subjects } = members.get(memberId);
+    return {
+      author: name,
+      authorDiscord: discord,
+      subjects: subjects.slice(0, 4),
+      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
+    };
+  };
+  const feed = await radarFeed(db, ownId, members, byline, {
+    city: asked.get('city') || '',
+    q: asked.get('q') || '',
+    openToMeet: asked.get('meet') === '1',
+  });
+  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  return json({
+    ...feed,
+    onlyYou,
+    mine: ownId && !doc.demo ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
+  });
+}
+
 // ---------- asks & offers ----------
 
 async function allSharedProfileUrls(db, identities) {
@@ -783,6 +852,9 @@ async function profileWrite(request, env, action, id) {
       result = action === 'new-ask' ? await createAsk(db, memberId, input) : await changeAsk(db, memberId, id, input, deleting);
       if (result.ask) result.ask = await askBylined(result.ask, env, listedMembers(doc, viewer), await profileIndex(doc), memberId);
       break;
+    case 'status': result = await saveStatus(db, memberId, input); break;
+    case 'new-trip': result = await createTrip(db, memberId, input); break;
+    case 'trip': result = await changeTrip(db, memberId, id, input, deleting); break;
     case 'vote': result = await voteOnLaunch(db, memberId, id, input); break;
     case 'new-launch-update': result = await postLaunchUpdate(db, memberId, id, input); break;
     case 'launch-update': result = await changeLaunchUpdate(db, memberId, id, input, deleting); break;
