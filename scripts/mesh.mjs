@@ -22,7 +22,6 @@ import { withoutOmissions } from '../omissions.js';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
 import { matchScore } from './match-score.mjs';
-import { isStaffEntry } from '../roles.js';
 
 const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
 const MODEL = process.env.JEV_MODEL || 'jev-latest';
@@ -136,10 +135,7 @@ const messages = realDirectory ? maintenanceQuery('--remote', `SELECT m.*, a.hid
   LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`) : [];
 const roster = withChosenSubjects(includeMessages(directory, messages), chosen);
 const optOut = new Set(directory.optOut || []);
-// Academy staff are not anyone's peer: they are never scored, ranked, or given a ranking.
-const listed = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
-const people = listed.filter((s) => !isStaffEntry(s));
-const staff = listed.filter((s) => isStaffEntry(s));
+const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 
 let cache = {};
 try {
@@ -162,7 +158,7 @@ for (let i = 0; i < people.length; i++) {
   }
 }
 const todo = pairs.filter((pair) => !cache[pair.key] || cache[pair.key].print !== pair.print);
-console.log(`${people.length} people (${staff.length} Academy staff left out), ${pairs.length} pairs: ${todo.length} to score, ${pairs.length - todo.length} already scored.`);
+console.log(`${people.length} people, ${pairs.length} pairs: ${todo.length} to score, ${pairs.length - todo.length} already scored.`);
 if (dryRun) process.exit(0);
 
 if (todo.length && !process.env.TYPESAFE_API_KEY) {
@@ -283,9 +279,6 @@ for (const person of people) {
   if (bulk.has(person.id)) bulk.get(person.id).matches = person.matches;
   else messageMatches[person.id] = person.matches;
   if (person.matches.length) withMatches++;
-}
-for (const person of staff) {
-  if (bulk.has(person.id)) delete bulk.get(person.id).matches;
 }
 if (Object.keys(messageMatches).length) directory.messageMatches = messageMatches;
 else delete directory.messageMatches;
