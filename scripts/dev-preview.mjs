@@ -449,6 +449,11 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 14').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (14)').run();
 }
 
+// The printed sign-in link keeps working across restarts even after new links were made in the
+// preview (making one replaces the stored hash). Sessions from other links are left alone.
+sqlite.prepare("UPDATE guests SET token_hash = ? WHERE request_id = '00000000-0000-4000-8000-000000001401'")
+  .run(createHash('sha256').update(PREVIEW_GUEST_TOKEN).digest('hex'));
+
 // The guest board: the first member takes requests from guests and has one from Dana waiting;
 // Dana has a post on the board with one member interested.
 if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 15').get()) {
