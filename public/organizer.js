@@ -6,7 +6,7 @@ wireChrome(byId('theme'), byId('logout'), notice);
 
 const KIND_LABELS = {
   launch: 'Launch', 'launch-update': 'Launch update', update: 'Progress update', ask: 'Ask or offer',
-  comment: 'Comment', 'ask-comment': 'Comment on an ask', page: 'README', vouch: 'Vouch', playbook: 'Playbook', bounty: 'Bounty', 'post-comment': 'Comment',
+  comment: 'Comment', 'ask-comment': 'Comment on an ask', page: 'README', vouch: 'Vouch', playbook: 'Playbook', bounty: 'Bounty', 'post-comment': 'Comment', guest: 'Guest',
 };
 const REASON_LABELS = {
   spam: 'spam', harassment: 'harassment', 'personal-info': 'personal information', inappropriate: 'not appropriate', other: 'other',
@@ -141,7 +141,7 @@ function paintModeration(result) {
   byId('log-section').hidden = false;
   const log = byId('log');
   log.replaceChildren(...result.log.map((entry) => element('li', '', when.format(entry.created) + ' · ' + entry.actor + ' '
-    + { hide: 'hid', restore: 'showed again', dismiss: 'dismissed reports on' }[entry.action] + ' a ' + (KIND_LABELS[entry.kind] || entry.kind).toLowerCase()
+    + { hide: 'hid', restore: 'showed again', dismiss: 'dismissed reports on', approve: 'approved', unapprove: 'took back approval of', remove: 'removed' }[entry.action] + ' a ' + (KIND_LABELS[entry.kind] || entry.kind).toLowerCase()
     + (entry.note ? ': “' + entry.note + '”' : ''))));
   if (!result.log.length) log.append(element('li', 'empty', 'No actions yet.'));
 }

@@ -188,16 +188,24 @@ try {
     d1("UPDATE member_bounties SET taker_id = NULL, status = CASE WHEN status = 'taken' THEN 'open' ELSE status END, revision = revision + 1 WHERE taker_id = " + value);
     const [takerCheck] = d1('SELECT COUNT(*) AS remaining FROM member_bounties WHERE taker_id = ' + value);
     if (takerCheck.remaining !== 0) throw new Error('D1 removal could not be verified in member_bounties');
+    // Guests: their cosigns go, and with them any guest nobody else cosigns. Guests they nominated
+    // or approved stay in on other members' word, without this member's ID on them.
+    d1('DELETE FROM guest_cosigns WHERE member_id = ' + value);
+    d1('DELETE FROM guests WHERE NOT EXISTS (SELECT 1 FROM guest_cosigns c WHERE c.guest_id = guests.id)');
+    d1("UPDATE guests SET nominated_by = '' WHERE nominated_by = " + value);
+    d1("UPDATE guests SET approved_by = '' WHERE approved_by = " + value);
+    const [guestCheck] = d1('SELECT COUNT(*) AS remaining FROM guests WHERE nominated_by = ' + value + ' OR approved_by = ' + value);
+    if (guestCheck.remaining !== 0) throw new Error('D1 removal could not be verified in guests');
     // Comments other members left on this member's asks & offers go with the posts.
     d1('DELETE FROM ask_comments WHERE ask_id IN (SELECT id FROM member_asks WHERE member_id = ' + value + ')');
-    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','notifications','notification_settings','bookmarks','launch_coauthors','playbook_votes','member_playbooks','bounty_offers','member_bounties','post_comments')");
+    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','notifications','notification_settings','bookmarks','launch_coauthors','playbook_votes','member_playbooks','bounty_offers','member_bounties','post_comments','guest_sharing','guest_cosigns')");
     for (const { name } of tables) {
       d1('DELETE FROM ' + name + ' WHERE member_id = ' + value);
       const [check] = d1('SELECT COUNT(*) AS remaining FROM ' + name + ' WHERE member_id = ' + value);
       if (check.remaining !== 0) throw new Error('D1 removal could not be verified in ' + name);
     }
   }
-  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, their inbox and inbox setting, notifications that name them, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, playbooks with their helpful marks and the marks they gave, bounties with their offers and the offers they made, comments on their playbooks and bounties, their name as taker of bounties posted by others, reports they sent and moderation records about their posts, and member additions removed from D1.');
+  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, their inbox and inbox setting, notifications that name them, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, playbooks with their helpful marks and the marks they gave, bounties with their offers and the offers they made, comments on their playbooks and bounties, their name as taker of bounties posted by others, what they showed guests, their guest cosigns with any guest only they cosigned, their ID on guests they nominated or approved, reports they sent and moderation records about their posts, and member additions removed from D1.');
 } catch {
   failures.push('D1 deletion could not be verified. Rerun the command with the Discord ID.');
 }

@@ -4,12 +4,14 @@
 // they are a member of the server. The directory itself lives in Workers KV, never
 // in this repository.
 
-import { HIDEABLE, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
+import { HIDEABLE, ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
 import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, linkedUpdate, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
+import { GUEST_KINDS, MAX_COSIGNS, SHARE_KINDS, approveGuest, cosignGuest, guestForSession, guestForToken, guestList, guestSharing,
+  makeSignInLink, nominateGuest, removeGuest, saveGuestSharing, sharingMembers } from './guests.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { changeTrip, createTrip, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
@@ -91,7 +93,8 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches', '/api/me/playbooks', '/api/me/bounties'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/notifications', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches', '/api/me/playbooks', '/api/me/bounties',
+      '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -162,7 +165,17 @@ async function route(request, env, ctx) {
       return page(request, env, (await readSession(request, env)) ? '/inbox.html' : '/login.html');
     case '/home':
       return page(request, env, (await readSession(request, env)) ? '/home.html' : '/login.html');
+    case '/guests':
+      return page(request, env, (await readSession(request, env)) ? '/guests.html' : '/login.html');
+    case '/guest':
+      // The guests' own page. It holds nothing until a guest signs in with their link.
+      return page(request, env, '/guest.html');
+    case '/guest.js':
+      return script(request, env, url.pathname);
     case '/catalog-client.js':
+      // Guests' page uses its README drawing too.
+      if (!await readSession(request, env) && !await readGuestCookie(request, env)) return new Response(null, { status: 401 });
+      return script(request, env, url.pathname);
     case '/profile.js':
     case '/launches.js':
     case '/network.js':
@@ -174,6 +187,7 @@ async function route(request, env, ctx) {
     case '/organizer.js':
     case '/inbox.js':
     case '/home.js':
+    case '/guests.js':
       if (!await readSession(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
     case '/comments.css':
@@ -201,6 +215,22 @@ async function route(request, env, ctx) {
       return saving ? bookmark(request, env) : new Response(null, { status: 405 });
     case '/api/me/coauthors':
       return saving ? coauthorAnswer(request, env) : new Response(null, { status: 405 });
+    case '/api/guests':
+      return guestsPage(request, env);
+    case '/api/me/guests':
+      return saving ? guestAction(request, env) : new Response(null, { status: 405 });
+    case '/api/me/guest-sharing':
+      return saving ? saveSharing(request, env) : new Response(null, { status: 405 });
+    case '/api/guest/enter':
+      return saving ? guestEnter(request, env, url) : new Response(null, { status: 405 });
+    case '/api/guest/logout':
+      return saving ? guestLogout(request, url) : new Response(null, { status: 405 });
+    case '/api/guest/me':
+      return guestMe(request, env);
+    case '/api/guest/view':
+      return guestView(request, env);
+    case '/api/guest/item':
+      return guestItem(request, env);
     case '/api/me/vouches':
       return saving ? vouch(request, env) : new Response(null, { status: 405 });
     case '/api/me/reports':
@@ -1069,6 +1099,7 @@ async function inbox(request, env, saving) {
     if (row.targetKind === 'playbook') { url = '/playbooks#' + row.targetId; title = playbookTitles.get(row.targetId) || null; }
     if (row.targetKind === 'bounty') { url = '/bounties#' + row.targetId; title = bountyTitles.get(row.targetId) || null; }
     if (row.targetKind === 'vouch' && row.kind === 'vouch') url = profileOf(ownId);
+    if (row.targetKind === 'guest') { url = '/guests#' + row.targetId; title = row.meta && row.meta.name ? String(row.meta.name) : null; }
     if (row.targetKind === 'post-comment' && postComments.has(row.targetId)) {
       const { kind, target_id: postId } = postComments.get(row.targetId);
       url = (kind === 'bounty' ? '/bounties#' : '/playbooks#') + postId;
@@ -1587,12 +1618,14 @@ async function profileWrite(request, env, action, id) {
 // can hold forty pictures, and all any of them shows is a picture from the public web.
 async function image(request, env, ctx) {
   if (request.method !== 'GET') return new Response(null, { status: 405 });
+  // Members, and guests for the pictures in what members show them.
   const session = await readSession(request, env, false);
-  if (!session) return new Response(null, { status: 401 });
+  const guest = session ? null : await readGuestCookie(request, env);
+  if (!session && !guest) return new Response(null, { status: 401 });
   const limiter = env.IMAGE_LIMITER;
   return serveImage(request, env.SESSION_SECRET, {
     ctx,
-    limit: limiter ? async () => (await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success : null,
+    limit: limiter ? async () => (await limiter.limit({ key: 'image:' + (session ? session.id || 'unknown' : 'guest-' + guest.g) })).success : null,
   });
 }
 
@@ -1831,6 +1864,255 @@ async function callback(request, url, env) {
     env,
   );
   return redirect('/', [clearState, cookie(SESSION_COOKIE, session, SESSION_SECONDS, url)]);
+}
+
+// ---------- guests ----------
+//
+// Members nominate and cosign guests (investors, angels, people hiring, mentors) on /guests. A guest
+// who is in signs in with a private link instead of Discord, gets a cookie of their own (never the
+// member cookie: every member route still treats them as signed out), and reads /guest: only what
+// members chose to show guests, and nothing about anyone else.
+
+const GUEST_COOKIE = 'sqs_guest';
+const GUEST_SECONDS = 7 * 24 * 60 * 60;
+
+// Names for the members who cosign a guest. Cosigners who left the directory are not named.
+function guestShown(guest, members, ownId, moderator) {
+  const { cosigners, lastSeen, ...rest } = guest;
+  const named = cosigners.filter((id) => members.has(id)).map((id) => members.get(id).name);
+  return { ...rest, cosigners: named, cosignCount: cosigners.length,
+    // When the guest last read the site: for the members who let them in, and for moderators.
+    ...((guest.cosigned || moderator) && lastSeen ? { lastSeen } : {}) };
+}
+
+// The list of guests, what the reader shares with guests, and what the reader may do.
+async function guestsPage(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const moderator = isModerator(viewer.id, rolesFor(env));
+  const choices = { kinds: GUEST_KINDS, shareKinds: SHARE_KINDS, maxCosigns: MAX_COSIGNS };
+  if (!env.DB) return json({ guests: [], sharing: null, canNominate: false, moderator, ...choices });
+  const { doc, ownId, db, members } = await readerContext(request, env, viewer);
+  const guests = await guestList(db, ownId || '');
+  return json({
+    guests: guests.map((guest) => guestShown(guest, members, ownId, moderator)),
+    sharing: ownId ? await guestSharing(db, ownId) : null,
+    canNominate: Boolean(ownId && !doc.demo), moderator, ...choices,
+  });
+}
+
+// What the reader shows guests: { shares: ['page', 'launches', 'asks', 'playbooks'], age: true | false }.
+async function saveSharing(request, env) {
+  const { refusal, input, ownId, db } = await launchOwnerInput(request, env);
+  if (refusal) return refusal;
+  const { status, ...result } = await saveGuestSharing(db, ownId, input);
+  return json(result, status);
+}
+
+// { action: 'nominate', name, firm, kind, looking, site, requestId } | { action, id } where action is
+// cosign, uncosign or link for members, and approve, unapprove or remove for moderators and staff.
+async function guestAction(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc, ownId, db, members } = await readerContext(request, env, viewer);
+  const moderator = isModerator(viewer.id, rolesFor(env));
+  const shown = (result) => (result.guest ? { ...result, guest: guestShown(result.guest, members, ownId, moderator) } : result);
+  const action = String(input.action || '');
+  if (['approve', 'unapprove', 'remove'].includes(action)) {
+    if (!moderator) return json({ message: 'Only moderators and Academy staff can do this.' }, 403);
+    const result = action === 'remove' ? await removeGuest(db, input.id) : await approveGuest(db, viewer.id, input.id, action === 'approve');
+    if (result.status === 200) {
+      await db.prepare('INSERT INTO moderation_log (actor_id, action, kind, target_id, note, created) VALUES (?, ?, ?, ?, ?, ?)')
+        .bind(viewer.id, action, 'guest', String(input.id), '', Date.now()).run().catch(() => {});
+      if (result.became) await guestIn(db, result.guest, viewer.id);
+    }
+    const { status, became, ...rest } = shown(result);
+    return json(rest, status);
+  }
+  if (action === 'link') {
+    const result = await makeSignInLink(db, ownId || '', input.id, moderator);
+    if (result.status !== 200) return json({ message: result.message }, result.status);
+    return json({ link: new URL(request.url).origin + '/guest#' + result.token });
+  }
+  if (!ownId || doc.demo) return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+  let result;
+  if (action === 'nominate') result = await nominateGuest(db, ownId, input);
+  else if (action === 'cosign' || action === 'uncosign') result = await cosignGuest(db, ownId, input.id, action === 'cosign');
+  else return json({ message: 'Reload and try again.' }, 400);
+  if (result.status === 200 && result.became) await guestIn(db, result.guest, ownId);
+  const { status, became, ...rest } = shown(result);
+  return json(rest, status);
+}
+
+// Tells everyone who cosigns a guest that the guest is in, so one of them can send the sign-in link.
+async function guestIn(db, guest, actorId) {
+  const { results } = await db.prepare('SELECT member_id FROM guest_cosigns WHERE guest_id = ?').bind(guest.id).all();
+  for (const { member_id: memberId } of results) {
+    await notify(db, { memberId, kind: 'guest-in', actorId, targetKind: 'guest', targetId: guest.id, meta: { name: guest.name } });
+  }
+}
+
+async function sealGuest(data, env) {
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(data)));
+  // Signed over a different text than a member session, so neither cookie can pass for the other.
+  const signature = await crypto.subtle.sign('HMAC', await sessionKey(env), new TextEncoder().encode('guest:' + payload));
+  return payload + '.' + toBase64Url(new Uint8Array(signature));
+}
+
+async function readGuestCookie(request, env) {
+  const [payload, signature] = (readCookie(request, GUEST_COOKIE) || '').split('.');
+  if (!payload || !signature) return null;
+  try {
+    const valid = await crypto.subtle.verify('HMAC', await sessionKey(env), fromBase64Url(signature), new TextEncoder().encode('guest:' + payload));
+    if (!valid) return null;
+    const data = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+    return data.kind === 'guest' && Number.isSafeInteger(data.g) && data.exp > Date.now() ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// The checks for a guest's own requests: the page's own request, a guest still let in whose link
+// has not changed, and an allowance per minute.
+async function allowGuest(request, env, limiter, what) {
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  const origin = request.headers.get('Origin');
+  if (request.headers.get('X-Catalog-Page') !== '1' || (fetchSite && fetchSite !== 'same-origin')
+      || (origin && origin !== new URL(request.url).origin)) {
+    return { refusal: json({ error: 'page_only' }, 403) };
+  }
+  const cookieData = await readGuestCookie(request, env);
+  if (!cookieData || !env.DB) return { refusal: json({ error: 'sign_in_required' }, 401) };
+  const db = await database(env);
+  const guest = await guestForSession(db, cookieData.g, cookieData.v);
+  if (!guest) return { refusal: json({ error: 'sign_in_required' }, 401) };
+  if (limiter) {
+    const { success } = await limiter.limit({ key: `guest-${what}:${guest.id}` });
+    if (!success) {
+      console.log(`Rate limit reached by guest ${guest.id} (${what})`);
+      return { refusal: json({ error: 'slow_down' }, 429, { 'Retry-After': '60' }) };
+    }
+  }
+  return { guest, db, asked: new URLSearchParams(request.headers.get('X-Catalog-Query') || '') };
+}
+
+// { token } from the sign-in link: a guest cookie if the guest is still in.
+async function guestEnter(request, env, url) {
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  if (request.headers.get('X-Catalog-Page') !== '1' || (fetchSite && fetchSite !== 'same-origin')) return json({ error: 'page_only' }, 403);
+  if (!env.DB) return json({ message: 'Signing in is unavailable.' }, 503);
+  if (env.DETAIL_LIMITER) {
+    const { success } = await env.DETAIL_LIMITER.limit({ key: 'guest-enter:' + (request.headers.get('CF-Connecting-IP') || 'unknown') });
+    if (!success) return json({ message: 'Wait a minute and try again.' }, 429, { 'Retry-After': '60' });
+  }
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const found = await guestForToken(await database(env), input.token);
+  if (!found) return json({ message: 'This link no longer works. Ask the member who sent it for a new one.' }, 404);
+  const sealed = await sealGuest({ kind: 'guest', g: found.id, v: found.version, sid: randomToken(), exp: Date.now() + GUEST_SECONDS * 1000 }, env);
+  return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(GUEST_COOKIE, sealed, GUEST_SECONDS, url) } });
+}
+
+function guestLogout(request, url) {
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  if (request.headers.get('X-Catalog-Page') !== '1' || (fetchSite && fetchSite !== 'same-origin')) return json({ error: 'page_only' }, 403);
+  return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(GUEST_COOKIE, '', 0, url) } });
+}
+
+// Who may be shown to guests, for each kind of post: listed members who turned that kind on.
+async function guestReach(request, env, db) {
+  const { doc } = await storedDirectory(request, env);
+  const members = listedMembers(doc, {}, rolesFor(env));
+  const identities = await profileIndex(doc);
+  const sharing = {};
+  for (const kind of SHARE_KINDS) {
+    sharing[kind] = new Map([...await sharingMembers(db, kind)].filter(([id]) => members.has(id)));
+  }
+  // A guest's byline: the name, and the page key only if the member shows guests their page.
+  const byline = (memberId) => ({
+    author: members.get(memberId).name,
+    ...(sharing.page.has(memberId) ? { authorKey: identities.byMember.get(memberId) } : {}),
+  });
+  return { doc, members, identities, sharing, byline };
+}
+
+// Who the guest is and who let them in.
+async function guestMe(request, env) {
+  const { refusal, guest } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const { doc } = await storedDirectory(request, env);
+  const members = listedMembers(doc, {}, rolesFor(env));
+  return json({ guest: { name: guest.name, firm: guest.firm, kind: guest.kind, cosigners: guest.cosigners.filter((id) => members.has(id)).map((id) => members.get(id).name) } });
+}
+
+// Everything guests may read, newest first: people, launches, open asks and playbooks.
+async function guestView(request, env) {
+  const { refusal, db, asked } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const { members, sharing, byline } = await guestReach(request, env, db);
+  const tab = asked.get('tab') || 'people';
+  if (tab === 'people') {
+    const people = [...sharing.page.keys()].map((memberId) => ({ ...byline(memberId), subjects: members.get(memberId).subjects.slice(0, 4) }))
+      .sort((a, b) => a.author.localeCompare(b.author));
+    return json({ people });
+  }
+  if (tab === 'launches') {
+    const { status, message, launches: found, next } = await launchFeed(db, '', { sort: asked.get('sort') === 'top' ? 'top' : 'new', next: asked.get('next') });
+    if (status !== 200) return json({ message }, status);
+    return json({ next, launches: found.filter((line) => sharing.launches.has(line.memberId))
+      .map(({ memberId, revision, voted, ...line }) => ({ ...line, ...byline(memberId) })) });
+  }
+  if (tab === 'asks') {
+    const feed = await asksFeed(db, null, sharing.asks, byline, { state: 'open' });
+    return json({ asks: feed.asks });
+  }
+  if (tab === 'playbooks') {
+    const { status, message, playbooks: found, next } = await playbookList(db, '', { sort: asked.get('sort') === 'top' ? 'top' : 'new', next: asked.get('next') });
+    if (status !== 200) return json({ message }, status);
+    return json({ next, playbooks: found.filter((line) => sharing.playbooks.has(line.memberId))
+      .map(({ memberId, revision, marked, ...line }) => ({ ...line, ...byline(memberId) })) });
+  }
+  return json({ message: 'Reload and try again.' }, 400);
+}
+
+// One person's page, launch or playbook in full, if its member shows that to guests.
+async function guestItem(request, env) {
+  const { refusal, db, asked } = await allowGuest(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  const { doc, members, sharing, byline } = await guestReach(request, env, db);
+  const kind = asked.get('kind');
+  const unavailable = () => json({ message: 'This is unavailable.' }, 404);
+  if (kind === 'person') {
+    const memberId = await resolveProfile(doc, asked.get('key'));
+    if (!memberId || !sharing.page.has(memberId)) return unavailable();
+    const page = await pageFor(db, memberId);
+    const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
+    const age = sharing.page.get(memberId).age ? ageFor(doc, memberId, await hiddenChoices(env)) : null;
+    const launches = sharing.launches.has(memberId)
+      ? (await launchesBy(db, memberId, '')).map(({ memberId: _, revision, voted, ...line }) => line) : [];
+    return json({ person: {
+      ...byline(memberId), subjects: members.get(memberId).subjects, ...(age !== null ? { age } : {}),
+      tree: pageHidden ? [] : await proxied(page.tree, env),
+      projects: (await projectsFor(db, memberId)).map(({ revision, ...project }) => project),
+      launches,
+    } });
+  }
+  if (kind === 'launch') {
+    const found = await launchFor(db, asked.get('id'), '');
+    if (!found || !sharing.launches.has(found.memberId)) return unavailable();
+    const { memberId, revision, voted, body, tree, updates, ...line } = found;
+    return json({ launch: { ...line, ...byline(memberId), tree: await proxied(tree, env), updates: updates.map(({ revision: _, ...update }) => update) } });
+  }
+  if (kind === 'playbook') {
+    const found = await playbookFor(db, asked.get('id'), '');
+    if (!found || !sharing.playbooks.has(found.memberId)) return unavailable();
+    const { memberId, revision, marked, body, tree, ...line } = found;
+    return json({ playbook: { ...line, ...byline(memberId), tree: await proxied(tree, env) } });
+  }
+  return unavailable();
 }
 
 // ---------- sessions: a signed cookie plus a revocation list ----------

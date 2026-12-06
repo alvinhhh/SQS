@@ -52,6 +52,9 @@ intro in full, searchable by subject, with their links and any contact details t
 | `bounties.js` | Bounties: small tasks with a promised reward, offers to take them, and the poster's choice of taker. The site holds no money. |
 | `public/playbooks.html`, `public/playbooks.js` | Playbooks at `/playbooks`: newest or most helpful, search and subject filter, one in full at `#<id>`, and the editor. |
 | `public/bounties.html`, `public/bounties.js` | Bounties at `/bounties`: open and finished, offers, and the poster's tools. |
+| `guests.js` | Guests: nominating, cosigning and approving them, their sign-in links, and what each member shows them. |
+| `public/guests.html`, `public/guests.js` | Guests at `/guests`: the members' list, nominating, cosigning, sign-in links and the sharing switches. |
+| `public/guest.html`, `public/guest.js` | The guests' own page at `/guest`: sign-in by link, then people, launches, asks and playbooks members chose to show. |
 | `notifications.js` | The in-site inbox: adding, folding and reading notifications, plus the scheduled reminders, digest and pruning. |
 | `public/inbox.html`, `public/inbox.js` | The inbox at `/inbox`. `mountNav()` in `catalog-client.js` builds the same site navigation on every page: Home and Directory, then Build, Connect and You groups, the "Inbox (n)" link, and a search box that opens Home's results (`/home#q=<words>`; Home takes the words out of the address at once). "/" focuses the search box. |
 | `public/login.html` | The sign-in page. |
@@ -129,6 +132,27 @@ who offered; they give it to one of them (`PATCH` with `assign` set to a page ke
 inbox; the member chosen hears when it is given to them and when it is marked done. The site holds no
 money. Both follow the page's
 "Only you" switch and can be reported and hidden.
+
+## Guests
+
+Guests are investors, angels, people hiring and mentors from outside SQS (`guests.js`). A member
+nominates one at `/guests` (`POST /api/me/guests` with `action: 'nominate'`); that is the first cosign.
+The guest is in once a second member cosigns (`cosign`) or a moderator or Academy staff member
+approves (`approve`). Cosigners can take their cosign back (`uncosign`); a guest with no cosigns is
+deleted. Moderators can also `unapprove` and `remove`. Each member cosigns up to five guests.
+When a guest gets in, every cosigner gets a `guest-in` notice.
+
+Guests never sign in with Discord. A cosigner or a moderator makes a sign-in link (`link`), shown
+once and stored only as a SHA-256 hash, and sends it themselves. `/guest#<token>` trades it for a
+`sqs_guest` cookie at `POST /api/guest/enter`. That cookie is HMAC-signed over a different text than
+the member cookie, so neither passes for the other, and every member route treats a guest as signed
+out. A new link, a lost cosign or approval, or removal ends the guest's sessions on their next request.
+
+Members choose what guests see (`POST /api/me/guest-sharing`): any of their page and projects,
+launches, asks and offers, and playbooks, and their age with their page. Nothing is shown until they
+turn it on, and a page set to "Only you" shows guests nothing. Guests read `GET /api/guest/view`
+(`tab`: people, launches, asks or playbooks) and `GET /api/guest/item` (`kind`: person, launch or
+playbook), with names but never Discord usernames, avatars, contact details or comments.
 
 ## Notifications and scheduled upkeep
 

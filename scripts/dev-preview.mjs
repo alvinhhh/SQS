@@ -1,7 +1,7 @@
 // Local-only preview adapter: fictional records, an isolated SQLite file, no cloud credentials.
 // This file is never imported by or deployed with the Cloudflare Worker.
 import { createServer } from 'node:http';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,6 +11,7 @@ import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
 import { createPlaybook, markHelpful } from '../playbooks.js';
 import { changeBounty, createBounty, offerOnBounty } from '../bounties.js';
+import { cosignGuest, nominateGuest, saveGuestSharing } from '../guests.js';
 import { d1Adapter } from './sqlite-adapter.mjs';
 import { previewBanner, previewRequestAllowed } from './preview-http.mjs';
 
@@ -426,6 +427,27 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 13').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (13)').run();
 }
 
+// Guests: three members show guests some of their work, the first with their age. One guest is
+// in (two cosigns) with a fixed sign-in link printed below; another waits for a second cosign.
+const PREVIEW_GUEST_TOKEN = 'preview-guest-link-only-works-on-this-machine';
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 14').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  await saveGuestSharing(db, first.id, { shares: ['page', 'launches', 'asks', 'playbooks'], age: true });
+  await saveGuestSharing(db, second.id, { shares: ['page', 'launches'], age: false });
+  await saveGuestSharing(db, third.id, { shares: ['launches', 'playbooks'], age: false });
+  const dana = await nominateGuest(db, second.id, { requestId: '00000000-0000-4000-8000-000000001401', name: 'Dana Reyes', firm: 'Northbeam Ventures',
+    kind: 'investor', looking: 'Pre-seed teams building tools for students and teachers. Happy to give feedback on a deck.', site: 'https://example.com' });
+  if (dana.guest) {
+    await cosignGuest(db, fourth.id, dana.guest.id, true);
+    sqlite.prepare('UPDATE guests SET token_hash = ?, token_version = 1 WHERE id = ?').run(createHash('sha256').update(PREVIEW_GUEST_TOKEN).digest('hex'), dana.guest.id);
+    sqlite.prepare("INSERT INTO notifications (member_id, kind, actor_id, target_kind, target_id, meta, created) VALUES (?, 'guest-in', ?, 'guest', ?, ?, ?)")
+      .run(second.id, fourth.id, String(dana.guest.id), JSON.stringify({ name: 'Dana Reyes' }), Date.now() - 3600000);
+  }
+  await nominateGuest(db, third.id, { requestId: '00000000-0000-4000-8000-000000001402', name: 'Sam Okafor', firm: 'Lumen Robotics',
+    kind: 'hiring', looking: 'Two summer interns who have shipped something with hardware. Remote is fine.', site: '' });
+  sqlite.prepare('INSERT INTO preview_seed VALUES (14)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would (add ?digest=1 for the Sunday digest).
 async function runUpkeep(digest) {
   const jobs = [];
@@ -446,7 +468,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js', '/playbooks.html', '/playbooks.js', '/bounties.html', '/bounties.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/inbox.html', '/inbox.js', '/home.html', '/home.js', '/playbooks.html', '/playbooks.js', '/bounties.html', '/bounties.js', '/guests.html', '/guests.js', '/guest.html', '/guest.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -477,19 +499,24 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?|playbooks(?:#(?:top|new|(?:edit-)?\d{1,16}))?|bounties(?:#(?:finished|new|\d{1,16}))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|sunday(?:#\d{4}-\d{2}-\d{2})?|radar(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|inbox|home(?:#(?:following|saved))?|playbooks(?:#(?:top|new|(?:edit-)?\d{1,16}))?|bounties(?:#(?:finished|new|\d{1,16}))?|guests(?:#(?:waiting|new|\d{1,16}))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);
     const person = directory.students[selected] || first;
     const headers = new Headers(incoming.headers);
-    headers.set('Cookie', 'sqs_session=' + session(person));
+    // The guest cookie the browser holds is passed on; the guests' own page and API get only that,
+    // as a guest's browser would send, and every other address gets the chosen member's session too.
+    const guestCookie = /(?:^|;\s*)(sqs_guest=[^;]*)/.exec(incoming.headers.cookie || '')?.[1];
+    const asGuest = url.pathname === '/guest' || url.pathname === '/guest.js' || url.pathname.startsWith('/api/guest/');
+    headers.set('Cookie', [asGuest ? null : 'sqs_session=' + session(person), guestCookie].filter(Boolean).join('; '));
+    if (!headers.get('Cookie')) headers.delete('Cookie');
     const chunks = []; let length = 0;
     for await (const chunk of incoming) { length += chunk.length; if (length > 128 * 1024) { outgoing.writeHead(413).end(); return; } chunks.push(chunk); }
     const request = new Request(url, { method: incoming.method, headers, ...(['GET', 'HEAD'].includes(incoming.method) ? {} : { body: Buffer.concat(chunks) }) });
     const response = await worker.fetch(request, env, { waitUntil(promise) { promise.catch(console.error); } });
     let body = Buffer.from(await response.arrayBuffer());
-    if ((response.headers.get('Content-Type') || '').startsWith('text/html')) {
+    if ((response.headers.get('Content-Type') || '').startsWith('text/html') && !asGuest) {
       const nonce = /'nonce-([^']+)'/.exec(response.headers.get('Content-Security-Policy') || '')?.[1] || '';
       const banner = previewBanner(directory.students, person.id, nonce);
       body = Buffer.from(body.toString().replace('<body>', '<body>' + banner));
@@ -500,5 +527,6 @@ const server = createServer(async (incoming, outgoing) => {
 server.listen(port, '127.0.0.1', async () => {
   console.log('Fictional local preview: ' + origin);
   console.log('A filled-in page: ' + origin + '/profile#' + await profileKey(first.id));
+  console.log('Sign-in link for a fictional guest (Dana Reyes, an investor): ' + origin + '/guest#' + PREVIEW_GUEST_TOKEN);
   console.log('Local edits persist in private/preview.sqlite. No Discord or Cloudflare connection is used.');
 });

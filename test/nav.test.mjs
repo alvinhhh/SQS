@@ -23,7 +23,7 @@ test('every page gets the same groups, with the current page marked', async () =
   assert.deepEqual(groups(nav), [
     ['', ['Home', 'Directory']],
     ['Build', ['Launches', 'Ship log', 'Playbooks']],
-    ['Connect', ['Network', 'Asks', 'Bounties', 'Radar']],
+    ['Connect', ['Network', 'Asks', 'Bounties', 'Radar', 'Guests']],
     ['You', ['Inbox (3)', 'My page']],
   ]);
   assert.equal(nav.querySelector('[aria-current="page"]').textContent, 'Asks');

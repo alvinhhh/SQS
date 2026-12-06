@@ -160,6 +160,17 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS member_bounty_status ON member_bounties(status, id)',
   "CREATE TABLE IF NOT EXISTS bounty_offers (bounty_id INTEGER NOT NULL, member_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, PRIMARY KEY (bounty_id, member_id))",
   'CREATE TABLE IF NOT EXISTS bookmarks (member_id TEXT NOT NULL, kind TEXT NOT NULL, target_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member_id, kind, target_id))',
+  // Guests (see guests.js): what each member lets guests see, the guests members nominated, and
+  // who cosigns each one. Only a hash of a guest's sign-in link is kept.
+  'CREATE TABLE IF NOT EXISTS guest_sharing (member_id TEXT PRIMARY KEY, shares TEXT NOT NULL, age INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL)',
+  `CREATE TABLE IF NOT EXISTS guests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, nominated_by TEXT NOT NULL, request_id TEXT NOT NULL, name TEXT NOT NULL,
+    firm TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL CHECK (kind IN ('investor', 'angel', 'hiring', 'mentor')),
+    looking TEXT NOT NULL, site TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, approved_by TEXT,
+    token_hash TEXT, token_version INTEGER NOT NULL DEFAULT 0, last_seen INTEGER, UNIQUE(nominated_by, request_id))`,
+  'CREATE INDEX IF NOT EXISTS guest_token ON guests(token_hash)',
+  'CREATE TABLE IF NOT EXISTS guest_cosigns (guest_id INTEGER NOT NULL, member_id TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (guest_id, member_id))',
+  'CREATE INDEX IF NOT EXISTS guest_cosign_member ON guest_cosigns(member_id)',
   `CREATE TABLE IF NOT EXISTS moderation_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id TEXT NOT NULL, action TEXT NOT NULL, kind TEXT NOT NULL,
     target_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL)`,

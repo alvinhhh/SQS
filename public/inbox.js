@@ -8,8 +8,8 @@ wireChrome(byId('theme'), byId('logout'), notice);
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // Only addresses on this site, in the forms the server makes.
 const safeUrl = (url) => (typeof url === 'string'
-  && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|network#requests|sunday#\d{4}-\d{2}-\d{2}|playbooks#\d{1,16}|bounties#\d{1,16})$/.test(url) ? url : null);
-const GLYPHS = { upvote: '▲', 'ask-expiring': '⏳', hidden: '!', digest: '☀' };
+  && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|network#requests|sunday#\d{4}-\d{2}-\d{2}|playbooks#\d{1,16}|bounties#\d{1,16}|guests#\d{1,16})$/.test(url) ? url : null);
+const GLYPHS = { upvote: '▲', 'ask-expiring': '⏳', hidden: '!', digest: '☀', 'guest-in': '→' };
 const plural = (n, one, many) => (n === 1 ? one : n + ' ' + many);
 
 function linked(text, url) {
@@ -51,6 +51,7 @@ function sentence(item) {
     case 'bounty-offer': return [who, others + ' offered to take your bounty ', linked(target, item.url)];
     case 'bounty-taken': return [who, ' gave you the bounty ', linked(item.title ? '“' + item.title + '”' : 'a bounty', item.url)];
     case 'bounty-done': return [who, ' marked ', linked(item.title ? '“' + item.title + '”' : 'a bounty', item.url), ' done, crediting you.'];
+    case 'guest-in': return ['Your guest ', linked(item.title || 'a guest', item.url), ' is in. Make their sign-in link and send it to them.'];
     case 'ask-expiring': return ['Your ask ', linked(target, item.url), ' leaves the open board within two days. Resolve it, or post it again to keep it up.'];
     case 'hidden': return ['A moderator hid ', linked(thing(item), item.url), '. Only you can see it now. Edit it, or ask a moderator on Discord.'];
     case 'digest': {
