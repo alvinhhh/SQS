@@ -92,6 +92,7 @@
     .tools { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
+.starter {margin-top:20px;padding-top:10px;border-top:3px solid var(--ink);font-size:14px}.starter > a,.starter details {display:block;margin:8px 0}.starter del {color:var(--quiet)}
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.
@@ -135,7 +136,7 @@
   </header>
 
   <section class="row">
-    <div class="side"><h2 id="list-heading">Latest</h2><p id="list-note"></p></div>
+    <div class="side"><h2 id="list-heading">Latest</h2><p id="list-note"></p><div id="starter" class="starter" hidden></div></div>
     <div class="main" aria-live="polite">
       <ul id="feed" class="feed"></ul>
       <div id="results" class="results" hidden></div>

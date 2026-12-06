@@ -50,11 +50,11 @@
   // Cloudflare's per-request logs are off, so visits are not recorded.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
 
-  // Only members of this Discord server who also hold this role get in.
+  // Only members of this Discord server who hold one of these comma-separated roles get in.
   // DISCORD_ROLE_ID is optional: remove it to let in every member of the server.
   "vars": {
     "DISCORD_GUILD_ID": "1559963543581753444",
-    "DISCORD_ROLE_ID": "1562547362524831805" // Sidequester
+    "DISCORD_ROLE_ID": "1562547362524831805,1578407771467153529" // Sidequester, Rogue
   }
 
   // Secrets (never committed): DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET.

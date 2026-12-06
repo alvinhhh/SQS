@@ -4,7 +4,7 @@
 // they are a member of the server. The directory itself lives in Workers KV, never
 // in this repository.
 
-import { HIDEABLE, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
+import { HIDEABLE, ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
 import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
@@ -17,7 +17,7 @@ import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
-import { proxiedImagePath, serveImage } from './image-proxy.js';
+import { guestImagePath, guestImageRequest, pictureRef, proxiedImagePath, serveImage, servePicture } from './image-proxy.js';
 import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
 import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
@@ -26,6 +26,12 @@ import { followingIds, followerIds, homeFeed, isFollowing, searchAll, setBookmar
 import { answerCoauthor, coauthoredIds, coauthorsOf, deleteVouch, dismissVouch, saveVouch, setCoauthor, vouchesFor } from './collab.js';
 import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
+import { GUEST_KINDS, LINK_DAYS, MAX_COSIGNS, SHARE_KINDS, activeGuest, admitted, admittedGuestIds, approveGuest, cosignGuest,
+  endGuestSessions, guestByToken, guestFor, guestList, guestMemberKey, guestSharing, makeSignInLink, nominateGuest, pendingGuestCount,
+  redeemToken, removeGuest, saveGuestSharing, sharingRows, suspendGuest } from './guests.js';
+import { OPENING_KINDS, answerReachout, closeOpening, createOpening, createReachout, interestOf, openingBoard, openingsOf, reachoutsFrom,
+  reachoutsTo, retractReply, setInterest, withdrawReachout } from './guest-board.js';
+import { hideStarter, starterFor } from './starter.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
   createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
 
@@ -87,7 +93,8 @@ async function route(request, env, ctx) {
   const saving = request.method === 'POST'
     && ['/api/me', '/api/me/subjects', '/api/me/updates', '/api/me/page', '/api/me/projects', '/api/me/launches',
       '/api/me/readme-preview', '/api/me/network/contacts', '/api/me/network/wishlist', '/api/me/network/requests', '/api/me/asks', '/api/me/status', '/api/me/trips',
-      '/api/me/reports', '/api/mod/actions', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches'].includes(url.pathname);
+      '/api/me/reports', '/api/mod/actions', '/api/me/follows', '/api/me/bookmarks', '/api/me/coauthors', '/api/me/vouches',
+      '/api/me/starter', '/api/me/guests', '/api/me/guest-sharing', '/api/guest/enter', '/api/guest/logout', '/api/guest/act'].includes(url.pathname);
   const updatingNetwork = ['PATCH', 'DELETE'].includes(request.method) ? /^\/api\/me\/network\/(contacts|wishlist)\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   const updatingIntro = request.method === 'PATCH' ? /^\/api\/me\/network\/requests\/([1-9]\d{0,15})$/.exec(url.pathname) : null;
   // One update, project, launch, launch update, ask/offer or trip of the member's own, changed or deleted.
@@ -122,6 +129,7 @@ async function route(request, env, ctx) {
   if (acting && acting[2] === 'coauthors') return coauthorInvite(request, env, Number(acting[1]));
   if (acting) return profileWrite(request, env, acting[2] === 'vote' ? 'vote' : 'new-launch-update', acting[1]);
   if (url.pathname.startsWith('/img/')) return image(request, env, ctx);
+  if (url.pathname.startsWith('/gimg/')) return guestImage(request, env, ctx);
   const avatarAsked = AVATAR_ROUTE.exec(url.pathname);
   if (avatarAsked) return avatar(request, env, ctx, avatarAsked[1], avatarAsked[2]);
   switch (url.pathname) {
@@ -153,7 +161,18 @@ async function route(request, env, ctx) {
     case '/feed':
     case '/home':
       return page(request, env, (await readSession(request, env)) ? '/home.html' : '/login.html');
+    case '/guests':
+      return page(request, env, (await readSession(request, env)) ? '/guests.html' : '/login.html');
+    case '/guest':
+      // The guests' own page. It holds nothing until a guest signs in with their link.
+      return page(request, env, '/guest.html');
+    case '/guest.js':
+      return script(request, env, url.pathname);
     case '/catalog-client.js':
+      // The guests' page draws READMEs with it too, for a guest whose session is live.
+      if (!await readSession(request, env) && !await liveGuest(request, env)) return new Response(null, { status: 401 });
+      return script(request, env, url.pathname);
+    case '/guests.js':
     case '/profile.js':
     case '/launches.js':
     case '/network.js':
@@ -167,7 +186,7 @@ async function route(request, env, ctx) {
     case '/comments.css':
     case '/nav.css':
     case '/identity.css': {
-      if (!await readSession(request, env)) return new Response(null, { status: 401 });
+      if (!await readSession(request, env) && !await liveGuest(request, env)) return new Response(null, { status: 401 });
       const asset = await env.ASSETS.fetch(new URL(url.pathname, request.url));
       return new Response(asset.body, { status: asset.status, headers: { 'Content-Type': 'text/css; charset=utf-8' } });
     }
@@ -182,6 +201,26 @@ async function route(request, env, ctx) {
       return home(request, env);
     case '/api/search':
       return search(request, env);
+    case '/api/me/starter':
+      return starter(request, env, saving);
+    case '/api/guests':
+      return guestsPage(request, env);
+    case '/api/me/guests':
+      return saving ? guestAction(request, env) : new Response(null, { status: 405 });
+    case '/api/me/guest-sharing':
+      return saving ? saveSharing(request, env) : new Response(null, { status: 405 });
+    case '/api/guest/enter':
+      return saving ? guestEnter(request, env, url) : new Response(null, { status: 405 });
+    case '/api/guest/logout':
+      return saving ? guestLogout(request, env, url) : new Response(null, { status: 405 });
+    case '/api/guest/act':
+      return saving ? guestAct(request, env) : new Response(null, { status: 405 });
+    case '/api/guest/me':
+      return guestMe(request, env);
+    case '/api/guest/view':
+      return guestView(request, env);
+    case '/api/guest/item':
+      return guestItem(request, env);
     case '/api/me/follows':
       return saving ? follow(request, env) : followList(request, env);
     case '/api/me/bookmarks':
@@ -354,7 +393,12 @@ async function ownerDirectory(request, env, viewer) {
       OR EXISTS (SELECT 1 FROM member_launches WHERE member_id = self.id)
       OR EXISTS (SELECT 1 FROM member_projects WHERE member_id = self.id)
       OR EXISTS (SELECT 1 FROM profile_updates WHERE member_id = self.id)
-      OR EXISTS (SELECT 1 FROM member_pages WHERE member_id = self.id))`).bind(viewer.id).first();
+      OR EXISTS (SELECT 1 FROM member_pages WHERE member_id = self.id)
+      OR EXISTS (SELECT 1 FROM guest_sharing WHERE member_id = self.id)
+      OR EXISTS (SELECT 1 FROM guest_cosigns WHERE member_id = self.id)
+      OR EXISTS (SELECT 1 FROM guest_reachouts WHERE member_id = self.id)
+      OR EXISTS (SELECT 1 FROM opening_interest WHERE member_id = self.id)
+      OR EXISTS (SELECT 1 FROM starter_hidden WHERE member_id = self.id))`).bind(viewer.id).first();
   if (!retained) return base;
   const self = { id: viewer.id, name: viewer.username, discord: viewer.username, subjects: [] };
   return { ...base, doc: { ...doc, students: [...doc.students, self] } };
@@ -663,6 +707,8 @@ function describer(doc, members, identities) {
     else if (target.kind === 'comment') url = target.launchId ? '/launches#' + target.launchId + '-comments' : profileOf(target.pageOwner);
     else if (target.kind === 'update' || target.kind === 'page') url = profileOf(target.owner);
     else if (target.kind === 'vouch') url = profileOf(target.pageOwner);
+    else if (target.kind === 'guest-reachout') return { author: target.guestName || 'A guest', url: '/guests#requests' };
+    else if (target.kind === 'guest-opening') return { author: target.guestName || 'A guest', url: '/guests#board' };
     else url = '/asks';
     return { author, ...(url ? { url } : {}) };
   };
@@ -745,13 +791,32 @@ async function readerContext(request, env, viewer) {
 async function home(request, env, defaultScope = null) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
-  if (!env.DB) return json({ items: [], next: null, scope: 'all', canFollow: false, following: 0 });
-  const { ownId, db, members, byline } = await readerContext(request, env, viewer);
+  if (!env.DB) return json({ items: [], next: null, scope: 'all', canFollow: false, following: 0, starter: null });
+  const { ownId, db, members, byline, identities } = await readerContext(request, env, viewer);
   const scope = defaultScope || asked.get('scope') || 'all';
   const { status, ...result } = await homeFeed(db, ownId, members, { scope, next: asked.get('next') });
   if (status !== 200) return json(result, status);
   const following = ownId ? (await followingIds(db, ownId)).size : 0;
-  return json({ items: result.items.map((item) => feedLine(item, byline, ownId)), next: result.next, scope, canFollow: Boolean(ownId), following });
+  // The starter checklist rides along with the first page of everyone's posts.
+  const first = scope === 'all' && !asked.get('next') && ownId;
+  const steps = first ? await starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) : null;
+  return json({ items: result.items.map((item) => feedLine(item, byline, ownId)), next: result.next, scope, canFollow: Boolean(ownId), following, starter: steps });
+}
+
+// The starter checklist on Home (GET), or hiding it or showing it again (POST { hide: boolean }).
+async function starter(request, env, saving) {
+  const { refusal, viewer } = await allow(request, env, saving ? env.DETAIL_LIMITER : env.RATE_LIMITER, saving ? 'edit' : 'list');
+  if (refusal) return refusal;
+  if (!env.DB) return saving ? json({ message: 'Saving is unavailable.' }, 503) : json({ starter: null });
+  const { ownId, db, identities } = await readerContext(request, env, viewer);
+  if (!ownId) return saving ? json({ message: 'You need a catalog entry of your own for this.' }, 403) : json({ starter: null });
+  if (saving) {
+    const { problem, input } = await readJson(request);
+    if (problem) return problem;
+    if (typeof input.hide !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
+    await hideStarter(db, ownId, input.hide);
+  }
+  return json({ starter: await starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) });
 }
 
 // One search box for members, launches, asks and offers, progress updates and projects.
@@ -1059,7 +1124,7 @@ async function networkDirectory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   const empty = { contacts: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), totalContacts: 0,
-    wishlistMatches: [], pendingInboxCount: 0, onlyYou: false, mine: null, choices: { categories: CATEGORIES, warmths: WARMTHS } };
+    wishlistMatches: [], pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0, onlyYou: false, mine: null, choices: { categories: CATEGORIES, warmths: WARMTHS } };
   if (!env.DB) return json(empty);
   const { doc } = await ownerDirectory(request, env, viewer);
   const ownId = ownEntryId(doc, viewer);
@@ -1090,6 +1155,8 @@ async function networkDirectory(request, env) {
     totalContacts: allContacts.length,
     wishlistMatches: ownId ? wishlistPathsFor(ownWishlist, allContacts, byline) : [],
     pendingInboxCount: inboxCount,
+    pendingIntroCount: inboxCount,
+    pendingGuestCount: ownId && !doc.demo ? await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) : 0,
     onlyYou,
     mine: ownId && !doc.demo ? {
       ...(identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : {}),
@@ -1103,7 +1170,7 @@ async function networkDirectory(request, env) {
 async function networkWishlist(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
-  if (!env.DB) return json({ wishlist: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), pendingInboxCount: 0, mine: null });
+  if (!env.DB) return json({ wishlist: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0, mine: null });
   const { doc } = await ownerDirectory(request, env, viewer);
   const ownId = ownEntryId(doc, viewer);
   const members = await membersFor(doc, viewer, env);
@@ -1149,6 +1216,8 @@ async function networkWishlist(request, env) {
     wishlist,
     categories: categoryCounts(baseForCounts),
     pendingInboxCount: inboxCount,
+    pendingIntroCount: inboxCount,
+    pendingGuestCount: ownId && !doc.demo ? await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) : 0,
     mine: ownId && !doc.demo && identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
   });
 }
@@ -1156,10 +1225,10 @@ async function networkWishlist(request, env) {
 async function networkRequests(request, env) {
   const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
   if (refusal) return refusal;
-  if (!env.DB) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
+  if (!env.DB) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
   const { doc } = await ownerDirectory(request, env, viewer);
   const ownId = ownEntryId(doc, viewer);
-  if (!ownId || doc.demo) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0 });
+  if (!ownId || doc.demo) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
   const members = await membersFor(doc, viewer, env);
   const db = await database(env);
   const identities = await profileIndex(doc);
@@ -1170,7 +1239,8 @@ async function networkRequests(request, env) {
   const shared = await sharedProfileUrls(db, identities, ids);
   const { incoming, outgoing } = await requestsFor(db, ownId, members, networkByline(members, shared));
   const pending = incoming.filter((item) => item.status === 'pending').length;
-  return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending });
+  return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending, pendingIntroCount: pending,
+    pendingGuestCount: await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) });
 }
 
 // ---------- live "now" status & travel radar ----------
@@ -1644,8 +1714,9 @@ async function callback(request, url, env) {
   const member = await memberResponse.json();
   // `pending` means they clicked the invite but have not passed the server's membership screening.
   if (member.pending) return deny('pending');
-  // Optionally, being in the server is not enough: they must also hold one particular role.
-  if (env.DISCORD_ROLE_ID && !(member.roles || []).includes(env.DISCORD_ROLE_ID)) return deny('no_role');
+  // Optionally, being in the server is not enough: they must also hold one of the allowed roles.
+  const requiredRoles = allowedRoleIds(env);
+  if (requiredRoles.length && !requiredRoles.some((roleId) => (member.roles || []).includes(roleId))) return deny('no_role');
 
   // A member with an entry: keep the hash of their Discord profile picture so it can be shown with
   // their name. Signing in never fails because of this.
@@ -1670,12 +1741,478 @@ async function callback(request, url, env) {
       name: member.user && member.user.username,
       sid: randomToken(),
       guild: env.DISCORD_GUILD_ID,
-      role: env.DISCORD_ROLE_ID || '',
+      role: roleRule(env),
       exp: Date.now() + SESSION_SECONDS * 1000,
     },
     env,
   );
   return redirect('/', [clearState, cookie(SESSION_COOKIE, session, SESSION_SECONDS, url)]);
+}
+
+// ---------- guests ----------
+//
+// Members nominate and cosign guests (investors, angels, people hiring, mentors) on /guests. A guest
+// who is in signs in with a single-use link instead of Discord, gets a cookie of their own (never the
+// member cookie: every member route still treats them as signed out), and reads /guest: only what
+// members chose to show guests, and nothing about anyone else. Every guest request checks the guest
+// against the database and the directory as they are now, never just the cookie.
+
+const GUEST_COOKIE = 'sqs_guest';
+const GUEST_SECONDS = 7 * 24 * 60 * 60;
+
+// Guest sign-in and sign-out come only from the page itself: this site's Origin, the page's header,
+// and a browser saying the request is same-origin. All three must be there.
+function fromOwnPage(request) {
+  return request.headers.get('X-Catalog-Page') === '1' && request.headers.get('Sec-Fetch-Site') === 'same-origin'
+    && request.headers.get('Origin') === new URL(request.url).origin;
+}
+
+async function sealGuest(data, env) {
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(data)));
+  // Signed over a different text than a member session, so neither cookie can pass for the other.
+  const signature = await crypto.subtle.sign('HMAC', await sessionKey(env), new TextEncoder().encode('guest:' + payload));
+  return payload + '.' + toBase64Url(new Uint8Array(signature));
+}
+
+// What a guest cookie says, if this site signed it and it has not run out. Says nothing about
+// whether the guest is still in: guestForSession decides that.
+async function readGuestCookie(request, env) {
+  const [payload, signature] = (readCookie(request, GUEST_COOKIE) || '').split('.');
+  if (!payload || !signature) return null;
+  try {
+    const valid = await crypto.subtle.verify('HMAC', await sessionKey(env), fromBase64Url(signature), new TextEncoder().encode('guest:' + payload));
+    if (!valid) return null;
+    const data = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+    return data.kind === 'guest' && Number.isSafeInteger(data.g) && data.g > 0 && Number.isSafeInteger(data.v) && data.exp > Date.now() ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+// The guest behind a request, checked live: the cookie is genuine, the guest is in now (not
+// suspended, approved by a current moderator or Academy staff member, and cosigned by a listed
+// member), and nothing has ended their sessions since the cookie was made.
+async function guestForSession(db, request, env) {
+  const data = await readGuestCookie(request, env);
+  if (!data || !db) return null;
+  const guest = await activeGuest(db, data.g, data.v);
+  if (!guest) return null;
+  const { doc } = await storedDirectory(request, env);
+  if (doc.demo) return null;
+  const roles = rolesFor(env);
+  const members = listedMembers(doc, {}, roles);
+  const optOut = new Set(doc.optOut || []);
+  return admitted(guest, members, roles, optOut) ? { guest, doc, members } : null;
+}
+
+// Whether a request carries a live guest session (for the shared scripts and styles). The allowance
+// is counted before the database is read.
+async function liveGuest(request, env) {
+  const cookieData = env.DB ? await readGuestCookie(request, env) : null;
+  if (!cookieData) return false;
+  if (env.RATE_LIMITER && !(await env.RATE_LIMITER.limit({ key: 'guest-asset:' + cookieData.g })).success) return false;
+  return Boolean(await guestForSession(await database(env), request, env));
+}
+
+// The checks for a guest's own requests: the page's own request (all three signs for a change), an
+// allowance per minute counted before the database is read, and a guest still let in.
+async function allowGuest(request, env, limiter, what) {
+  const fetchSite = request.headers.get('Sec-Fetch-Site');
+  const origin = request.headers.get('Origin');
+  const pageOnly = request.method === 'GET'
+    ? request.headers.get('X-Catalog-Page') === '1' && (!fetchSite || fetchSite === 'same-origin') && (!origin || origin === new URL(request.url).origin)
+    : fromOwnPage(request);
+  if (!pageOnly) return { refusal: json({ error: 'page_only' }, 403) };
+  const cookieData = await readGuestCookie(request, env);
+  if (!cookieData || !env.DB) return { refusal: json({ error: 'sign_in_required' }, 401) };
+  if (limiter) {
+    const { success } = await limiter.limit({ key: `guest-${what}:${cookieData.g}` });
+    if (!success) {
+      console.log(`Rate limit reached by guest ${cookieData.g} (${what})`);
+      return { refusal: json({ error: 'slow_down' }, 429, { 'Retry-After': '60' }) };
+    }
+  }
+  const db = await database(env);
+  const session = await guestForSession(db, request, env);
+  if (!session) return { refusal: json({ error: 'sign_in_required' }, 401) };
+  return { ...session, db, asked: new URLSearchParams(request.headers.get('X-Catalog-Query') || '') };
+}
+
+// { token } from the sign-in link: uses it up and answers with a guest cookie, if the guest is in.
+async function guestEnter(request, env, url) {
+  if (!fromOwnPage(request)) return json({ error: 'page_only' }, 403);
+  if (env.DETAIL_LIMITER) {
+    const { success } = await env.DETAIL_LIMITER.limit({ key: 'guest-enter:' + (request.headers.get('CF-Connecting-IP') || 'unknown') });
+    if (!success) return json({ message: 'Wait a minute and try again.' }, 429, { 'Retry-After': '60' });
+  }
+  if (!env.DB) return json({ message: 'Signing in is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const refused = () => json({ message: 'This link no longer works. Ask the member who sent it for a new one.' }, 404);
+  const db = await database(env);
+  const found = await guestByToken(db, input.token);
+  if (!found) return refused();
+  const { doc } = await storedDirectory(request, env);
+  const roles = rolesFor(env);
+  if (doc.demo || !admitted(found, listedMembers(doc, {}, roles), roles, new Set(doc.optOut || []))) return refused();
+  const expires = Date.now() + GUEST_SECONDS * 1000;
+  const session = await redeemToken(db, input.token, expires);
+  if (!session || session.id !== found.id) return refused();
+  const sealed = await sealGuest({ kind: 'guest', g: session.id, v: session.version, sid: randomToken(), exp: expires }, env);
+  return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(GUEST_COOKIE, sealed, GUEST_SECONDS, url) } });
+}
+
+// Signing out ends every session the guest holds, so a copy of the cookie stops working too.
+async function guestLogout(request, env, url) {
+  if (!fromOwnPage(request)) return json({ error: 'page_only' }, 403);
+  if (env.DETAIL_LIMITER) {
+    const { success } = await env.DETAIL_LIMITER.limit({ key: 'guest-logout:' + (request.headers.get('CF-Connecting-IP') || 'unknown') });
+    if (!success) return json({ message: 'Wait a minute and try again.' }, 429, { 'Retry-After': '60' });
+  }
+  const data = await readGuestCookie(request, env);
+  if (data) {
+    if (!env.DB) return json({ message: 'Signing out is unavailable for a moment.' }, 503);
+    try {
+      await endGuestSessions(await database(env), data.g, data.v);
+    } catch (error) {
+      console.error('Could not end the guest session:', error);
+      return json({ message: 'Signing out is unavailable for a moment.' }, 503);
+    }
+  }
+  return new Response(null, { status: 204, headers: { 'Set-Cookie': cookie(GUEST_COOKIE, '', 0, url) } });
+}
+
+// A guest-safe display name: never falls back to a member's raw Discord username (even with @).
+function guestSafeName(member) {
+  const name = String(member?.name || '').trim();
+  const handle = String(member?.discord || '').trim();
+  const norm = (s) => s.replace(/^@+/, '').toLowerCase();
+  if (!name || (handle && norm(name) === norm(handle))) return 'SQS member';
+  return name;
+}
+
+// Who may be shown to guests, for each kind of post: listed members who turned that kind on, read
+// in one query. Guests name members only by their guest key.
+async function guestReach(env, db, doc, members) {
+  const rows = (await sharingRows(db)).filter((row) => members.has(row.memberId));
+  const sharing = Object.fromEntries(SHARE_KINDS.map((kind) => [kind, new Map()]));
+  const keys = new Map();
+  const byKey = new Map();
+  for (const row of rows) {
+    for (const kind of row.shares) sharing[kind].set(row.memberId, { age: row.age });
+    const key = await guestMemberKey(row.memberId, env.SESSION_SECRET);
+    keys.set(row.memberId, key);
+    byKey.set(key, row.memberId);
+  }
+  // A guest's byline: the guest-safe name, and the member's guest key only if they show guests their page.
+  const byline = (memberId) => ({
+    author: guestSafeName(members.get(memberId)),
+    ...(sharing.page.has(memberId) ? { authorKey: keys.get(memberId) } : {}),
+  });
+  const memberFor = (key, kind) => {
+    const memberId = /^[0-9a-f]{64}$/.test(String(key || '')) ? byKey.get(key) : null;
+    return memberId && sharing[kind].has(memberId) ? memberId : null;
+  };
+  return { doc, members, sharing, keys, byline, memberFor };
+}
+
+// A tree whose pictures guests fetch through /gimg/, signed over whose they are and what they belong to.
+const guestTree = (tree, env, owner, kind, item = null) =>
+  withProxiedImages(tree, (address) => guestImagePath(address, { owner, kind, item }, env.SESSION_SECRET));
+
+// What a launch line shows a guest: no upvote state, revision, comment count or Discord handle.
+const guestLaunchLine = ({ memberId, revision, voted, commentCount, hidden, ...line }) => line;
+
+// Who the guest is and who let them in.
+async function guestMe(request, env) {
+  const { refusal, guest, members } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  return json({ guest: { name: guest.name, firm: guest.firm, kind: guest.kind,
+    cosigners: guest.cosigners.filter((id) => members.has(id)).map((id) => guestSafeName(members.get(id))) } });
+}
+
+// Everything guests may read: people, launches, open asks, and the guest's own requests and posts.
+async function guestView(request, env) {
+  const { refusal, guest, db, doc, members, asked } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const { sharing, byline } = await guestReach(env, db, doc, members);
+  const tab = asked.get('tab') || 'people';
+  if (tab === 'people') {
+    const people = [...sharing.page.keys()].map((memberId) => ({ ...byline(memberId), subjects: members.get(memberId).subjects.slice(0, 4),
+      ...(sharing.reach.has(memberId) ? { canReach: true } : {}) }))
+      .sort((a, b) => a.author.localeCompare(b.author));
+    return json({ people });
+  }
+  if (tab === 'launches') {
+    // Only members who share launches, filtered in the query before it is cut into pages.
+    const { status, message, launches: found, next } = await launchFeed(db, '', {
+      sort: asked.get('sort') === 'top' ? 'top' : 'new', next: asked.get('next'), onlyMembers: [...sharing.launches.keys()] });
+    if (status !== 200) return json({ message }, status);
+    return json({ next, launches: found.filter((line) => sharing.launches.has(line.memberId))
+      .map((line) => {
+        const clean = guestLaunchLine(line);
+        if (!sharing.page.has(line.memberId)) { delete clean.project; delete clean.projectId; }
+        return { ...clean, ...byline(line.memberId) };
+      }) });
+  }
+  if (tab === 'asks') {
+    const feed = await asksFeed(db, null, sharing.asks, byline, { state: 'open', openOnly: true, onlyMembers: [...sharing.asks.keys()] });
+    return json({ asks: feed.asks.map(({ commentCount, you, revision, hidden, project, projectId, ...ask }) => ({
+      ...ask, ...(ask.authorKey && project ? { project, projectId } : {}),
+    })) });
+  }
+  if (tab === 'mine') {
+    // The guest's own requests and posts. Members who left the directory are not named.
+    const named = (memberId) => (members.has(memberId) ? byline(memberId) : { author: 'A former member' });
+    const reachouts = (await reachoutsFrom(db, guest.id)).map(({ guestId, memberId, status, ...reachout }) => ({
+      ...reachout, status: status === 'blocked' ? 'declined' : status, ...named(memberId),
+    }));
+    const openings = (await openingsOf(db, guest.id)).map(({ guestId, interest, ...opening }) => ({ ...opening,
+      interest: interest.filter((row) => members.has(row.memberId)).map(({ memberId, ...row }) => ({ ...row, ...byline(memberId) })) }));
+    return json({ reachouts, openings, openingKinds: OPENING_KINDS });
+  }
+  return json({ message: 'Reload and try again.' }, 400);
+}
+
+// What a guest does: { action: 'reach', key, body, requestId } asks to reach a member who allows it;
+// 'withdraw' { id } takes back an unanswered request; 'open' { kind, title, body, requestId } posts
+// on the board; 'close' and 'delete' { id } take a post off it.
+async function guestAct(request, env) {
+  const { refusal, guest, db, doc, members } = await allowGuest(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  let result;
+  if (input.action === 'reach') {
+    const { memberFor } = await guestReach(env, db, doc, members);
+    const memberId = memberFor(input.key, 'reach');
+    if (!memberId) return json({ message: 'This member does not take requests from guests.' }, 404);
+    result = await createReachout(db, guest.id, memberId, input);
+    if (result.reachout) {
+      const masked = result.reachout.status === 'blocked' ? 'declined' : result.reachout.status;
+      result = { status: 200, reachout: { id: result.reachout.id, status: masked } };
+    }
+  } else if (input.action === 'withdraw') result = await withdrawReachout(db, guest.id, input.id);
+  else if (input.action === 'open') {
+    result = await createOpening(db, guest.id, input);
+    if (result.opening) result = { status: 200, opening: { id: result.opening.id } };
+  } else if (input.action === 'close' || input.action === 'delete') result = await closeOpening(db, guest.id, input.id, input.action === 'delete');
+  else return json({ message: 'Reload and try again.' }, 400);
+  const { status, ...rest } = result;
+  return json(rest, status);
+}
+
+// One person's page or one launch in full, if its member shows that to guests.
+async function guestItem(request, env) {
+  const { refusal, db, doc, members, asked } = await allowGuest(request, env, env.DETAIL_LIMITER, 'detail');
+  if (refusal) return refusal;
+  const { sharing, keys, byline, memberFor } = await guestReach(env, db, doc, members);
+  const kind = asked.get('kind');
+  const unavailable = () => json({ message: 'This is unavailable.' }, 404);
+  if (kind === 'person') {
+    const memberId = memberFor(asked.get('key') || asked.get('id'), 'page');
+    if (!memberId) return unavailable();
+    const page = await pageFor(db, memberId);
+    if (page.visibility === 'private') return unavailable();
+    const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
+    // The age only when the member chose to show it to guests, and never once they removed it.
+    const age = sharing.page.get(memberId).age ? ageFor(doc, memberId, await hiddenChoices(env)) : null;
+    const launches = sharing.launches.has(memberId) ? (await launchesBy(db, memberId, '')).map(guestLaunchLine) : [];
+    return json({ person: {
+      ...byline(memberId), subjects: members.get(memberId).subjects, ...(age !== null ? { age } : {}), ...(sharing.reach.has(memberId) ? { canReach: true } : {}),
+      tree: pageHidden ? [] : await guestTree(page.tree, env, keys.get(memberId), 'page'),
+      projects: (await projectsFor(db, memberId)).map(({ revision, ...project }) => project),
+      launches,
+    } });
+  }
+  if (kind === 'launch') {
+    const found = await launchFor(db, asked.get('id'), '');
+    if (!found || !sharing.launches.has(found.memberId)) return unavailable();
+    const { body, tree, updates, ...line } = found;
+    const clean = guestLaunchLine(line);
+    if (!sharing.page.has(found.memberId)) { delete clean.project; delete clean.projectId; delete clean.links; }
+    return json({ launch: { ...clean, ...byline(found.memberId),
+      tree: await guestTree(tree, env, keys.get(found.memberId), 'launches', Number(found.id)),
+      updates: updates.map(({ revision, commentCount, hidden, ...update }) => update) } });
+  }
+  return unavailable();
+}
+
+// Resolves a keyed HMAC picture ref against an authorized README or launch tree.
+async function treePictureForRef(tree, ref, secret) {
+  for (const node of tree || []) {
+    if (typeof node === 'string') continue;
+    const candidate = node.t === 'img' && node.a?.src ? node.a.src : node.t === 'video' && node.a?.poster ? node.a.poster : null;
+    if (candidate && await pictureRef(candidate, secret) === ref) return candidate;
+    const nested = await treePictureForRef(node.c, ref, secret);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+// A picture in something a member shows guests. In this order: a live guest session, the signed
+// opaque ref, then that the member still shows guests this kind of post, that the page is not
+// "Only you", that no moderator hid it, and that it still holds the picture. Served with no-store.
+async function guestImage(request, env, ctx) {
+  if (request.method !== 'GET') return new Response(null, { status: 405 });
+  const cookieData = await readGuestCookie(request, env);
+  if (!cookieData || !env.DB) return new Response(null, { status: 401 });
+  const limiter = env.IMAGE_LIMITER;
+  if (limiter && !(await limiter.limit({ key: 'gimage:' + cookieData.g })).success) {
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+  }
+  const db = await database(env);
+  const session = await guestForSession(db, request, env);
+  if (!session) return new Response(null, { status: 401 });
+  const signed = await guestImageRequest(new URL(request.url).pathname, env.SESSION_SECRET);
+  if (!signed) return new Response(null, { status: 404 });
+  const { memberFor } = await guestReach(env, db, session.doc, session.members);
+  const memberId = memberFor(signed.owner, signed.kind);
+  if (!memberId) return new Response(null, { status: 404 });
+  let tree = null;
+  if (signed.kind === 'page') {
+    if (await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first()) return new Response(null, { status: 404 });
+    const page = await pageFor(db, memberId);
+    if (page.visibility === 'private') return new Response(null, { status: 404 });
+    tree = page.tree;
+  } else {
+    const found = await launchFor(db, signed.item, '');
+    if (!found || found.memberId !== memberId) return new Response(null, { status: 404 });
+    tree = found.tree;
+  }
+  const resolved = await treePictureForRef(tree, signed.ref, env.SESSION_SECRET);
+  if (!resolved) return new Response(null, { status: 404 });
+  return servePicture(request, resolved, { ctx, cacheControl: 'no-store' });
+}
+
+// ---------- guests, as members see them ----------
+
+// A guest as the list shows them. Cosigners who left the directory are not named or counted. When
+// the guest last read the site and suspension are for cosigners and moderators; `needsLink` is
+// shown only to someone who can mint a link (the original nominator or a moderator).
+function guestShown(guest, members, moderator, roles, optOut) {
+  const { cosigners, lastSeen, hasLink, suspended, approvedBy, approved, ...rest } = guest;
+  const listed = cosigners.filter((id) => members.has(id));
+  const approvedNow = Boolean(approved && (!roles || canOrganize(approvedBy, roles)) && (!optOut || !optOut.has(approvedBy)));
+  const active = admitted(guest, members, roles, optOut);
+  const close = guest.cosigned || moderator;
+  const canLink = Boolean((guest.nominated && guest.cosigned) || moderator);
+  return { ...rest, approved: approvedNow, active, cosigners: listed.map((id) => members.get(id).name), cosignCount: listed.length,
+    ...(close ? { suspended } : {}),
+    ...(canLink ? { needsLink: active && !hasLink } : {}),
+    ...(close && lastSeen ? { lastSeen } : {}) };
+}
+
+// The list of guests, what the reader shares with guests, the board, and the requests guests sent
+// the reader.
+async function guestsPage(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.RATE_LIMITER, 'list');
+  if (refusal) return refusal;
+  const roles = rolesFor(env);
+  const choices = { kinds: GUEST_KINDS, shareKinds: SHARE_KINDS, maxCosigns: MAX_COSIGNS, openingKinds: OPENING_KINDS, linkDays: LINK_DAYS };
+  if (!env.DB) return json({ guests: [], sharing: null, canNominate: false, moderator: canOrganize(viewer.id, roles), ...choices, board: [], reachouts: [], interest: [], pendingGuestCount: 0 });
+  const { doc, ownId, db } = await readerContext(request, env, viewer);
+  const { doc: canonicalDoc } = await storedDirectory(request, env);
+  const members = listedMembers(canonicalDoc, {}, roles);
+  const optOut = new Set(canonicalDoc.optOut || []);
+  const moderator = canOrganize(viewer.id, roles) && !(await db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(viewer.id).first());
+  const listedSelf = Boolean(ownId && !doc.demo && members.has(ownId));
+  const guests = await guestList(db, ownId || '');
+  const board = await openingBoard(db, ownId);
+  const reachouts = ownId ? await reachoutsTo(db, ownId) : [];
+  const inNow = await admittedGuestIds(db, [...board, ...reachouts].map((item) => item.guestId), members, roles, optOut);
+  return json({
+    guests: guests.map((guest) => guestShown(guest, members, moderator, roles, optOut)),
+    sharing: ownId && !doc.demo ? await guestSharing(db, ownId) : null,
+    canNominate: listedSelf, moderator, ...choices,
+    board: board.filter((opening) => inNow.has(opening.guestId)).map(({ guestId, ...opening }) => opening),
+    reachouts: reachouts.filter((item) => inNow.has(item.guestId) || (item.status === 'accepted' && !item.retracted)).map(({ guestId, memberId, ...item }) => item),
+    // Posts the reader noted interest in, closed/hidden ones too, so the note can always be deleted.
+    interest: ownId ? await interestOf(db, ownId) : [],
+    pendingGuestCount: listedSelf ? await pendingGuestCount(db, ownId, { members, roles, optOut }) : 0,
+  });
+}
+
+// What the reader shows guests: { shares: ['page', 'launches', 'asks', 'reach'], age: true | false }.
+async function saveSharing(request, env) {
+  const { refusal, input, ownId, db, viewer } = await launchOwnerInput(request, env);
+  if (refusal) return refusal;
+  // Unlisted retained-only members may turn sharing off (shares: []), but not turn sharing on.
+  if (Array.isArray(input.shares) && input.shares.length) {
+    const { doc: canonicalDoc } = await storedDirectory(request, env);
+    if (!listedMembers(canonicalDoc, {}, rolesFor(env)).has(ownId)) {
+      return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+    }
+  }
+  const { status, ...result } = await saveGuestSharing(db, ownId, input);
+  return json(result, status);
+}
+
+const reachoutShown = ({ guestId, memberId, ...reachout }) => reachout;
+
+// { action: 'nominate', name, firm, kind, looking, site, requestId } | { action, id } where action is
+// cosign, uncosign or link for members; approve, unapprove, remove and suspend ({ suspended }) for
+// moderators and staff; answer ({ accept, reply?, block? }) and retract-reply for a request a guest
+// sent the reader; interest ({ interested, note? }) for a post on the board.
+async function guestAction(request, env) {
+  const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
+  if (refusal) return refusal;
+  if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
+  const { problem, input } = await readJson(request);
+  if (problem) return problem;
+  const { doc, ownId, db } = await readerContext(request, env, viewer);
+  const { doc: canonicalDoc } = await storedDirectory(request, env);
+  const roles = rolesFor(env);
+  const members = listedMembers(canonicalDoc, {}, roles);
+  const optOut = new Set(canonicalDoc.optOut || []);
+  const moderator = canOrganize(viewer.id, roles) && !(await db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(viewer.id).first());
+  const shown = ({ status, ...result }) => json(result.guest ? { ...result, guest: guestShown(result.guest, members, moderator, roles, optOut) } : result, status);
+  const action = String(input.action || '');
+  if (['approve', 'unapprove', 'remove', 'suspend'].includes(action)) {
+    if (!moderator) return json({ message: 'Only moderators and Academy staff can do this.' }, 403);
+    const result = action === 'remove' ? await removeGuest(db, viewer.id, input.id)
+      : action === 'suspend' ? await suspendGuest(db, viewer.id, input.id, input.suspended)
+        : await approveGuest(db, viewer.id, input.id, action === 'approve');
+    return shown(result);
+  }
+  if (action === 'link') {
+    const guest = await guestFor(db, input.id, ownId || '');
+    if (!guest) return json({ message: 'This guest is unavailable.' }, 404);
+    const nominator = Boolean(ownId && !doc.demo && guest.nominated && guest.cosigned);
+    if (!nominator && !moderator) return json({ message: 'Only the member who nominated this guest or a moderator can make their link.' }, 403);
+    if (!admitted(guest, members, roles, optOut)) return json({ message: 'This guest is not in. They need moderator or staff approval.' }, 400);
+    const result = await makeSignInLink(db, guest.id, moderator ? viewer.id : ownId, moderator);
+    if (result.status !== 200) return json({ message: result.message }, result.status);
+    const path = '/guest#t=' + result.token;
+    return json({ url: path, link: new URL(request.url).origin + path, expiresDays: LINK_DAYS });
+  }
+  if (!ownId || doc.demo) return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+  const listedSelf = members.has(ownId);
+  if (action === 'nominate' || action === 'cosign') {
+    if (!listedSelf) return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+    return shown(action === 'nominate' ? await nominateGuest(db, ownId, input) : await cosignGuest(db, ownId, input.id, true));
+  }
+  if (action === 'uncosign') return shown(await cosignGuest(db, ownId, input.id, false));
+  if (action === 'answer' || action === 'retract-reply') {
+    if (action === 'answer' && !listedSelf) return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+    const { status, reachout, ...rest } = action === 'answer' ? await answerReachout(db, ownId, input.id, input) : await retractReply(db, ownId, input.id);
+    return json(reachout ? { reachout: reachoutShown(reachout) } : rest, status);
+  }
+  if (action === 'interest') {
+    const wantOn = typeof input.interested === 'boolean' ? input.interested : input.on;
+    const openingId = Number(input.id);
+    if (!Number.isSafeInteger(openingId) || openingId <= 0) return json({ message: 'Reload and try again.' }, 400);
+    if (wantOn === true) {
+      if (!listedSelf) return json({ message: 'You need a catalog entry of your own for this.' }, 403);
+      const opening = await db.prepare('SELECT guest_id FROM guest_openings WHERE id = ?').bind(openingId).first();
+      if (!opening || !(await admittedGuestIds(db, [opening.guest_id], members, roles, optOut)).has(Number(opening.guest_id))) {
+        return json({ message: 'This post is closed or gone.' }, 404);
+      }
+    }
+    const { status, ...rest } = await setInterest(db, ownId, openingId, input);
+    return json(rest, status);
+  }
+  return json({ message: 'Reload and try again.' }, 400);
 }
 
 // ---------- sessions: a signed cookie plus a revocation list ----------
@@ -1685,6 +2222,9 @@ async function sealSession(data, env) {
   const signature = await crypto.subtle.sign('HMAC', await sessionKey(env), new TextEncoder().encode(payload));
   return payload + '.' + toBase64Url(new Uint8Array(signature));
 }
+
+const allowedRoleIds = (env) => String(env.DISCORD_ROLE_ID || '').split(',').map((id) => id.trim()).filter(Boolean);
+const roleRule = (env) => [...new Set(allowedRoleIds(env))].sort().join(',');
 
 async function readSession(request, env, checkRevocation = true) {
   const [payload, signature] = (readCookie(request, SESSION_COOKIE) || '').split('.');
@@ -1698,7 +2238,7 @@ async function readSession(request, env, checkRevocation = true) {
     );
     if (!valid) return null;
     const data = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
-    const sameRule = data.guild === env.DISCORD_GUILD_ID && (data.role || '') === (env.DISCORD_ROLE_ID || '');
+    const sameRule = data.guild === env.DISCORD_GUILD_ID && (data.role || '') === roleRule(env);
     if (!sameRule || data.exp <= Date.now() || !/^[A-Za-z0-9_-]{20,64}$/.test(String(data.sid || ''))) return null;
     if (checkRevocation && env.DB) {
       const db = await database(env);

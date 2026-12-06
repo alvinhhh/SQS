@@ -10,7 +10,10 @@
 // is deleted: restoring a post shows it again as it was.
 
 
-export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch'];
+export const REPORT_KINDS = ['launch', 'launch-update', 'update', 'ask', 'comment', 'ask-comment', 'page', 'vouch', 'guest-reachout', 'guest-opening'];
+// Posts guests wrote (guest-board.js). They have no member as their author: `owner` is NULL and
+// `guestName` names the guest. A reach-out can be reported only by the member it was sent to.
+export const GUEST_KINDS = ['guest-reachout', 'guest-opening'];
 export const REASONS = ['spam', 'harassment', 'personal-info', 'inappropriate', 'other'];
 export const MAX_REPORT_NOTE = 500;
 export const MAX_ACTION_NOTE = 300;
@@ -36,9 +39,18 @@ const TARGETS = {
     FROM ask_comments c JOIN member_asks a ON a.id = c.ask_id WHERE c.body <> ''`,
   page: "SELECT member_id AS id, member_id AS owner, readme AS text FROM member_pages WHERE readme <> ''",
   vouch: 'SELECT id, voucher_id AS owner, body AS text, vouchee_id AS pageOwner FROM vouches',
+  'guest-reachout': `SELECT r.id, NULL AS owner, r.body AS text, r.member_id AS recipient, g.name AS guestName
+    FROM guest_reachouts r JOIN guests g ON g.id = r.guest_id`,
+  'guest-opening': `SELECT o.id, NULL AS owner, o.title || ': ' || o.body AS text, g.name AS guestName, o.closed
+    FROM guest_openings o JOIN guests g ON g.id = o.guest_id`,
 };
 
 function targetQuery(kind) {
+  // What guests wrote is shown to moderators as written: it is nobody's "Only you" page.
+  if (GUEST_KINDS.includes(kind)) {
+    return `SELECT t.*, 0 AS privateExcerpt, (${notHidden(kind, 't.id')}${kind === 'guest-opening' ? ' AND t.closed = 0' : ''}) AS visible
+      FROM (${TARGETS[kind]}) t WHERE 1 = 1`;
+  }
   const parent = ['vouch', 'comment', 'ask-comment'].includes(kind) ? 'COALESCE(t.pageOwner,t.owner)' : 't.owner';
   const owners = `(t.owner, ${parent})`;
   const tests = [notHidden(kind, 't.id')];
@@ -76,8 +88,10 @@ export async function fileReport(db, reporterId, input, now = Date.now(), member
   if (!REASONS.includes(input.reason)) return { status: 400, message: 'Choose a reason.' };
   if (typeof input.note === 'string' && input.note.length > MAX_REPORT_NOTE) return { status: 400, message: `A note can be up to ${MAX_REPORT_NOTE} characters.` };
   const target = await targetOf(db, input.kind, input.id);
-  if (!target || !target.visible || target.privateExcerpt || (members && (!members.has(target.owner) || (target.pageOwner && !members.has(target.pageOwner))))) return { status: 404, message: 'That post is no longer there.' };
+  if (!target || !target.visible || target.privateExcerpt || (members && !GUEST_KINDS.includes(target.kind) && (!members.has(target.owner) || (target.pageOwner && !members.has(target.pageOwner))))) return { status: 404, message: 'That post is no longer there.' };
   if (target.owner === reporterId) return { status: 400, message: 'You cannot report your own post. Edit or delete it instead.' };
+  // Only the member a guest wrote to ever saw a reach-out.
+  if (target.kind === 'guest-reachout' && target.recipient !== reporterId) return { status: 404, message: 'That post is no longer there.' };
   const open = await db.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND status = 'open'").bind(reporterId).first();
   if (Number(open.n) >= MAX_OPEN_REPORTS) return { status: 429, message: 'You have many reports waiting already. A moderator will get to them soon.' };
   const stored = await db.prepare(`INSERT INTO reports (kind, target_id, reporter_id, reason, note, created, status)
@@ -151,6 +165,10 @@ export async function moderate(db, actorId, input, now = Date.now()) {
   if (input.action === 'hide') {
     const hiddenTarget = await targetOf(db, kind, id);
     if (!hiddenTarget) return { status: 404, message: 'That post is no longer there.' };
+    if (kind === 'guest-reachout') {
+      const reported = await db.prepare("SELECT 1 AS yes FROM reports WHERE kind = 'guest-reachout' AND target_id = ? LIMIT 1").bind(id).first();
+      if (!reported) return { status: 404, message: 'That post is no longer there.' };
+    }
     changed = await db.prepare('INSERT INTO moderation_hides (kind, target_id, hidden_by, reason, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, target_id) DO NOTHING')
       .bind(kind, id, actorId, note, now).run();
     await db.prepare("UPDATE reports SET status = 'actioned' WHERE kind = ? AND target_id = ? AND status = 'open'").bind(kind, id).run();
@@ -176,6 +194,8 @@ export const ownedTargets = (member) => ({
   'ask-comment': `SELECT CAST(id AS TEXT) FROM ask_comments WHERE member_id = ${member} OR ask_id IN (SELECT id FROM member_asks WHERE member_id = ${member})`,
   page: `SELECT ${member}`,
   vouch: `SELECT CAST(id AS TEXT) FROM vouches WHERE voucher_id = ${member}`,
+  // Requests guests sent this member: the member is the only one who saw them.
+  'guest-reachout': `SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE member_id = ${member}`,
 });
 
 // How many reports are waiting, for the moderator's link to the queue.

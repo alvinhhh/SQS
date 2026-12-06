@@ -623,6 +623,14 @@ export function listedMembers(doc, viewer, roles = ROLES, avatars = new Map()) {
   }]));
 }
 
+// A listed member's age as guests may see it, or null: never once the member removed it from their
+// entry (`choices`, as from hiddenChoices; null hides every age). Whether the member chose to show
+// guests their age at all is the caller's to check first.
+export function ageFor(doc, memberId, choices) {
+  const student = prepare(doc, {}).kept.find((one) => one.id === memberId);
+  return student ? ageOf(student, hiddenFor(choices, student)) : null;
+}
+
 // The byline fields for one listed member's identity.
 export function bylineIdentity(member) {
   const identity = (member && member.identity) || {};

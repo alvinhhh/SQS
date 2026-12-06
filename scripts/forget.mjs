@@ -198,14 +198,53 @@ try {
     }
     // Comments other members left on this member's asks & offers go with the posts.
     d1('DELETE FROM ask_comments WHERE ask_id IN (SELECT id FROM member_asks WHERE member_id = ' + value + ')');
-    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','bookmarks','launch_coauthors')");
+    // Guests this member cosigns are signed out everywhere (they may no longer be in once the cosign
+    // goes), and the member's name comes off every nomination and approval. NULL, never '': an
+    // erased approval must not still count as one.
+    d1('UPDATE guests SET token_version = token_version + 1, token_hash = NULL, token_created = NULL, session_version = NULL, session_until = NULL'
+      + ' WHERE id IN (SELECT guest_id FROM guest_cosigns WHERE member_id = ' + value + ') OR approved_by = ' + value);
+    d1('UPDATE guests SET nominated_by = NULL WHERE nominated_by = ' + value);
+    d1('UPDATE guests SET approved_by = NULL WHERE approved_by = ' + value);
+    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','bookmarks','launch_coauthors','starter_hidden','guest_sharing','guest_cosigns','guest_reachouts','opening_interest')");
     for (const { name } of tables) {
       d1('DELETE FROM ' + name + ' WHERE member_id = ' + value);
       const [check] = d1('SELECT COUNT(*) AS remaining FROM ' + name + ' WHERE member_id = ' + value);
       if (check.remaining !== 0) throw new Error('D1 removal could not be verified in ' + name);
     }
+    // A guest nobody cosigns any more is deleted, with what they wrote and what was said about it,
+    // EXCEPT suspended guests deliberately retained because open/active moderation evidence exists
+    // for their posts (so erasing an unrelated member never deletes unrelated moderation evidence).
+    const retainedEvidence = `(guests.suspended = 1 AND (
+      EXISTS (SELECT 1 FROM reports WHERE kind = 'guest-reachout' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE guest_id = guests.id))
+      OR EXISTS (SELECT 1 FROM reports WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id = guests.id))
+      OR EXISTS (SELECT 1 FROM moderation_hides WHERE kind = 'guest-reachout' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE guest_id = guests.id))
+      OR EXISTS (SELECT 1 FROM moderation_hides WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id = guests.id))
+    ))`;
+    const unsigned = `SELECT id FROM guests WHERE NOT EXISTS (SELECT 1 FROM guest_cosigns c WHERE c.guest_id = guests.id) AND NOT ${retainedEvidence}`;
+    for (const table of ['reports', 'moderation_hides', 'moderation_log']) {
+      d1(`DELETE FROM ${table} WHERE kind = 'guest-reachout' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE guest_id IN (${unsigned}))`);
+      d1(`DELETE FROM ${table} WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id IN (${unsigned}))`);
+    }
+    d1(`DELETE FROM opening_interest WHERE opening_id IN (SELECT id FROM guest_openings WHERE guest_id IN (${unsigned}))`);
+    d1(`DELETE FROM guest_openings WHERE guest_id IN (${unsigned})`);
+    d1(`DELETE FROM guest_reachouts WHERE guest_id IN (${unsigned})`);
+    d1(`DELETE FROM guests WHERE id IN (${unsigned})`);
+    const guestChecks = [
+      `SELECT 1 FROM guests WHERE nominated_by = ${value} OR approved_by = ${value}`,
+      `SELECT 1 FROM guests WHERE id IN (${unsigned})`,
+      'SELECT 1 FROM guest_reachouts WHERE guest_id NOT IN (SELECT id FROM guests)',
+      'SELECT 1 FROM guest_openings WHERE guest_id NOT IN (SELECT id FROM guests)',
+      'SELECT 1 FROM opening_interest WHERE opening_id NOT IN (SELECT id FROM guest_openings)',
+      `SELECT 1 FROM guest_cosigns WHERE member_id = ${value}`,
+      `SELECT 1 FROM starter_hidden WHERE member_id = ${value}`,
+    ];
+    // At most 5 SELECT terms a compound query, as above.
+    for (let offset = 0; offset < guestChecks.length; offset += 5) {
+      const [related] = d1('SELECT COUNT(*) AS remaining FROM (' + guestChecks.slice(offset, offset + 5).join(' UNION ALL ') + ')');
+      if (related.remaining !== 0) throw new Error('Guest records about them remain in D1');
+    }
   }
-  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, reports they sent and moderation records about their posts, and member additions removed from D1.');
+  report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, reports they sent and moderation records about their posts, the hidden starter checklist, what they show guests, their guest cosigns, nominations and approvals (and guests nobody cosigns any more), requests guests sent them and their notes on guests\' posts, and member additions removed from D1.');
 } catch (error) {
   failures.push('D1 deletion could not be verified' + (error?.message ? ' (' + error.message + ')' : '') + '. Rerun the command with the Discord ID.');
 }

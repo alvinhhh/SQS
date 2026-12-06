@@ -46,7 +46,11 @@ intro in full, searchable by subject, with their links and any contact details t
 | `organizer.js` | Community totals for the organizer view, counted only from what members can already see. |
 | `public/organizer.html`, `public/organizer.js` | The organizer view at `/organizer`: totals and the report queue, for everyone with a role. |
 | `feed.js` | The Feed, follows, saved posts and site-wide search, with the same visibility rules as each post's own page. |
-| `public/home.html`, `public/home.js` | Feed at `/feed` (alias `/home`): Everyone, Following and Saved, and search across members, launches, asks, updates and projects. |
+| `starter.js` | Optional 7-step onboarding checklist computed from existing records and folded into `/api/feed`. |
+| `public/home.html`, `public/home.js` | Feed at `/feed` (alias `/home`): Everyone, Following and Saved, Starter checklist card, and site-wide search. |
+| `guests.js`, `guest-board.js` | Hardened external guests: member nominations/cosigns, required moderator/staff approval, single-use 7-day expiring sign-in links, opt-in sharing, guest reach-outs, and guest board openings. |
+| `public/guests.html`, `public/guests.js` | Member Guests tab at `/guests` (4th tab under Networking): requests, board, cosigns, links, moderator controls, and sharing settings. |
+| `public/guest.html`, `public/guest.js` | Read-only external guest portal at `/guest` (separate `sqs_guest` cookie, `/gimg/` verified image proxy, zero Discord handles/comments). |
 | `collab.js` | Co-authors on launches (invite, accept, leave) and vouches on member pages. |
 | `public/login.html` | The sign-in page. |
 | `public/privacy.html` | The privacy policy, served at `/privacy` without signing in. |
@@ -58,7 +62,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `test/worker.test.mjs` | Tests for the gate. |
 
 Sign-in asks Discord for a single permission (`guilds.members.read`), uses it once to check membership of
-the server in `DISCORD_GUILD_ID` (and the role in `DISCORD_ROLE_ID`, when set), then discards the Discord
+the server in `DISCORD_GUILD_ID` (and one of the comma-separated roles in `DISCORD_ROLE_ID`, when set), then discards the Discord
 token. The visitor gets a signed cookie that lasts 24 hours, after which the check runs again, so someone
 who leaves or loses the role keeps access for at most a day. The cookie also carries their Discord id,
 which is how the server knows which entry is theirs, plus a random session id so signing out can revoke
@@ -194,7 +198,7 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and No
    The table inside the database is made on first use. Without the database the site still works;
    members just are not offered a way to add to their entries.
 4. **Set the server and the address.** In `wrangler.jsonc`, put your Discord server id in
-   `DISCORD_GUILD_ID`, optionally a required role id in `DISCORD_ROLE_ID` (delete the line to let in
+   `DISCORD_GUILD_ID`, optionally one or more comma-separated required role ids in `DISCORD_ROLE_ID` (delete the line to let in
    every member), and your own domain in `routes`. The domain has to be on your Cloudflare account
    (its nameservers pointing at Cloudflare). To use the free `workers.dev` address instead, delete
    `routes` and `dev.host` and set `workers_dev` to `true`.

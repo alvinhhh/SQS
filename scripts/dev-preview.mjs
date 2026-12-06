@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.js';
 import { ensureCatalog } from '../catalog-storage.js';
+import { sha256 } from '../guests.js';
 import { normalizeCityKey } from '../radar.js';
 import { README_VERSION, renderReadme } from '../readme.js';
 import { profileKey } from '../profile-identity.js';
@@ -336,6 +337,35 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 11').get()
   sqlite.prepare('INSERT INTO preview_seed VALUES (11)').run();
 }
 
+// External guests, opt-in sharing, a reach-out request, and a board opening.
+const PREVIEW_GUEST_TOKEN = 'preview_guest_token_00000000000000000000000';
+if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 12').get()) {
+  const [third, fourth] = [directory.students[2], directory.students[3]];
+  const now = Date.now(), hour = 3600000;
+  const share = sqlite.prepare('INSERT OR IGNORE INTO guest_sharing (member_id, shares, age, updated) VALUES (?, ?, ?, ?)');
+  share.run(first.id, JSON.stringify(['page', 'launches', 'asks', 'reach']), 0, now - 20 * hour);
+  share.run(second.id, JSON.stringify(['page', 'launches', 'asks']), 0, now - 15 * hour);
+  share.run(fourth.id, JSON.stringify(['page', 'launches']), 0, now - 10 * hour);
+  const addGuest = sqlite.prepare('INSERT OR IGNORE INTO guests (nominated_by, request_id, name, firm, kind, looking, site, created, approved_by, token_hash, token_created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const dana = addGuest.run(first.id, 'preview-guest-dana', 'Dana Chen', 'Northlight Seed', 'investor', 'Backing student teams building hardware, developer tools and scientific software.', 'https://northlight.example/', now - 12 * hour, first.id, await sha256(PREVIEW_GUEST_TOKEN), now).lastInsertRowid;
+  const sam = addGuest.run(second.id, 'preview-guest-sam', 'Samir Rao', 'Orbit Labs', 'mentor', 'Happy to review embedded Rust firmware and early hardware prototypes.', '', now - 4 * hour, null, null, null).lastInsertRowid;
+  const cosign = sqlite.prepare('INSERT OR IGNORE INTO guest_cosigns (guest_id, member_id, created) VALUES (?, ?, ?)');
+  if (dana) {
+    cosign.run(dana, first.id, now - 12 * hour);
+    cosign.run(dana, second.id, now - 11 * hour);
+    sqlite.prepare('INSERT OR IGNORE INTO guest_reachouts (guest_id, member_id, request_id, body, created) VALUES (?, ?, ?, ?, ?)')
+      .run(dana, first.id, 'preview-reach-1', 'Loved the interactive walkthrough on Feature Tracer — would love to hear how students are using it and whether you are looking for summer grants.', now - 3 * hour);
+    const opening = sqlite.prepare('INSERT OR IGNORE INTO guest_openings (guest_id, request_id, kind, title, body, created) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(dana, 'preview-opening-1', 'investing', 'Summer $10k student builder micro-grants', 'Non-dilutive micro-grants for open-source hardware and research tools shipped over the summer.', now - 6 * hour).lastInsertRowid;
+    if (opening && third) {
+      sqlite.prepare('INSERT OR IGNORE INTO opening_interest (opening_id, member_id, note, created) VALUES (?, ?, ?, ?)')
+        .run(opening, third.id, 'Building open hardware launch docs — reach me at third@example.com.', now - 2 * hour);
+    }
+  }
+  if (sam) cosign.run(sam, second.id, now - 4 * hour);
+  sqlite.prepare('INSERT INTO preview_seed VALUES (12)').run();
+}
+
 // Runs the scheduled upkeep once, as the hourly cron would.
 async function runUpkeep() {
   const jobs = [];
@@ -356,7 +386,7 @@ const env = {
   DIRECTORY: { get: async key => key === 'directory' ? JSON.stringify(directory) : null },
   ASSETS: { fetch: async input => {
     const path = new URL(input).pathname;
-    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/home.html', '/home.js'].includes(path)) return new Response(null, { status: 404 });
+    if (!['/index.html', '/profile.html', '/login.html', '/privacy.html', '/demo.json', '/embed.png', '/profile.js', '/comments.css', '/identity.css', '/nav.css', '/catalog-client.js', '/launches.html', '/launches.js', '/network.html', '/network.js', '/asks.html', '/asks.js', '/radar.html', '/radar.js', '/sunday.html', '/sunday.js', '/organizer.html', '/organizer.js', '/home.html', '/home.js', '/guests.html', '/guests.js', '/guest.html', '/guest.js'].includes(path)) return new Response(null, { status: 404 });
     return new Response(readFileSync('public' + path));
   } },
 };
@@ -387,13 +417,14 @@ const server = createServer(async (incoming, outgoing) => {
       const index = Number(previewIndex[1]);
       if (!directory.students[index]) { outgoing.writeHead(404).end(); return; }
       const requested = url.searchParams.get('return') || '/';
-      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|(?:feed|home)(?:#(?:following|saved))?)$/.test(requested) ? requested : '/';
+      const destination = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|guests(?:#(?:board|requests|waiting|new|\d{1,16}))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|organizer|(?:feed|home)(?:#(?:following|saved))?)$/.test(requested) ? requested : '/';
       outgoing.writeHead(302, { 'Set-Cookie': 'sqs_preview_member=' + index + '; HttpOnly; SameSite=Lax; Path=/', Location: destination }).end(); return;
     }
     const selected = Number(/(?:^|;\s*)sqs_preview_member=(\d+)/.exec(incoming.headers.cookie || '')?.[1] || 0);
     const person = directory.students[selected] || first;
     const headers = new Headers(incoming.headers);
-    headers.set('Cookie', 'sqs_session=' + session(person));
+    const existingCookies = (incoming.headers.cookie || '').split(';').map((c) => c.trim()).filter((c) => c && !c.startsWith('sqs_session='));
+    headers.set('Cookie', ['sqs_session=' + session(person), ...existingCookies].join('; '));
     const chunks = []; let length = 0;
     for await (const chunk of incoming) { length += chunk.length; if (length > 128 * 1024) { outgoing.writeHead(413).end(); return; } chunks.push(chunk); }
     const request = new Request(url, { method: incoming.method, headers, ...(['GET', 'HEAD'].includes(incoming.method) ? {} : { body: Buffer.concat(chunks) }) });
@@ -410,5 +441,6 @@ const server = createServer(async (incoming, outgoing) => {
 server.listen(port, '127.0.0.1', async () => {
   console.log('Fictional local preview: ' + origin);
   console.log('A filled-in page: ' + origin + '/profile#' + await profileKey(first.id));
+  console.log('Sample external guest sign-in link: ' + origin + '/guest#t=' + PREVIEW_GUEST_TOKEN);
   console.log('Local edits persist in private/preview.sqlite. No Discord or Cloudflare connection is used.');
 });

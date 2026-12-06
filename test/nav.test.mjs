@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { parseHTML } from 'linkedom';
 import { mountNav, sectionOf, handoffSearch, SEARCH_HANDOFF_KEY, pageLink, RETURNABLE } from '../public/catalog-client.js';
 
 const read = (name) => readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
-const SIGNED_IN = ['index.html', 'home.html', 'launches.html', 'sunday.html', 'asks.html', 'network.html', 'radar.html', 'profile.html', 'organizer.html'];
+const SIGNED_IN = ['index.html', 'home.html', 'launches.html', 'sunday.html', 'asks.html', 'network.html', 'guests.html', 'radar.html', 'profile.html', 'organizer.html'];
 const PRIMARY = ['Directory', 'Feed', 'Launches', 'Asks', 'Networking'];
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -49,7 +49,7 @@ test('sub-views light up their parent', () => {
     '/': 'Directory', '/local': 'Directory', '/radar': 'Directory',
     '/feed': 'Feed', '/home': 'Feed',
     '/launches': 'Launches', '/times': 'Launches', '/sunday': 'Launches',
-    '/asks': 'Asks', '/network': 'Networking',
+    '/asks': 'Asks', '/network': 'Networking', '/guests': 'Networking',
   };
   for (const [path, name] of Object.entries(cases)) {
     const { nav } = mount(path);
@@ -205,6 +205,9 @@ test('on a narrow screen, Menu folds the list away and opens it', async () => {
 });
 
 test('every signed-in page loads nav.css; the Inbox is gone', () => {
+  for (const file of readdirSync(new URL('../public/', import.meta.url)).filter(name => !name.endsWith('.png'))) {
+    assert.doesNotMatch(read(file), /playbooks|bounties|inbox/i, file);
+  }
   for (const file of SIGNED_IN) {
     const html = read(file);
     assert.match(html, /<link rel="stylesheet" href="\/nav\.css">/, file);
@@ -224,7 +227,7 @@ test('one list of pages to return to after signing in, in all three places', () 
   const hex = 'c'.repeat(64);
   for (const ok of ['/profile#' + hex, '/launches', '/launches#new', '/launches#new-12', '/launches#7', '/launches#7-comments',
     '/times', '/times#2026-11-29', '/sunday#2026-11-29', '/local', '/local#trips', '/radar#me', '/asks', '/asks#archive',
-    '/asks#new', '/asks#new-3', '/network', '/network#wishlist', '/network#add-wish', '/feed', '/feed#saved', '/home#following', '/organizer']) {
+    '/guests', '/guests#board', '/guests#requests', '/guests#waiting', '/guests#new', '/guests#12', '/asks#new', '/asks#new-3', '/network', '/network#wishlist', '/network#add-wish', '/feed', '/feed#saved', '/home#following', '/organizer']) {
     assert.ok(RETURNABLE.test(ok), ok);
   }
   for (const no of ['/inbox', '/playbooks', '/bounties', '/feed#q=secret', '/asks#mine', '//evil.example', '/profile#abc']) {

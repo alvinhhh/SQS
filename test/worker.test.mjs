@@ -49,6 +49,7 @@ function makeEnv(overrides = {}) {
 // Each OAuth `code` stands for a different kind of Discord account.
 const ACCOUNTS = {
   member: { status: 200, body: { user: { id: '42', username: 'maya' }, pending: false, roles: ['700', ROLE] } },
+  rogue: { status: 200, body: { user: { id: '45', username: 'rogue_member' }, pending: false, roles: ['1578407771467153529'] } },
   norole: { status: 200, body: { user: { id: '44', username: 'visitor' }, pending: false, roles: ['700'] } },
   pending: { status: 200, body: { user: { id: '43', username: 'newbie' }, pending: true } },
   stranger: { status: 404, body: { message: 'Unknown Guild', code: 10004 } },
@@ -597,6 +598,19 @@ test('when a role is required, members without it are turned away', async (t) =>
   const withRole = await signIn(env, 'member');
   assert.equal(withRole.response.headers.get('Location'), '/');
   assert.equal((await get(env, '/api/directory', withRole.cookies)).status, 200);
+
+  // Multiple comma-separated roles (e.g. Sidequester + Rogue) let in members with either role.
+  const multi = makeEnv({ DISCORD_ROLE_ID: `${ROLE},1578407771467153529` });
+  assert.equal((await signIn(multi, 'norole')).response.headers.get('Location'), '/?denied=no_role');
+  const sidequester = await signIn(multi, 'member');
+  assert.equal(sidequester.response.headers.get('Location'), '/');
+  assert.equal((await get(multi, '/api/directory', sidequester.cookies)).status, 200);
+  const rogue = await signIn(multi, 'rogue');
+  assert.equal(rogue.response.headers.get('Location'), '/');
+  assert.equal((await get(multi, '/api/directory', rogue.cookies)).status, 200);
+  // Canonical role rule ignores ordering and whitespace, while removing a role revokes sessions.
+  assert.equal((await get(makeEnv({ DISCORD_ROLE_ID: `1578407771467153529, ${ROLE}` }), '/api/directory', rogue.cookies)).status, 200);
+  assert.equal((await get(makeEnv({ DISCORD_ROLE_ID: ROLE }), '/api/directory', rogue.cookies)).status, 401);
 
   // With no role configured, being in the server is enough.
   const open = await signIn(makeEnv(), 'norole');
