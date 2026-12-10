@@ -193,7 +193,8 @@
     .intro { margin-top: 12px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
-.match-reason { display:inline-block; max-width:100%; border:1px solid currentColor; border-radius:.3em; padding:.15em .45em; font-size:.78em; }
+  .match-reason { display: inline-block; max-width: 100%; margin-top: 8px; border: 1px solid currentColor; border-radius: .3em; padding: .15em .45em; font-size: .78em; }
+  .now-strip { display: flex; flex-wrap: wrap; gap: .25em 1em; margin-block: .6em; font-size: .9em; overflow-wrap: anywhere; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.
@@ -253,7 +254,7 @@
 
   <footer class="row">
     <div class="side"><button type="button" id="logout">Sign out</button><a href="/privacy">Privacy</a></div>
-    <p class="main">Entries are pulled direct from the Discord channel, please contact me on Discord (alvinhuanggg) if you want anything changed or removed, I’d be happy to oblige!</p>
+    <p class="main">Entries are pulled direct from the Discord channel, please contact me on Discord (alvinhuangg) if you want anything changed or removed, I’d be happy to oblige!</p>
   </footer>
 </div>
 
@@ -696,6 +697,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     fact('age', person.age ? 'Age ' + person.age : null);
     fact('grade', person.grade ? String(person.grade) : null);
     fact('location', person.location ? highlight(person.location, terms) : null);
+    if (person.networkContactCount > 0) facts.append(localLink(person.networkContactCount + ' warm-intro contact' + (person.networkContactCount === 1 ? '' : 's'), '/network'));
     if (facts.childNodes.length) side.append(facts);
 
     if (person.matchReason) side.append(el('span', 'match-reason', person.matchReason));
@@ -721,6 +723,22 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       main.append(memberTags(person), notice);
     }
     main.append(intro, links);
+    function localLink(label, url) {
+      var anchor = el('a', '', label);
+      anchor.href = url;
+      return anchor;
+    }
+    var now = person.now;
+    if (now) {
+      var strip = el('div', 'now-strip');
+      strip.append(el('strong', '', 'Now'));
+      if (now.building) strip.append(el('span', '', 'Building: ' + now.building));
+      if (now.lookingFor) strip.append(el('span', '', 'Looking for: ' + now.lookingFor));
+      if (now.openToMeet || now.city) strip.append(localLink([now.openToMeet && 'Open to meet', now.city].filter(Boolean).join(' · '), '/local'));
+      main.append(strip);
+    } else if (person.you && view.canEdit) {
+      main.append(localLink("Share what you're building on Local", '/local#me'));
+    }
     li.append(side, main);
 
     var addButton, panel, choices;

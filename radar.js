@@ -149,7 +149,7 @@ export async function statusesFor(db, memberIds, ownId) {
   ).bind(...memberIds, ownId || '').all();
   for (const row of results || []) {
     const status = readStatusRow(row, false);
-    if (status.building || status.lookingFor || status.city) {
+    if (status.building || status.lookingFor || status.city || status.openToMeet) {
       found.set(row.member_id, status);
     }
   }

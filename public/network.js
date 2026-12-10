@@ -256,6 +256,23 @@ function introComposer({ mode, contactId, wishlistId, targetName, recipientName,
 
 // ---------- contact form builder (used for both #add-contact and inline edit) ----------
 
+function categoryPicker(selected) {
+  const picker = element('fieldset', 'category-picker');
+  picker.append(element('legend', '', 'Choose a category'));
+  for (const cat of CATEGORIES) {
+    const label = element('label', 'subject');
+    const radio = element('input');
+    radio.type = 'radio';
+    radio.name = 'category';
+    radio.value = cat;
+    radio.required = true;
+    radio.checked = selected === cat;
+    label.append(radio, CATEGORY_LABELS[cat]);
+    picker.append(label);
+  }
+  return picker;
+}
+
 function buildContactForm(existing, { onCancel, onSaved, isCurrent }) {
   const form = element('form');
   let requestId = crypto.randomUUID();
@@ -288,9 +305,7 @@ function buildContactForm(existing, { onCancel, onSaved, isCurrent }) {
 
   const pair2 = element('div', 'form-pair');
   const cellCat = element('div', 'cell');
-  const category = field(cellCat, 'Category', element('select'));
-  for (const cat of CATEGORIES) category.append(new Option(CATEGORY_LABELS[cat], cat));
-  category.value = existing && CATEGORIES.includes(existing.category) ? existing.category : 'other';
+  cellCat.append(categoryPicker(existing?.category));
 
   const cellWarmth = element('div', 'cell');
   const warmth = field(cellWarmth, 'How well do you know them?', element('select'));
@@ -325,7 +340,7 @@ function buildContactForm(existing, { onCancel, onSaved, isCurrent }) {
       handle: handle.value,
       org: org.value,
       role: role.value,
-      category: category.value,
+      category: form.elements.category.value,
       warmth: warmth.value,
       url: url.value,
       note: note.value,

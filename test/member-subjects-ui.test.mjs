@@ -10,7 +10,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
   const { window, document } = parseHTML(html);
   const requests = [];
   const own = { name: 'One', you: true, subjects, subjectRevision: 7, links: [], excerpt: 'I build robots.' };
-  const other = { name: 'Two', profileKey: 'fictional', following: false, subjects: ['Music'], links: [], excerpt: 'I make music.' };
+  const other = { name: 'Two', profileKey: 'fictional', following: false, now: { building: '<robot>', lookingFor: 'Parts', openToMeet: true, city: 'Example' }, networkContactCount: 2, subjects: ['Music'], links: [], excerpt: 'I make music.' };
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   const context = {
     window, document, HTMLElement: window.HTMLElement, URLSearchParams,
@@ -133,4 +133,15 @@ test('directory Follow toggles in both directions', async () => {
     await page.settle();
     assert.deepEqual(JSON.parse(page.requests.at(-1).body), { key: 'fictional', follow: !following });
   }
+});
+
+test('directory cards render status text, Local and Networking links', async () => {
+  const [own, other] = (await catalog()).rows();
+  const strip = other.querySelector('.now-strip');
+  assert.match(strip.textContent, /Building: <robot>/);
+  assert.match(strip.textContent, /Looking for: Parts/);
+  assert.equal(strip.querySelector('robot'), null);
+  assert.equal(strip.querySelector('a[href="/local"]').textContent, 'Open to meet · Example');
+  assert.equal(other.querySelector('a[href="/network"]').textContent, '2 warm-intro contacts');
+  assert.ok(own.querySelector('a[href="/local#me"]'));
 });

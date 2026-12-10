@@ -34,7 +34,7 @@ import { OPENING_KINDS, answerReachout, closeOpening, createOpening, createReach
 import { hideStarter, starterFor } from './starter.js';
 import { dismissChangelog, unseenChangelog } from './changelog.js';
 import { CATEGORIES, WARMTHS, categoryCounts, changeContact, changeWish, contactMatchesWish, createContact, createIntroRequest,
-  createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
+  contactCountsFor, createWish, groupContacts, pendingInboxCount, requestsFor, updateIntroRequest, visibleContacts, visibleWishlist, wishlistPathsFor } from './network.js';
 
 const SESSION_COOKIE = 'sqs_session';
 const STATE_COOKIE = 'sqs_oauth_state';
@@ -536,8 +536,11 @@ async function directory(request, env) {
     if (days?.length) person.updateDates = days;
   });
   if (env.DB && !doc.demo) {
+    const counts = await contactCountsFor(await database(env), ids, ownId).catch(() => new Map());
     const statuses = await statusesFor(await database(env), ids, ownId).catch(() => new Map());
     people.forEach((person, i) => {
+      const count = counts.get(ids[i]);
+      if (count > 0) person.networkContactCount = count;
       const live = statuses.get(ids[i]);
       if (live) person.now = live;
     });
@@ -598,6 +601,7 @@ async function profile(request, env) {
   // A README a moderator hid is shown to its author only, with a note saying so.
   const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
   const tree = shown && (own || !pageHidden) ? await proxied(page.tree, env) : [];
+  const counts = shown ? await contactCountsFor(db, [memberId], own ? memberId : null) : new Map();
   const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
   return json({
     person,
@@ -610,6 +614,7 @@ async function profile(request, env) {
     ...(shown ? await pageVouches(db, doc, viewer, env, memberId, own) : { vouches: [] }),
     // Oldest first, as the entry in the directory shows them.
     updates: await updatesFor(db, memberId, own),
+    ...(shown ? { networkContactCount: counts.get(memberId) || 0 } : {}),
     status: live.status,
     trips: live.trips,
     // Following: whether the reader follows this member; on their own page, how many follow them.
@@ -1316,10 +1321,18 @@ async function radar(request, env) {
     openToMeet: asked.get('meet') === '1',
   });
   const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  const mine = ownId && !doc.demo && members.has(ownId) && identities.byMember.has(ownId)
+    ? { profileUrl: '/profile#' + identities.byMember.get(ownId), introLocation: null } : null;
+  if (mine && !feed.myStatus?.city) {
+    const choices = await hiddenChoices(env);
+    if (choices && !choices.get(ownId)?.includes('location')) {
+      mine.introLocation = memberProfile(doc, viewer, ownId, choices)?.location || null;
+    }
+  }
   return json({
     ...feed,
     onlyYou,
-    mine: ownId && !doc.demo && identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
+    mine,
   });
 }
 

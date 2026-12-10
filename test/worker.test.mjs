@@ -1223,6 +1223,7 @@ test('a selected introduction is published once, grouped by author and restricte
   assert.equal(topicPage.matched, 1);
   const filed = topicPage.entries[0];
   assert.deepEqual([filed.name, filed.age, filed.location], ['Ellis', 18, 'Oslo']);
+  assert.equal('networkContactCount' in filed, false);
   assert.equal(filed.links[0].url, 'https://example.org/');
   assert.equal(list.entries[0].excerpt, msg.content + '\n\n' + second.content);
   assert.equal(list.entries[0].introUrl, 'https://discord.com/channels/' + GUILD + '/' + channel + '/' + target);

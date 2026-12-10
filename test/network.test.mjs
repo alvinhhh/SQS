@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { parseHTML } from 'linkedom';
+import { runInNewContext } from 'node:vm';
 import worker from '../worker.js';
 import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
-import { cleanHandle, contactGroupKey, createContact, createIntroRequest, createWish } from '../network.js';
+import { contactCountsFor, cleanHandle, contactGroupKey, createContact, createIntroRequest, createWish } from '../network.js';
 
 const origin = 'https://catalog.test';
 
@@ -680,6 +682,8 @@ test('page visibility "Only you" and catalog_omissions hide records and block wr
     target: 'Elena Vance', handle: '@elenavance', org: 'Founders Fund', category: 'investor', why: 'Fundraising.',
   }, '42');
 
+  const counts = viewer => contactCountsFor(f.db, ['44'], viewer);
+  assert.equal((await counts('42')).get('44'), 1);
   // Visible before setting "Only you".
   assert.equal((await f.network('42')).body.contacts.length, 1);
   assert.equal((await f.network('42')).body.wishlistMatches.length, 1);
@@ -688,6 +692,8 @@ test('page visibility "Only you" and catalog_omissions hide records and block wr
   // Member 44 sets page visibility to 'private' ("Only you").
   assert.equal((await f.page({ visibility: 'private' }, '44')).status, 200);
 
+  assert.equal((await counts('42')).size, 0);
+  assert.equal((await counts('44')).size, 1);
   // Hidden from other members; new intro requests/offers on 44's items are blocked with 404.
   const dir42 = await f.network('42');
   assert.equal(dir42.body.contacts.length, 0);
@@ -712,6 +718,7 @@ test('page visibility "Only you" and catalog_omissions hide records and block wr
 
   // Adding member 44 to catalog_omissions hides their contacts, wishlist, and intro requests, and blocks new writes.
   f.sqlite.prepare('INSERT INTO catalog_omissions (member_id) VALUES (?)').run('44');
+  assert.equal((await counts('44')).size, 0);
 
   assert.equal((await f.network('42')).body.contacts.length, 0);
   assert.equal((await f.network('42')).body.wishlistMatches.length, 0);
@@ -827,4 +834,22 @@ test('named wishes with "at" and short org substrings do not over-match, and sen
   // Accept is refused while private, but the sender can still withdraw so requests never get stuck.
   assert.equal((await f.answerIntro(req.id, { status: 'accepted', revision: 1 }, '44')).status, 409);
   assert.equal((await f.answerIntro(req.id, { status: 'withdrawn', revision: 1 }, '42')).status, 200);
+});
+
+test('contact category pills require a choice and preserve an edited contact’s category', () => {
+  const source = readFileSync(new URL('../public/network.js', import.meta.url), 'utf8');
+  const { document } = parseHTML('<html></html>');
+  const element = (tag, css, text) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    return node;
+  };
+  const categories = ['investor', 'founder', 'engineer', 'researcher', 'operator', 'mentor', 'other'];
+  const picker = runInNewContext(source.slice(source.indexOf('function categoryPicker('), source.indexOf('function buildContactForm(')) + 'categoryPicker', {
+    element, CATEGORIES: categories, CATEGORY_LABELS: Object.fromEntries(categories.map(c => [c, c])),
+  });
+  const inputs = selected => [...picker(selected).querySelectorAll('input')];
+  assert.deepEqual(inputs().map(r => r.value), categories);
+  assert.ok(inputs().every(r => r.type === 'radio' && r.required && !r.checked));
+  assert.deepEqual(inputs('mentor').filter(r => r.checked).map(r => r.value), ['mentor']);
 });

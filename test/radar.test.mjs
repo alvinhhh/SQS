@@ -360,7 +360,7 @@ test('demo mode and missing DB degrade reads and refuse writes', async (t) => {
 
 // ---------- 3. Live "Now" status lifecycle & opt-in guarantee ----------
 
-test('intro location is never auto-copied into member_status or /api/radar', async (t) => {
+test('intro location is suggested only to its owner and never automatically shared', async (t) => {
   const f = await fixture(t);
   const feed = await f.radar('42');
   assert.equal(feed.status, 200);
@@ -373,6 +373,8 @@ test('intro location is never auto-copied into member_status or /api/radar', asy
 
   const dir = await f.directory('44');
   const alice = dir.body.entries.find((p) => p.name === 'Alice');
+  assert.equal(feed.body.mine.introLocation, 'Boston, MA');
+  assert.equal((await f.radar('44')).body.mine.introLocation, 'Seattle, WA');
   assert.equal(alice.location, 'Boston, MA');
   assert.equal('now' in alice, false);
 
@@ -926,4 +928,21 @@ test('a past trip stays deletable and must fit the active cap to be rescheduled'
   assert.deepEqual((await f.radar('44')).body.myPastTrips, []);
   assert.equal((await f.editTrip(trip.id, { startDay: f.today, endDay: f.today, revision: 2 })).status, 409);
   assert.equal((await f.deleteTrip(trip.id, 2)).status, 200);
+});
+
+test('Local suggestions respect saved cities, removal and unavailable privacy choices', async t => {
+  const f = await fixture(t);
+  await f.status({ city: 'Sample City' });
+  assert.equal((await f.radar()).body.mine.introLocation, null);
+  await f.status({ openToMeet: true, revision: 1 });
+  const directory = await f.directory('44');
+  assert.equal(directory.body.entries.find(p => p.name === 'Alice').now.openToMeet, true);
+  f.sqlite.prepare("INSERT INTO additions(member_id, links, contact, hide) VALUES ('42','[]','[]',?)").run('["location"]');
+  assert.equal((await f.radar()).body.mine.introLocation, null);
+  const prepare = f.db.prepare.bind(f.db);
+  f.db.prepare = sql => {
+    if (sql.startsWith('SELECT member_id, hide FROM additions')) throw new Error('Unavailable choices');
+    return prepare(sql);
+  };
+  assert.equal((await f.radar('44')).body.mine.introLocation, null);
 });

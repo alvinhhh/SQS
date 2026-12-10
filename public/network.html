@@ -181,6 +181,12 @@
     #editor-view .side { margin-bottom: 18px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
+  .category-picker { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .category-picker legend { font-size: 14px; font-weight: bold; margin-bottom: 4px; }
+  .form-pair .cell .category-picker label { display: inline-flex; align-items: center; gap: 4px; margin: 0; border: 1px solid currentColor; border-radius: 1em; padding: 2px 8px; cursor: pointer; }
+  .category-picker input { width: auto; margin: 0; }
+  .category-picker label:has(:checked) { background: var(--mark); color: var(--on-mark); }
+  .category-picker label:focus-within { outline: 2px solid currentColor; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.

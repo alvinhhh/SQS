@@ -812,3 +812,19 @@ test('comments paginate in posting order and a removed commenter disappears from
   assert.equal((await f.feed()).body.launches[0].commentCount, 0);
   assert.equal((await f.request('/api/me/comments', { member: '44', method: 'POST', body: { ...target, text: 'Hello', requestId: randomUUID() } })).status, 403);
 });
+
+test('profile and directory contact counts follow page visibility and removal', async t => {
+  const f = await fixture(t);
+  await f.profile();
+  f.sqlite.exec("INSERT INTO network_contacts(member_id, request_id, day, name) VALUES ('42','sample','2026-01-01','Sample')");
+  const entry = async member => (await f.request('/api/directory', { member })).body.entries.find(p => p.name === 'One');
+  assert.equal((await f.profile('42', '44')).body.networkContactCount, 1);
+  assert.equal((await entry('44')).networkContactCount, 1);
+  await f.page({ visibility: 'private' });
+  assert.equal((await f.profile('42', '44')).body.networkContactCount, undefined);
+  assert.equal((await entry('44')).networkContactCount, undefined);
+  assert.equal((await entry('42')).networkContactCount, 1);
+  f.sqlite.exec("INSERT INTO catalog_omissions(member_id) VALUES ('42')");
+  assert.equal((await f.profile()).status, 404);
+  assert.equal(await entry('44'), undefined);
+});

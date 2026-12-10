@@ -837,6 +837,21 @@ function paintMe(current) {
 function paintView(current) {
   byId('loading').hidden = true;
   paintChrome();
+  const host = byId('city-suggestion');
+  const city = data.mine?.introLocation;
+  const status = data.myStatus;
+  host.hidden = !city || Boolean(status?.city);
+  host.replaceChildren();
+  if (!host.hidden) {
+    const issue = issueLine();
+    host.append(element('p', '', 'Share your intro city (' + city + ') on Local?'), button('Use ' + city + ' on Local', async () => {
+      const saved = await sending(host, issue, () => requestJSON('/api/me/status', {
+        method: 'POST', body: { city, building: status?.building || '', lookingFor: status?.lookingFor || '',
+          openToMeet: Boolean(status?.openToMeet), revision: status?.revision || 0 },
+      }), () => shown === current);
+      if (saved) await afterSave(host, issue, refresh, 'City saved.');
+    }), issue);
+  }
   paintOverlaps();
   for (const name of VIEWS) byId(name + '-view').hidden = name !== view;
   if (view === 'now') paintNow();

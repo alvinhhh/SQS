@@ -52,6 +52,8 @@ function paintWho() {
   byId('face').replaceChildren(avatar(person.name, person.avatar, 'huge'));
   const facts = byId('facts');
   facts.replaceChildren();
+  const count = profile.networkContactCount;
+  if (count > 0) facts.append(pageLink(count + ' warm-intro contact' + (count === 1 ? '' : 's'), '/network'));
   const role = flair(person);
   if (role) facts.append(role);
   if (person.discord) facts.append(element('span', 'handle', '@' + person.discord));

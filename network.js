@@ -181,6 +181,16 @@ export function contactMatchesWish(contact, wish) {
   return false;
 }
 
+export async function contactCountsFor(db, memberIds, ownId) {
+  if (!memberIds.length) return new Map();
+  const { results } = await db.prepare(
+    `SELECT c.member_id, COUNT(*) AS total FROM network_contacts c
+     WHERE ${SHOWN_OWNER('c')} AND c.member_id IN (SELECT value FROM json_each(?))
+     GROUP BY c.member_id`
+  ).bind(ownId || '', JSON.stringify(memberIds)).all();
+  return new Map(results.map(row => [row.member_id, row.total]));
+}
+
 // All visible contacts for members currently in the directory.
 export async function visibleContacts(db, readerId, members) {
   const { results } = await db.prepare(
