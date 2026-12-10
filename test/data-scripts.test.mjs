@@ -206,9 +206,14 @@ test('pull, push and the removals command delete what a member removed, from eve
 test('full erasure deletes and verifies project metadata and both update types', () => {
   const box = sandbox();
   try {
-    box.state({ directory: JSON.stringify(DIRECTORY) });
+    const doc = { ...DIRECTORY, students: [...DIRECTORY.students, { id: '2', matches: ['1'], matchReasons: { '1': 'Same narrow focus' } }],
+      messageMatches: { '3': ['1'] }, messageMatchReasons: { '1': {}, '3': { '1': 'Shared pastime' } } };
+    box.state({ directory: JSON.stringify(doc) });
     const result = box.run(FORGET, ['1'], { PROJECT_TABLE: '1' });
     assert.equal(result.status, 0, result.stderr + result.stdout);
+    const clean = JSON.parse(JSON.parse(readFileSync(join(box.root, 'kv-state.json'))).directory);
+    assert.deepEqual(clean.students[0].matchReasons, {});
+    assert.deepEqual(clean.messageMatchReasons, { '3': {} });
     const queries = readFileSync(join(box.root, 'd1-sql.log'), 'utf8');
     assert.match(queries, /INSERT OR IGNORE INTO catalog_omissions/);
     assert.match(queries, /DELETE FROM member_projects WHERE member_id = '1'/);
@@ -393,4 +398,25 @@ test('push and check enforce full ranking and tag-review coverage across bulk an
   const goodCheck = box.run(DATA, ['check'], { REAL_SQLITE: file });
   assert.equal(goodCheck.status, 0, goodCheck.stderr);
   assert.match(goodCheck.stdout, /Coverage: 3\/3 members have 2 valid peers/);
+});
+
+test('publication accepts ranked labels and rejects unrelated peers, owners and raw scores', t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  box.state({});
+  const doc = { ...DIRECTORY, students: [{ ...DIRECTORY.students[0], matches: ['2'], matchReasons: { '2': 'Could help your work' } }],
+    messageMatches: { '2': ['1'] }, messageMatchReasons: { '2': { '1': 'Shared pastime' } } };
+  function push() {
+    writeFileSync(join(box.root, 'private/directory.json'), JSON.stringify(doc));
+    return box.run(DATA, ['push', '--local']);
+  }
+  const valid = push();
+  assert.equal(valid.status, 0, valid.stderr);
+  doc.students[0].matchReasons['2'] = 1;
+  doc.messageMatchReasons['3'] = {};
+  doc.messageMatchReasons['2']['4'] = 'Shared pastime';
+  const invalid = push();
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /Invalid saved-message reason owner/);
+  assert.equal(invalid.stderr.match(/Invalid match reasons/g).length, 2);
 });

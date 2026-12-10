@@ -8,6 +8,7 @@
 //                           for the copy they handle.
 //
 // Add "-- --local" to use the local store that `npm run dev` reads instead of production.
+import { MATCH_REASONS } from '../match-reasons.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
@@ -64,9 +65,22 @@ function problemsIn(directory) {
       problems.push('Invalid saved-message ranking');
     }
   }
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  function validateReasons(reasons, matches) {
+    if (!record(reasons) || Object.entries(reasons).some(([id, label]) =>
+      !Array.isArray(matches) || !matches.includes(id) || !MATCH_REASONS.includes(label))) problems.push('Invalid match reasons');
+  }
+  if (directory.messageMatchReasons !== undefined) {
+    if (!record(directory.messageMatchReasons)) problems.push('Invalid saved-message reason map');
+    else for (const [id, reasons] of Object.entries(directory.messageMatchReasons)) {
+      if (!Object.hasOwn(directory.messageMatches || {}, id)) problems.push('Invalid saved-message reason owner');
+      validateReasons(reasons, directory.messageMatches?.[id]);
+    }
+  }
   directory.students.forEach((student, index) => {
     const who = `students[${index}]${student && student.name ? ` (${student.name})` : ''}`;
     if (!student || typeof student !== 'object') return problems.push(`${who}: not an object`);
+    if (student.matchReasons !== undefined) validateReasons(student.matchReasons, student.matches);
     for (const field of ['id', 'name', 'intro']) {
       if (typeof student[field] !== 'string' || !student[field].trim()) problems.push(`${who}: "${field}" is missing`);
     }

@@ -685,20 +685,23 @@ test('the viewer gets the list in their own ranking, and nobody else can', async
       { id: '8', name: 'Best', intro: 'x', posted: '2026-01-03', matches: ['7'] },
       { id: '9', name: 'Opted Out', intro: 'x', posted: '2026-01-02' },
       // Ranked best first. Entries that point at an opted-out person, at themselves or at nobody are dropped.
-      { id: '42', name: 'Maya', intro: 'x', posted: '2026-01-01', matches: ['9', '8', '42', 'nobody', '7'] },
+      { id: '42', name: 'Maya', intro: 'x', posted: '2026-01-01', matchReasons: { '8': 'Same narrow focus' }, matches: ['9', '8', '42', 'nobody', '7'] },
     ],
   };
   const env = makeEnv({ DIRECTORY: { get: async () => JSON.stringify(doc) } });
   const names = async (code, query = '') => {
     const { cookies } = await signIn(env, code);
     const data = await (await get(env, '/api/directory' + query, cookies)).json();
-    assert.ok(data.entries.every((person) => !('matches' in person)));
+    assert.ok(data.entries.every(person => !('matches' in person) && !('matchReasons' in person)));
+    assert.deepEqual(data.entries.filter(person => person.matchReason).map(person => [person.name, person.matchReason]),
+      code === 'member' && data.sort === 'you' ? [['Best', 'Same narrow focus']] : []);
     return [data.sort, data.canRank, ...data.entries.map((person) => person.name)];
   };
 
   // Discord id 42: themselves, then their ranking, then everyone else newest first.
   assert.deepEqual(await names('member'), ['you', true, 'Maya', 'Best', 'Second Best', 'Unranked']);
   assert.deepEqual(await names('member', '?sort=new'), ['new', true, 'Maya', 'Unranked', 'Second Best', 'Best']);
+  await names('member', '?sort=az');
   // Someone with no entry gets no ranking, and cannot ask for one.
   assert.deepEqual(await names('norole'), ['new', false, 'Unranked', 'Second Best', 'Best', 'Maya']);
   assert.deepEqual(await names('norole', '?sort=you'), ['new', false, 'Unranked', 'Second Best', 'Best', 'Maya']);

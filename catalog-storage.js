@@ -271,7 +271,7 @@ export function includeMessages(base, messages) {
     const fields = privateSelection ? {} : introductionFields(text);
     const student = existing || { id, discord: first.username, name: fields.name || first.name,
       age: fields.age ?? null, grade: fields.grade || null, location: fields.location || null,
-      posted: first.posted, intro: '', matches: base.messageMatches?.[id] || [] };
+      posted: first.posted, intro: '', matches: base.messageMatches?.[id] || [], matchReasons: base.messageMatchReasons?.[id] };
     const links = [...(student.links || [])];
     for (const link of fields.links || []) {
       if (!links.some(item => item.url.replace(/\/$/, '') === link.url.replace(/\/$/, ''))) links.push(link);
@@ -286,7 +286,7 @@ export function includeMessages(base, messages) {
       subjects: (!privateSelection && savedSubjectReview(batch)) ||
         [...new Set([...(student.subjects || []), ...(fields.subjects || [])])].slice(0, MAX_SUBJECTS),
       messageIds: [...(student.messageIds || []), ...batch.map(row => row.message_id)],
-      selectedIntro: text,
+      privateSelection, selectedIntro: text,
     });
   }
   return { ...base, students: [...students.values()] };

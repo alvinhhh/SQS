@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchScore } from '../scripts/match-score.mjs';
+import { matchScore, matchReason, rankMatches } from '../scripts/match-score.mjs';
 
 const first = { id: '1' };
 const second = { id: '2' };
@@ -30,4 +30,35 @@ test('only a pair of Academy Staff gets the 50% reduction, in either direction',
   near(matchScore(first, staffB, answers), matchScore(first, second, answers));
   const other = { badge: 'Volunteer', subjects: ['Academy Staff'] };
   near(matchScore({ ...first, ...other }, { ...second, ...other }, answers), matchScore(first, second, answers));
+});
+
+const blank = Object.fromEntries(Object.keys(answers).map(key => [key, 0]));
+test('each clear signal gives the correct label in both directions', () => {
+  const labels = [
+    ['topic', 'Same narrow focus', 'Same narrow focus'],
+    ['firstWants', 'Fits who you want to meet', 'Looking for what you do'],
+    ['secondWants', 'Looking for what you do', 'Fits who you want to meet'],
+    ['firstHelped', 'Could help your work', 'You could help them'],
+    ['secondHelped', 'You could help them', 'Could help your work'],
+    ['ground', 'Shared pastime', 'Shared pastime'],
+  ];
+  for (const [key, forward, reverse] of labels) {
+    const scores = { ...blank, topic: 0.8, [key]: 1 };
+    assert.equal(matchReason(first, second, scores), forward);
+    assert.equal(matchReason(second, first, scores), reverse);
+  }
+  assert.equal(matchReason(first, second, { ...blank, topic: 0.74 }), null);
+});
+
+test('a specific peer outranks a general hub, with stable ties and raw-score eligibility', () => {
+  const people = ['v', 'h', 's', 'a', 'b', 'z'].map(id => ({ id }));
+  const scores = (a, b) => {
+    const ids = [a.id, b.id];
+    const strength = ids.includes('h') ? 0.8 : ids.includes('v') && ids.includes('s') ? 0.75 :
+      ids.includes('v') && !ids.includes('z') ? 0.4 : 0;
+    return Object.fromEntries(Object.keys(blank).map(key => [key, strength]));
+  };
+  const rank = (list, keep) => rankMatches(list, scores, undefined, { keep }).get('v').map(entry => entry.id);
+  assert.deepEqual(rank(people, 25), ['s', 'h', 'a', 'b']);
+  assert.deepEqual(rank(people.toReversed(), 3), ['s', 'h', 'a']);
 });

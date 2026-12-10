@@ -23,7 +23,7 @@ import { coverageOf, coverageProblems } from './coverage.mjs';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
 import { rolesFor } from '../roles.js';
-import { matchScore } from './match-score.mjs';
+import { matchProfile as profile, rankMatches } from './match-score.mjs';
 
 const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
 const MODEL = process.env.JEV_MODEL || 'jev-latest';
@@ -146,7 +146,6 @@ try {
   // Nothing kept yet.
 }
 
-const profile = (person) => ({ subjects: person.subjects || [], intro: String(person.intro || '') });
 const pairKey = (a, b) => `${a.id}|${b.id}`;
 const fingerprint = (a, b) =>
   createHash('sha256').update(JSON.stringify([RUBRIC, profile(a), profile(b)])).digest('hex').slice(0, 16);
@@ -263,27 +262,27 @@ for (const key of Object.keys(cache)) if (!current.has(key)) delete cache[key];
 saveCache();
 
 // How much "me" is likely to want to meet "other". The saved answer calls the smaller id "first".
-function pull(me, other) {
-  const key = me.id < other.id ? pairKey(me, other) : pairKey(other, me);
-  return matchScore(me, other, cache[key], roles);
-}
-
+const rankings = rankMatches(people, (me, other) =>
+  cache[me.id < other.id ? pairKey(me, other) : pairKey(other, me)], roles, { floor: FLOOR, keep: KEEP });
 const bulk = new Map(directory.students.map(person => [person.id, person]));
 const messageMatches = {};
+const messageMatchReasons = {};
 let withMatches = 0;
-for (const person of people) {
-  const scored = people.filter((other) => other !== person).map((other) => ({ other, value: pull(person, other) }));
-  person.matches = scored
-    .filter((entry) => entry.value >= FLOOR)
-    .sort((x, y) => y.value - x.value || (x.other.id < y.other.id ? -1 : 1))
-    .slice(0, KEEP)
-    .map((entry) => entry.other.id);
-  if (bulk.has(person.id)) bulk.get(person.id).matches = person.matches;
-  else messageMatches[person.id] = person.matches;
-  if (person.matches.length) withMatches++;
+for (const [id, row] of rankings) {
+  const matches = row.map(entry => entry.id);
+  const matchReasons = Object.fromEntries(row.filter(entry => entry.reason).map(entry => [entry.id, entry.reason]));
+  if (bulk.has(id)) Object.assign(bulk.get(id), { matches, matchReasons });
+  else {
+    messageMatches[id] = matches;
+    messageMatchReasons[id] = matchReasons;
+  }
+  if (matches.length) withMatches++;
 }
-if (Object.keys(messageMatches).length) directory.messageMatches = messageMatches;
-else delete directory.messageMatches;
+if (Object.keys(messageMatches).length) Object.assign(directory, { messageMatches, messageMatchReasons });
+else {
+  delete directory.messageMatches;
+  delete directory.messageMatchReasons;
+}
 writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
 console.log(`Scored ${done} pairs${tokens ? ` using ${tokens.toLocaleString('en-US')} input tokens` : ''}. ${withMatches} of ${people.length} people now have a ranking, written to ${file}.`);
 if (realDirectory) {

@@ -1,3 +1,4 @@
+import { matchProfile } from '../scripts/match-score.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { introductionFields, reviewedSubjects } from '../introduction-fields.js';
@@ -79,6 +80,10 @@ test('old and split saved messages are filed without overwriting reviewed profil
   assert.equal(reviewed.students[0].messageIds.length,1);
   const withheld = includeMessages(base,rows.map(r=>({...r,removed:'["age"]'})));
   assert.equal(withheld.students[0].age,null);
+  assert.equal(matchProfile(merged.students[0]).intro, rows.map(row => row.intro).join('\n\n'));
+  assert.equal(matchProfile(withheld.students[0]).intro, '');
+  assert.equal(matchProfile(combined.students[0]).intro, reviewed.students[0].intro + '\n\n' + rows[1].intro);
+  assert.equal(matchProfile(reviewed.students[0]).intro, reviewed.students[0].intro);
   assert.equal(includeMessages({students:[],optOut:['10']},rows).students.length,0);
 });
 

@@ -232,7 +232,7 @@ a first name. Topic names and related terms in the introduction feed the same su
 the bulk directory. The Worker reads the saved text locally, so older selections get the same
 treatment. A catalog update reviews each new or changed selection for its strongest subject tags and saves those labels with the selection. Curated identity fields
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
-declined. The matching job includes members added through this command using their subject tags. Their saved messages stay out of scoring requests.
+declined. The matching job includes members added through this command using their subject tags. Selected introduction text is included unless the member has removed a privacy field.
 
 ### Tags a member chooses
 
@@ -373,9 +373,9 @@ is, whether each is someone the other says they want to meet (asked in both dire
 could help with what the other is doing (both directions), and whether they share a pastime. A
 person's ranking weights what they asked for and the specific overlap most. A pair can gain up to
 8 points on a 100-point scale when one person can help the other across different topics.
-Academy staff (the staff roles in `roles.js`, or an entry with the Academy Staff badge) are left out:
-they are never scored, get no ranking and are dropped from everyone else's. The scoring request
-sends the pair's subject tags and bulk-imported intro text to TypeSafe AI. Members added only through the Discord command participate with tags alone. Each pair is scored
+Peers with above-average inbound scores receive a proportional ranking discount. Staff-to-staff scores are halved.
+The scoring request includes tags, bulk introduction text after removals, and saved introduction text only when the member has no privacy removals.
+For you cards show a private match reason when one of the six cached answers gives a clear signal. Each pair is scored
 once, so a first run on N people makes N×(N−1)/2 requests and later runs only cover new or edited
 entries. Without it the site works the same, just without the "For you" order.
 

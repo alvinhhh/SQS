@@ -10,6 +10,9 @@ export function coverageOf(directory, messages = [], chosen = new Map(), { targe
   for (const [id] of saved) {
     if (!people.has(id)) people.set(id, Array.isArray(directory.messageMatches?.[id]) ? directory.messageMatches[id] : []);
   }
+  for (const [id, matches] of Object.entries(directory.messageMatches || {})) {
+    if (!people.has(id)) people.set(id, Array.isArray(matches) ? matches : []);
+  }
   const expected = Math.min(target, Math.max(0, people.size - 1));
   const unranked = [];
   const short = [];

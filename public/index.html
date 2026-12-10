@@ -193,6 +193,7 @@
     .intro { margin-top: 12px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
+.match-reason { display:inline-block; max-width:100%; border:1px solid currentColor; border-radius:.3em; padding:.15em .45em; font-size:.78em; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.
@@ -697,6 +698,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     fact('location', person.location ? highlight(person.location, terms) : null);
     if (facts.childNodes.length) side.append(facts);
 
+    if (person.matchReason) side.append(el('span', 'match-reason', person.matchReason));
     var editableTags = person.you && view.canEdit && view.subjectChoices;
     if (!editableTags && person.subjects.length) {
       var tags = el('div', 'tags');

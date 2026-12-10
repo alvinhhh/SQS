@@ -5,6 +5,7 @@
 // It also checks and merges the links and contact details members add to their own entries, and
 // leaves out the age, school year or location of anyone who has chosen to hide it.
 
+import { MATCH_REASONS } from './match-reasons.js';
 import { ROLES, flairOf, isStaffEntry } from './roles.js';
 
 export const PAGE_SIZE = 20;
@@ -523,9 +524,14 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
     build(additions = new Map(), avatars = new Map()) {
       const one = (index) => {
         const extra = additions.get(kept[index].id);
-        return summary(kept[index], index, channelUrl, terms, index === mine,
+        const entry = summary(kept[index], index, channelUrl, terms, index === mine,
           addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
           hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars));
+        if (sort === 'you' && viewer?.id === kept[mine].id && place.has(index)) {
+          const reason = kept[mine].matchReasons?.[kept[index].id];
+          if (MATCH_REASONS.includes(reason)) entry.matchReason = reason;
+        }
+        return entry;
       };
       return { ...around, entries: slice.map(one), team: [] };
     },
