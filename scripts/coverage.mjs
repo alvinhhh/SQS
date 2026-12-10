@@ -1,0 +1,50 @@
+import { savedSubjectReview, selectedBatches } from '../catalog-storage.js';
+
+export const TARGET_MATCHES = 25;
+
+// Checks ranking and subject-review coverage across bulk entries and active saved introductions.
+export function coverageOf(directory, messages = [], chosen = new Map(), { target = TARGET_MATCHES } = {}) {
+  const students = Array.isArray(directory?.students) ? directory.students : [];
+  const saved = selectedBatches(directory, messages);
+  const people = new Map(students.map((student) => [student.id, Array.isArray(student.matches) ? student.matches : []]));
+  for (const [id] of saved) {
+    if (!people.has(id)) people.set(id, Array.isArray(directory.messageMatches?.[id]) ? directory.messageMatches[id] : []);
+  }
+  const expected = Math.min(target, Math.max(0, people.size - 1));
+  const unranked = [];
+  const short = [];
+  const invalid = [];
+  let valid = 0;
+  for (const [id, matches] of people) {
+    const hasBad = matches.some((peer) => typeof peer !== 'string' || peer === id || !people.has(peer))
+      || new Set(matches).size !== matches.length;
+    if (hasBad) invalid.push(id);
+    else if (!matches.length) unranked.push(id);
+    else if (matches.length < expected) short.push({ id, count: matches.length });
+    else valid++;
+  }
+  const unreviewed = [];
+  for (const [id, batch] of saved) {
+    if (chosen.has(id) || batch.some((row) => row.removed != null && row.removed !== '[]')) continue;
+    if (savedSubjectReview(batch) === null) unreviewed.push(id);
+  }
+  return {
+    total: people.size,
+    expected,
+    valid,
+    unranked,
+    short,
+    invalid,
+    unreviewed,
+    summary: `Coverage: ${valid}/${people.size} members have ${expected} valid peers (${unranked.length} unranked, ${short.length} short, ${invalid.length} invalid, ${unreviewed.length} unreviewed).`,
+  };
+}
+
+export function coverageProblems(report) {
+  const problems = [];
+  if (report.invalid.length) problems.push(`${report.invalid.length} member${report.invalid.length === 1 ? ' has' : 's have'} invalid or duplicate match entries`);
+  if (report.unranked.length) problems.push(`${report.unranked.length} member${report.unranked.length === 1 ? ' has' : 's have'} no match list (run npm run data:mesh)`);
+  if (report.short.length) problems.push(`${report.short.length} member${report.short.length === 1 ? ' has' : 's have'} fewer than ${report.expected} matches`);
+  if (report.unreviewed.length) problems.push(`${report.unreviewed.length} saved introduction${report.unreviewed.length === 1 ? ' still needs' : 's still need'} subject review (run npm run data:tags)`);
+  return problems;
+}

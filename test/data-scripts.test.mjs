@@ -344,3 +344,53 @@ test('erasure removes moderation records for every discussion under the departin
     assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n, 0, table);
   }
 });
+
+test('push and check enforce full ranking and tag-review coverage across bulk and saved members', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = join(box.root, 'test.sqlite');
+  const sql = new DatabaseSync(file);
+  t.after(() => sql.close());
+  await ensureCatalog(d1Adapter(sql));
+  sql.exec(`INSERT INTO catalog_messages (message_id, member_id, username, name, intro, posted, tag_review)
+    VALUES ('100', '3', 'three', 'Three', 'I build robots.', '2026-12-09', NULL)`);
+
+  const ranked = {
+    updated: '2026-12-10',
+    source: {},
+    optOut: [],
+    students: [
+      { id: '1', name: 'One', intro: 'Hello', subjects: ['Art', 'Music', 'Film'], matches: ['2', '3'] },
+      { id: '2', name: 'Two', intro: 'World', subjects: ['Art', 'Music', 'Film'], matches: ['1', '3'] },
+    ],
+  };
+  const path = join(box.root, 'private/directory.json');
+  writeFileSync(path, JSON.stringify(ranked));
+  box.state({ directory: JSON.stringify(ranked) });
+
+  const missing = box.run(DATA, ['push'], { REAL_SQLITE: file });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /1 member has no match list/);
+  assert.match(missing.stderr, /1 saved introduction still needs subject review/);
+
+  const badCheck = box.run(DATA, ['check'], { REAL_SQLITE: file });
+  assert.notEqual(badCheck.status, 0);
+  assert.match(badCheck.stdout, /Coverage: 2\/3 members have 2 valid peers \(1 unranked, 0 short, 0 invalid, 1 unreviewed\)/);
+
+  const duped = { ...ranked, students: [{ ...ranked.students[0], matches: ['2', '2'] }, ranked.students[1]], messageMatches: { '3': ['1', '2'] } };
+  writeFileSync(path, JSON.stringify(duped));
+  const dupResult = box.run(DATA, ['push'], { REAL_SQLITE: file });
+  assert.notEqual(dupResult.status, 0);
+  assert.match(dupResult.stderr, /contains duplicate ids/);
+
+  sql.exec(`UPDATE catalog_messages SET tag_review = '{"messages":["100"],"subjects":["Robotics"]}' WHERE message_id = '100'`);
+  const complete = { ...ranked, messageMatches: { '3': ['1', '2'] } };
+  writeFileSync(path, JSON.stringify(complete));
+  const ok = box.run(DATA, ['push'], { REAL_SQLITE: file });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Coverage: 3\/3 members have 2 valid peers \(0 unranked, 0 short, 0 invalid, 0 unreviewed\)/);
+
+  const goodCheck = box.run(DATA, ['check'], { REAL_SQLITE: file });
+  assert.equal(goodCheck.status, 0, goodCheck.stderr);
+  assert.match(goodCheck.stdout, /Coverage: 3\/3 members have 2 valid peers/);
+});

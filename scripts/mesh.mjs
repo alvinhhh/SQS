@@ -17,8 +17,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { acquireMaintenanceLock, maintenanceQuery, readChosenSubjects, readOmissions } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
+import { coverageOf, coverageProblems } from './coverage.mjs';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
 import { rolesFor } from '../roles.js';
@@ -132,8 +133,7 @@ if (args.includes('--retag')) {
   const own = directory.students.filter((member) => chosen.has(member.id)).length;
   console.log(`Reviewed ${directory.students.length - own} bulk introductions (${own} members chose their own tags). ${changed} tag sets changed.`);
 }
-const messages = realDirectory ? maintenanceQuery('--remote', `SELECT m.*, a.hide AS removed FROM catalog_messages m
-  LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`) : [];
+const messages = realDirectory ? readSavedMessages('--remote') : [];
 const roster = withChosenSubjects(includeMessages(directory, messages), chosen);
 const optOut = new Set(directory.optOut || []);
 const roles = rolesFor(process.env);
@@ -286,3 +286,12 @@ if (Object.keys(messageMatches).length) directory.messageMatches = messageMatche
 else delete directory.messageMatches;
 writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
 console.log(`Scored ${done} pairs${tokens ? ` using ${tokens.toLocaleString('en-US')} input tokens` : ''}. ${withMatches} of ${people.length} people now have a ranking, written to ${file}.`);
+if (realDirectory) {
+  const report = coverageOf(directory, messages, chosen, { target: KEEP });
+  console.log(report.summary);
+  const issues = coverageProblems(report);
+  if (issues.length) {
+    console.error('Warning — refresh coverage incomplete:\n- ' + issues.join('\n- '));
+    process.exitCode = 1;
+  }
+}

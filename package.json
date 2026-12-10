@@ -10,6 +10,7 @@
     "data:tags": "node scripts/subject-review.mjs",
     "data:pull": "node scripts/data.mjs pull",
     "data:push": "node scripts/data.mjs push",
+    "data:check": "node scripts/data.mjs check",
     "data:mesh": "node scripts/mesh.mjs",
     "data:removals": "node scripts/data.mjs removals",
     "data:forget": "node scripts/forget.mjs"

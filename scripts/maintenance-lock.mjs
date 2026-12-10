@@ -28,6 +28,16 @@ export function readChosenSubjects(where) {
   return chosenSubjects(maintenanceQuery(where, 'SELECT member_id, subjects FROM member_subjects'));
 }
 
+export function readSavedMessages(where) {
+  const exists = maintenanceQuery(where, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'catalog_messages'");
+  if (!exists.length) return [];
+  const hasAdditions = maintenanceQuery(where, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'additions'");
+  const sql = hasAdditions.length
+    ? 'SELECT m.*, a.hide AS removed FROM catalog_messages m LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id'
+    : 'SELECT *, NULL AS removed FROM catalog_messages ORDER BY posted, message_id';
+  return maintenanceQuery(where, sql);
+}
+
 export function readOmissions(where) {
   return maintenanceQuery(where, 'SELECT member_id FROM catalog_omissions ORDER BY member_id').map(row => row.member_id);
 }

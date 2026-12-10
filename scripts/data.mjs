@@ -10,8 +10,9 @@
 // Add "-- --local" to use the local store that `npm run dev` reads instead of production.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { acquireMaintenanceLock, readOmissions } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
+import { coverageOf, coverageProblems } from './coverage.mjs';
 import { cutProblems } from './cuts.mjs';
 import { applyRemovals, readRemovals as removalsIn } from './removals.mjs';
 
@@ -59,7 +60,9 @@ function problemsIn(directory) {
     everyId.add(id);
   }
   for (const [id, matches] of Object.entries(directory.messageMatches || {})) {
-    if (!Array.isArray(matches) || matches.some(peer => !everyId.has(peer) || peer === id)) problems.push('Invalid saved-message ranking');
+    if (!Array.isArray(matches) || new Set(matches).size !== matches.length || matches.some(peer => !everyId.has(peer) || peer === id)) {
+      problems.push('Invalid saved-message ranking');
+    }
   }
   directory.students.forEach((student, index) => {
     const who = `students[${index}]${student && student.name ? ` (${student.name})` : ''}`;
@@ -82,6 +85,9 @@ function problemsIn(directory) {
     }
     for (const item of student.contact || []) {
       if (!item || typeof item.value !== 'string' || !item.value) problems.push(`${who}: every contact needs a "value"`);
+    }
+    if (Array.isArray(student.matches) && new Set(student.matches).size !== student.matches.length) {
+      problems.push(`${who}: "matches" contains duplicate ids`);
     }
     for (const match of student.matches || []) {
       if (typeof match !== 'string' || !everyId.has(match) || match === student.id) {
@@ -135,6 +141,13 @@ if (command === 'pull') {
     console.log('Applied current erasures to the working copy.');
   }
   const problems = problemsIn(directory);
+  const hasRankings = directory.students.some((student) => Array.isArray(student.matches) && student.matches.length > 0)
+    || Object.keys(directory.messageMatches || {}).length > 0;
+  let coverage = null;
+  if (!directory.demo && hasRankings) {
+    coverage = coverageOf(directory, readSavedMessages(where), readChosenSubjects(where));
+    problems.push(...coverageProblems(coverage));
+  }
   if (problems.length) {
     console.error(`Not pushed. Fix these in ${FILE} first:\n- ` + problems.join('\n- '));
     process.exit(1);
@@ -168,6 +181,21 @@ if (command === 'pull') {
   }
   kv('put', 'directory', '--path', FILE);
   console.log(`Pushed ${directory.students.length} ${directory.students.length === 1 ? 'student' : 'students'} (${where.slice(2)})`);
+  if (coverage) console.log(coverage.summary);
+} else if (command === 'check') {
+  const stored = readStored();
+  if (!stored) {
+    console.log('Nothing is stored yet.');
+    process.exit(0);
+  }
+  const live = withoutOmissions(JSON.parse(stored), readOmissions(where));
+  const report = coverageOf(live, readSavedMessages(where), readChosenSubjects(where));
+  console.log(report.summary);
+  const issues = coverageProblems(report);
+  if (issues.length) {
+    console.error('Coverage check failed:\n- ' + issues.join('\n- '));
+    process.exit(1);
+  }
 } else if (command === 'removals') {
   const removals = readRemovals();
   const excluded = readOmissions(where);
@@ -213,6 +241,6 @@ if (command === 'pull') {
     process.exit(1);
   }
 } else {
-  console.error('Usage: node scripts/data.mjs <pull|push|removals> [--local]');
+  console.error('Usage: node scripts/data.mjs <pull|push|check|removals> [--local]');
   process.exit(1);
 }
