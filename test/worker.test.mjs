@@ -148,6 +148,7 @@ function fakeDb() {
           return row ? { hide: row.hide || '[]' } : null;
         },
         async all() {
+          if (sql.startsWith('SELECT followee_id FROM follows')) return { results: [] };
           if (sql.includes('FROM catalog_messages') || sql.includes('FROM profile_updates') || sql.includes('FROM member_pages')) return { results: [] };
           if (sql.startsWith('PRAGMA table_info')) {
             return { results: ['member_id', 'links', 'contact', 'revision', 'hide'].map((name) => ({ name })) };

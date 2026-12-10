@@ -133,6 +133,8 @@
 
   /* Your own entry leads the register. A badge is a label given to an entry, such as staff. */
   .you, .badge { display: inline-block; margin: 0 6px 6px 0; padding: 1px 6px; font-size: 13px; font-weight: 700; }
+  .directory-follow { font: inherit; font-size: .85rem; background: transparent; color: inherit; border: 1px solid currentColor; padding: .25em .65em; cursor: pointer; }
+  .directory-follow[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); }
   .you { background: var(--mark); color: var(--on-mark); }
   .badge { background: var(--ink); color: var(--paper); }
 
@@ -539,6 +541,32 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       name.append(nameText);
     }
     side.append(name);
+    if (person.profileKey && !person.you) {
+      var follow = el('button', 'directory-follow');
+      var feedback = el('span');
+      feedback.setAttribute('role', 'status');
+      function paintFollow() {
+        follow.textContent = person.following ? 'Following' : 'Follow';
+        follow.setAttribute('aria-pressed', String(person.following));
+      }
+      paintFollow();
+      follow.addEventListener('click', async function () {
+        follow.disabled = true;
+        feedback.textContent = '';
+        try {
+          var response = await send('/api/me/follows', { key: person.profileKey, follow: !person.following });
+          var result = await response.json();
+          if (!response.ok) throw new Error(result.message || 'Couldn’t update follow status.');
+          person.following = result.following;
+          paintFollow();
+        } catch (error) {
+          feedback.textContent = error.message;
+        } finally {
+          follow.disabled = false;
+        }
+      });
+      side.append(follow, feedback);
+    }
 
     var facts = el('div', 'facts');
     var role = flair(person);

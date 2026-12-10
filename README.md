@@ -99,7 +99,7 @@ any member can see, so pages set to "Only you", hidden posts and private intro r
 `/feed` (alias `/home`; `GET /api/feed` / `GET /api/home`) lists launches, launch updates, progress
 updates and open asks and offers, newest first, read with the same visibility rules as their own pages.
 "Following" narrows it to members the reader follows (`POST /api/me/follows` with a page key, from the
-Follow button on a member's page); "Saved" to the posts the reader saved (`POST /api/me/bookmarks`).
+Follow button on a directory card or member's page); "Saved" to the posts the reader saved (`POST /api/me/bookmarks`).
 Follows and saved posts are private to the member who made them; on their own page a member sees only
 their follower and following counts. `GET /api/search` gives the best few of each kind: members (name,
 Discord username, subjects), launches, open asks and offers, progress updates and projects.
@@ -246,7 +246,7 @@ matching job scores them with their chosen tags. Full removal deletes the row.
 
 ## Member pages
 
-When a member saves a page for SQS members, their name in the directory and on launches opens it.
+Listed members’ names link to their profiles by default. Choosing **Only you** hides the page and its links from other members.
 Members can set up and manage their own page from **Edit my profile** in the directory. The page
 includes a GitHub-style profile README, projects, launches, and the introduction with its updates.
 

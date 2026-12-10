@@ -340,7 +340,7 @@ test('everyone’s launches are listed together, newest first, a page at a time'
   const listed = (await f.feed('99')).body;
   assert.deepEqual(listed.launches.map((l) => [l.id, l.title, l.author, l.authorDiscord, l.profileUrl]), [
     [second.id, 'From Two', 'Two', 'two', '/profile#' + await profileKey('44')],
-    [first.id, 'From One', 'One', 'one', undefined]]);
+    [first.id, 'From One', 'One', 'one', '/profile#' + await profileKey('42')]]);
   assert.equal(listed.launches.some((l) => 'you' in l || 'revision' in l || 'tree' in l || 'body' in l), false);
   assert.equal(listed.next, null);
   // The reader's own are marked, and they are told where they can write one.
@@ -539,7 +539,7 @@ test('deleting a project keeps the launches about it, and a later project cannot
   assert.equal('project' in kept || 'projectId' in kept, false);
 });
 
-test('member names link only to saved SQS pages and the owner always has an editor', async (t) => {
+test('member names link to listed profiles by default and the owner always has an editor', async (t) => {
   const f = await fixture(t);
   const url = '/profile#' + await profileKey('42');
   const id = (await f.launch()).body.launch.id;
@@ -547,13 +547,23 @@ test('member names link only to saved SQS pages and the owner always has an edit
   const directoryLink = async (viewer) => (await directory(viewer)).entries.find(p => p.name === 'One').catalogProfileUrl;
   const links = async (viewer) => [await directoryLink(viewer), (await f.feed(viewer)).body.launches[0]?.profileUrl,
     (await f.one(id, viewer)).body.launch?.profileUrl];
-  assert.deepEqual(await links('44'), [undefined, undefined, undefined]);
+  assert.deepEqual(await links('44'), [url, url, url]);
   assert.equal((await directory('42')).editProfileUrl, url);
   assert.equal((await directory('99')).editProfileUrl, null);
+  const searchOne = async () => (await f.request('/api/search', { member: '44', query: { q: 'One' } })).body.members.find(p => p.name === 'One');
+  const key = await profileKey('42');
+  assert.equal((await searchOne()).key, key);
+  const card = async () => (await directory('44')).entries.find(p => p.name === 'One');
+  assert.equal((await card()).profileKey, key);
+  assert.equal((await card()).following, false);
+  await f.request('/api/me/follows', { method: 'POST', member: '44', body: { key, follow: true } });
+  assert.equal((await card()).following, true);
   await f.page();
   assert.deepEqual(await links('44'), [url, url, url]);
   await f.page({ revision: 1, visibility: 'private' });
-  assert.equal(await directoryLink('44'), undefined);
+  const hidden = (await directory('44')).entries.find(p => p.name === 'One');
+  for (const field of ['catalogProfileUrl', 'profileKey', 'following']) assert.equal(field in hidden, false);
+  assert.equal('key' in await searchOne(), false);
   assert.deepEqual(await links('42'), [undefined, undefined, undefined]);
   assert.equal((await directory('42')).editProfileUrl, url);
   await f.page({ revision: 2, visibility: 'sqs' });

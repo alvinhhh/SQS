@@ -10,7 +10,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
   const { window, document } = parseHTML(html);
   const requests = [];
   const own = { name: 'One', you: true, subjects, subjectRevision: 7, links: [], excerpt: 'I build robots.' };
-  const other = { name: 'Two', subjects: ['Music'], links: [], excerpt: 'I make music.' };
+  const other = { name: 'Two', profileKey: 'fictional', following: false, subjects: ['Music'], links: [], excerpt: 'I make music.' };
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
   const context = {
     window, document, HTMLElement: window.HTMLElement, URLSearchParams,
@@ -22,6 +22,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
     avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'), mountNav: () => {},
     fetch: async (path, options = {}) => {
       requests.push({ path, ...options });
+      if (path === '/api/me/follows') return Response.json({ following: JSON.parse(options.body).follow });
       if (path === '/api/me/subjects') {
         const body = JSON.parse(options.body);
         own.subjects = body.subjects;
@@ -118,4 +119,18 @@ test('a tag edit preserves a contact detail being drafted on the same entry', as
   await page.select('AI');
   assert.ok(page.rows()[0].querySelector('button[aria-label="Remove AI"]'));
   assert.equal(field().value, 'one@example.test');
+});
+
+test('directory Follow toggles in both directions', async () => {
+  const page = await catalog();
+  assert.equal(page.rows()[0].querySelector('.directory-follow'), null);
+  const button = page.rows()[1].querySelector('.directory-follow');
+  for (const following of [false, true, false]) {
+    assert.equal(button.textContent, following ? 'Following' : 'Follow');
+    assert.equal(button.getAttribute('aria-pressed'), String(following));
+    if (page.requests.filter(r => r.path === '/api/me/follows').length === 2) break;
+    button.click();
+    await page.settle();
+    assert.deepEqual(JSON.parse(page.requests.at(-1).body), { key: 'fictional', follow: !following });
+  }
 });

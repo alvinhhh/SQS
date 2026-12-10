@@ -39,8 +39,10 @@ export async function setCoauthor(db, ownerId, launchId, memberId, invite, now =
   const already = await db.prepare('SELECT status FROM launch_coauthors WHERE launch_id = ? AND member_id = ?').bind(launchId, memberId).first();
   if (!already && Number(count.n) >= MAX_COAUTHORS) return { status: 409, message: `A launch can name up to ${MAX_COAUTHORS} co-authors.` };
   if (!already) {
-    const added = await db.prepare(`INSERT INTO launch_coauthors (launch_id, member_id, status, created) SELECT ?, ?, 'invited', ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED} AND (SELECT COUNT(*) FROM launch_coauthors WHERE launch_id = ?) < ?
-      ON CONFLICT(launch_id, member_id) DO NOTHING`).bind(launchId, memberId, now, memberId, ownerId, launchId, MAX_COAUTHORS).run();
+    const added = await db.prepare(`INSERT INTO launch_coauthors (launch_id, member_id, status, created) SELECT ?, ?, 'invited', ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED}
+      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')
+      AND (SELECT COUNT(*) FROM launch_coauthors WHERE launch_id = ?) < ?
+      ON CONFLICT(launch_id, member_id) DO NOTHING`).bind(launchId, memberId, now, memberId, ownerId, memberId, launchId, MAX_COAUTHORS).run();
     if (!added.meta.changes && !await db.prepare('SELECT 1 FROM launch_coauthors WHERE launch_id = ? AND member_id = ?').bind(launchId, memberId).first()) {
       return { status: 409, message: 'This invitation could not be saved. Reload the launch.' };
     }

@@ -487,14 +487,16 @@ async function hiddenChoices(env) {
   }
 }
 
-// Link names only after the member has saved a page for SQS readers.
 async function sharedProfileUrls(db, identities, memberIds) {
   const urls = new Map();
   if (!db || !memberIds.length) return urls;
-  const { results } = await db.prepare(`SELECT p.member_id FROM member_pages p
-    WHERE p.visibility = 'sqs' AND p.member_id IN (SELECT value FROM json_each(?))
-    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)`).bind(JSON.stringify(memberIds)).all();
-  for (const row of results) urls.set(row.member_id, '/profile#' + identities.byMember.get(row.member_id));
+  const { results } = await db.prepare(`SELECT value AS member_id FROM json_each(?) ids
+    WHERE NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ids.value AND visibility = 'private')
+    AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ids.value)`).bind(JSON.stringify(memberIds)).all();
+  for (const { member_id } of results) {
+    const key = identities.byMember.get(member_id);
+    if (key) urls.set(member_id, '/profile#' + key);
+  }
   return urls;
 }
 
@@ -545,6 +547,14 @@ async function directory(request, env) {
   // whether they have chosen before (0: the tags are still the ones worked out for them).
   let subjectChoices = null;
   if (canEdit && !doc.demo) {
+    const { results } = await env.DB.prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
+      AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all();
+    const following = new Set(results.map(row => row.followee_id));
+    people.forEach((person, i) => {
+      if (person.you || ids[i] === ownId || !person.catalogProfileUrl) return;
+      person.profileKey = identities.byMember.get(ids[i]);
+      person.following = following.has(ids[i]);
+    });
     subjectChoices = subjectNames;
     const own = page.entries.find((person) => person.you);
     if (own) {
@@ -1366,16 +1376,7 @@ async function sunday(request, env) {
 // ---------- asks & offers ----------
 
 async function allSharedProfileUrls(db, identities) {
-  const urls = new Map();
-  if (!db) return urls;
-  const { results } = await db.prepare(`SELECT p.member_id FROM member_pages p
-    WHERE p.visibility = 'sqs'
-    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)`).all();
-  for (const row of results || []) {
-    const key = identities.byMember.get(row.member_id);
-    if (key) urls.set(row.member_id, '/profile#' + key);
-  }
-  return urls;
+  return sharedProfileUrls(db, identities, [...identities.byMember.keys()]);
 }
 
 async function askBylined(ask, env, members, identities, ownId) {

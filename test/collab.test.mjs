@@ -170,6 +170,9 @@ test('member search gives a page key only where the page link is already shown',
   const f = await fixture(t);
   await f.request('/api/me/page', { member: '44', method: 'POST', body: { readme: 'Hi', visibility: 'sqs', revision: 0 } });
   await f.request('/api/me/page', { member: '46', method: 'POST', body: { readme: '', visibility: 'private', revision: 0 } });
+  const posted = await f.launch('44');
+  assert.equal((await f.invite('44', posted.id, '46')).status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM launch_coauthors').get().n, 0);
   const found = (await f.search('ai')).body.members;
   assert.equal(found.find((person) => person.name === 'Two').key, await f.keyOf('44'));
   assert.equal(found.find((person) => person.name === 'Three').key, undefined);

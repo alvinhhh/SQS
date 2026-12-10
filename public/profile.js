@@ -160,7 +160,7 @@ function paintSeen() {
   if (seen.hidden) return;
   const choice = (value, text) => {
     const control = button(text, async () => {
-      if (profile.page.revision && profile.page.visibility === value) return;
+      if (profile.page.visibility === value) return;
       const current = profile;
       seen.querySelectorAll('button').forEach((each) => { each.disabled = true; });
       try {
@@ -175,10 +175,10 @@ function paintSeen() {
       }
       if (profile === current) paintSeen();
     });
-    control.setAttribute('aria-pressed', String(Boolean(profile.page.revision) && profile.page.visibility === value));
+    control.setAttribute('aria-pressed', String(profile.page.visibility === value));
     return control;
   };
-  seen.replaceChildren(element('span', '', profile.page.revision ? 'Your page is seen by' : 'Choose who can see your profile'),
+  seen.replaceChildren(element('span', '', profile.page.revision ? 'Your page is seen by' : 'Your page is visible to SQS members by default'),
     choice('sqs', 'SQS members'), choice('private', 'Only you'));
 }
 

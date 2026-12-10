@@ -406,9 +406,9 @@ test('sunday API compiles issues, ranks launches, auto-links updates, counts sta
       [seeded.l2, 'Alpha Synth', 1, 1, 'One', 'one', false],
     ]
   );
-  // Subjects are capped at 4; profileUrl is set only for members with a saved SQS page ('42').
+  // Listed authors have profile links even before saving a page.
   assert.deepEqual(data.launches[0].subjects, ['Web', 'Design', 'Music', 'Art']);
-  assert.equal('profileUrl' in data.launches[0], false);
+  assert.equal(data.launches[0].profileUrl, '/profile#' + await profileKey('44'));
   assert.equal(data.launches[2].profileUrl, '/profile#' + await profileKey('42'));
 
   // Launch updates ordered newest first (id DESC) with auto-linked URLs and parent launch title.
@@ -443,8 +443,8 @@ test('sunday API compiles issues, ranks launches, auto-links updates, counts sta
     data.builders.map((b) => [b.author, b.authorDiscord, b.launchCount, b.updateCount, Boolean(b.you), Boolean(b.profileUrl)]),
     [
       ['One', 'one', 1, 2, false, true],
-      ['Three', 'three', 1, 1, false, false],
-      ['Two', 'two', 1, 1, true, false],
+      ['Three', 'three', 1, 1, false, true],
+      ['Two', 'two', 1, 1, true, true],
     ]
   );
 

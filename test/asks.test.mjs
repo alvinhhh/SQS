@@ -227,7 +227,7 @@ test('full CRUD lifecycle, validation, idempotency, concurrency, and no raw ID l
   assert.equal(mine.you, true);
   assert.equal(mine.revision, 1);
   assert.match(mine.day, /^\d{1,2}\/\d{1,2}\/\d{2}$/);
-  assert.equal('profileUrl' in mine, false);
+  assert.equal(mine.profileUrl, '/profile#' + await profileKey('42'));
   assert.equal('memberId' in mine || 'member_id' in mine, false);
   assert.doesNotMatch(JSON.stringify(created.body), /"42"|member_?id/i);
 
@@ -237,7 +237,7 @@ test('full CRUD lifecycle, validation, idempotency, concurrency, and no raw ID l
   assert.equal(repeat.body.ask.id, mine.id);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM member_asks').get().n, 1);
 
-  // Save a public page for member 42 so profileUrl appears, and add a post from member 44.
+  // Save a public page for member 42, and add a post from member 44.
   await f.page({}, '42');
   const other = (await f.create({ kind: 'offer', title: 'Happy to review Figma mocks', body: 'Send a link!' }, '44')).body.ask;
 
@@ -256,7 +256,7 @@ test('full CRUD lifecycle, validation, idempotency, concurrency, and no raw ID l
   assert.equal(seenOther.author, 'Two');
   assert.equal(seenOther.authorDiscord, 'two');
   assert.equal('you' in seenOther || 'revision' in seenOther || 'memberId' in seenOther, false);
-  assert.equal('profileUrl' in seenOther, false);
+  assert.equal(seenOther.profileUrl, '/profile#' + await profileKey('44'));
   assert.equal(seenMine.you, true);
   assert.equal(seenMine.revision, 1);
   assert.equal(seenMine.profileUrl, '/profile#' + await profileKey('42'));
