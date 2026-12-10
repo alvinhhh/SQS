@@ -47,6 +47,8 @@ test('each clear signal gives the correct label in both directions', () => {
     assert.equal(matchReason(first, second, scores), forward);
     assert.equal(matchReason(second, first, scores), reverse);
   }
+  assert.equal(matchReason(first, second, { ...blank, topic: 0.85 }), 'Same narrow focus');
+  assert.equal(matchReason(first, second, { ...blank, topic: 0.78 }), 'Related work');
   assert.equal(matchReason(first, second, { ...blank, topic: 0.74 }), null);
 });
 

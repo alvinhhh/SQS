@@ -26,7 +26,7 @@ export function matchProfile(person) {
 export function matchReason(viewer, peer, answers) {
   const first = viewer.id < peer.id;
   const signals = [
-    [answers.topic, answers.topic === 1 ? reasonLabels.topic : reasonLabels.related],
+    [answers.topic, answers.topic >= 0.85 ? reasonLabels.topic : reasonLabels.related],
     [first ? answers.firstWants : answers.secondWants, reasonLabels.wants],
     [first ? answers.secondWants : answers.firstWants, reasonLabels.wantedBy],
     [first ? answers.firstHelped : answers.secondHelped, reasonLabels.helped],

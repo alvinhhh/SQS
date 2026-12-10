@@ -340,7 +340,7 @@ function buildContactForm(existing, { onCancel, onSaved, isCurrent }) {
       handle: handle.value,
       org: org.value,
       role: role.value,
-      category: form.elements.category.value,
+      category: form.querySelector('input[name="category"]:checked')?.value || form.elements.category?.value || '',
       warmth: warmth.value,
       url: url.value,
       note: note.value,

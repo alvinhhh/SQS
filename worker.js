@@ -550,7 +550,7 @@ async function directory(request, env) {
   // whether they have chosen before (0: the tags are still the ones worked out for them).
   let subjectChoices = null;
   if (canEdit && !doc.demo) {
-    const { results } = await env.DB.prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
+    const { results } = await (await database(env)).prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
       AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all();
     const following = new Set(results.map(row => row.followee_id));
     people.forEach((person, i) => {
