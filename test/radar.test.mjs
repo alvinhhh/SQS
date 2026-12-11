@@ -932,11 +932,19 @@ test('a past trip stays deletable and must fit the active cap to be rescheduled'
 
 test('Local suggestions respect saved cities, removal and unavailable privacy choices', async t => {
   const f = await fixture(t);
-  await f.status({ city: 'Sample City' });
+  await f.status({ building: 'A thing', lookingFor: 'Feedback', openToMeet: true, revision: 0 });
+  // cityOnly saves city without wiping building/lookingFor/openToMeet.
+  const citySaved = await f.status({ cityOnly: true, city: 'Sample City', revision: 1 });
+  assert.equal(citySaved.status, 200);
+  assert.equal(citySaved.body.memberStatus.city, 'Sample City');
+  assert.equal(citySaved.body.memberStatus.building, 'A thing');
+  assert.equal(citySaved.body.memberStatus.openToMeet, true);
   assert.equal((await f.radar()).body.mine.introLocation, null);
-  await f.status({ openToMeet: true, revision: 1 });
+  // Meet-only status appears both on Directory and in Local Now.
+  await f.status({ building: '', lookingFor: '', city: '', openToMeet: true, revision: 2 });
   const directory = await f.directory('44');
   assert.equal(directory.body.entries.find(p => p.name === 'Alice').now.openToMeet, true);
+  assert.equal((await f.radar('44')).body.nowItems.some(n => n.author === 'Alice'), true);
   f.sqlite.prepare("INSERT INTO additions(member_id, links, contact, hide) VALUES ('42','[]','[]',?)").run('["location"]');
   assert.equal((await f.radar()).body.mine.introLocation, null);
   const prepare = f.db.prepare.bind(f.db);

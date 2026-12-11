@@ -1345,6 +1345,12 @@ test('if what members removed cannot be read, every age, school year and locatio
   const hidden = await kenji();
   assert.deepEqual([hidden.age, hidden.location, hidden.excerpt], [null, null, 'I am Kenji.']);
   assert.equal((await (await get(env, '/api/directory?q=osaka', cookies)).json()).matched, 0);
+  // Owner's own entry on a fail-closed read must not report fake removals in `hide`.
+  const ownEnv = withDb({ DIRECTORY: { get: async () => JSON.stringify({ students: [{ ...students[0], id: '42' }] }) } });
+  const ownSession = await signIn(ownEnv, 'member');
+  ownEnv.DB.unreadable = true;
+  const ownEntry = (await (await get(ownEnv, '/api/directory', ownSession.cookies)).json()).entries[0];
+  assert.deepEqual([ownEntry.age, ownEntry.hide, ownEntry.canHide], [null, [], []]);
   env.DB.unreadable = false;
   assert.equal((await kenji()).age, 16);
 });

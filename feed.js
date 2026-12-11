@@ -40,8 +40,10 @@ const shown = (alias, kind, id = alias + '.id') => `(${alias}.member_id = ? OR N
 export async function setFollow(db, followerId, followeeId, on, now = Date.now()) {
   if (followerId === followeeId) return { status: 400, message: 'You cannot follow yourself.' };
   if (on) {
-    const added = await db.prepare(`INSERT INTO follows (follower_id, followee_id, created) SELECT ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED} AND (SELECT COUNT(*) FROM follows WHERE follower_id = ?) < ?
-      ON CONFLICT(follower_id, followee_id) DO NOTHING`).bind(followerId, followeeId, now, followerId, followeeId, followerId, MAX_FOLLOWS).run();
+    const added = await db.prepare(`INSERT INTO follows (follower_id, followee_id, created) SELECT ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED}
+      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')
+      AND (SELECT COUNT(*) FROM follows WHERE follower_id = ?) < ?
+      ON CONFLICT(follower_id, followee_id) DO NOTHING`).bind(followerId, followeeId, now, followerId, followeeId, followeeId, followerId, MAX_FOLLOWS).run();
     if (!added.meta.changes && !await isFollowing(db, followerId, followeeId)) {
       return { status: 409, message: `This member is unavailable or you already follow ${MAX_FOLLOWS} members.` };
     }

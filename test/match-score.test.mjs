@@ -43,12 +43,14 @@ test('each clear signal gives the correct label in both directions', () => {
     ['ground', 'Shared pastime', 'Shared pastime'],
   ];
   for (const [key, forward, reverse] of labels) {
-    const scores = { ...blank, topic: 0.8, [key]: 1 };
+    const scores = { ...blank, topic: 0.5, [key]: 1 };
     assert.equal(matchReason(first, second, scores), forward);
     assert.equal(matchReason(second, first, scores), reverse);
   }
   assert.equal(matchReason(first, second, { ...blank, topic: 0.85 }), 'Same narrow focus');
   assert.equal(matchReason(first, second, { ...blank, topic: 0.78 }), 'Related work');
+  assert.equal(matchReason(first, second, { ...blank, topic: 0.8, ground: 0.9 }), 'Related work');
+  assert.equal(matchReason(first, second, { ...blank, topic: 0.2, ground: 0.9 }), 'Shared pastime');
   assert.equal(matchReason(first, second, { ...blank, topic: 0.74 }), null);
 });
 

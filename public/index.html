@@ -133,8 +133,11 @@
 
   /* Your own entry leads the register. A badge is a label given to an entry, such as staff. */
   .you, .badge { display: inline-block; margin: 0 6px 6px 0; padding: 1px 6px; font-size: 13px; font-weight: 700; }
-  .directory-follow { margin-top: 8px; font: inherit; font-size: .85rem; background: transparent; color: inherit; border: 1px solid currentColor; padding: .25em .65em; cursor: pointer; }
+  .follow-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 8px; }
+  .directory-follow { font: inherit; font-size: .85rem; background: transparent; color: inherit; border: 1px solid currentColor; padding: .25em .65em; cursor: pointer; }
   .directory-follow[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); }
+  .follow-feedback { font-size: 13px; color: var(--quiet); }
+  .local-prompt { margin: 12px 0 0; font-size: 14px; }
   .you { background: var(--mark); color: var(--on-mark); }
   .badge { background: var(--ink); color: var(--paper); }
 
@@ -285,6 +288,10 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
   var tagNotice = '';        // explains a rejected change of tags after the latest entry is reloaded
   var editNotice = '';       // explains a rejected edit after the latest entry is reloaded
   var loadingMore = false;   // a further page of the list is on its way
+  var followPending = new Set();
+  var followState = new Map();
+  var followErrors = new Map();
+  var NETWORK_CONNECTOR_KEY = 'sqs-network-connector';
   var CONTACT_KINDS = ['Email', 'Instagram', 'X', 'Telegram', 'Phone', 'Other'];
 
   function el(tag, className, text) {
@@ -543,32 +550,59 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       name.append(nameText);
     }
     side.append(name);
-    if (person.profileKey && !person.you) {
-      var follow = el('button', 'directory-follow');
-      var feedback = el('span');
-      feedback.setAttribute('role', 'status');
-      function paintFollow() {
-        follow.textContent = person.following ? 'Following' : 'Follow';
-        follow.setAttribute('aria-pressed', String(person.following));
+    function syncFollowUI(profileKey) {
+      var pending = followPending.has(profileKey);
+      var hasKnown = followState.has(profileKey);
+      var known = hasKnown ? followState.get(profileKey) : false;
+      var err = followErrors.get(profileKey) || '';
+      if (hasKnown) {
+        view.entries.forEach(function (item) {
+          if (item.profileKey === profileKey) item.following = known;
+        });
       }
-      paintFollow();
+      document.querySelectorAll('.directory-follow').forEach(function (btn) {
+        if (btn.dataset.profileKey !== profileKey) return;
+        var active = hasKnown ? known : btn.getAttribute('aria-pressed') === 'true';
+        btn.textContent = active ? 'Following' : 'Follow';
+        btn.setAttribute('aria-pressed', String(active));
+        btn.disabled = pending;
+        var note = btn.parentElement && btn.parentElement.querySelector('.follow-feedback');
+        if (note) note.textContent = err;
+      });
+    }
+    if (person.profileKey && !person.you) {
+      var profileKey = person.profileKey;
+      var activeFollow = followState.has(profileKey) ? followState.get(profileKey) : Boolean(person.following);
+      person.following = activeFollow;
+      var followRow = el('div', 'follow-row');
+      var follow = el('button', 'directory-follow', activeFollow ? 'Following' : 'Follow');
+      follow.type = 'button';
+      follow.dataset.profileKey = profileKey;
+      follow.setAttribute('aria-pressed', String(activeFollow));
+      follow.disabled = followPending.has(profileKey);
+      var feedback = el('span', 'follow-feedback', followErrors.get(profileKey) || '');
+      feedback.setAttribute('role', 'status');
       follow.addEventListener('click', async function () {
-        follow.disabled = true;
-        feedback.textContent = '';
+        if (followPending.has(profileKey)) return;
+        var currentFollow = followState.has(profileKey) ? followState.get(profileKey) : Boolean(person.following);
+        followPending.add(profileKey);
+        followErrors.delete(profileKey);
+        syncFollowUI(profileKey);
         try {
-          var response = await send('/api/me/follows', { key: person.profileKey, follow: !person.following });
+          var response = await send('/api/me/follows', { key: profileKey, follow: !currentFollow });
           if (response.status === 401) { location.reload(); return; }
           var result = await response.json().catch(function () { return {}; });
           if (!response.ok) throw new Error(response.status === 429 ? 'Wait a minute and try again.' : result.message || 'Couldn’t update follow status.');
-          person.following = result.following;
-          paintFollow();
+          followState.set(profileKey, Boolean(result.following));
         } catch (error) {
-          feedback.textContent = error.message || 'Couldn’t update follow status.';
+          followErrors.set(profileKey, error.message || 'Couldn’t update follow status.');
         } finally {
-          follow.disabled = false;
+          followPending.delete(profileKey);
+          syncFollowUI(profileKey);
         }
       });
-      side.append(follow, feedback);
+      followRow.append(follow, feedback);
+      side.append(followRow);
     }
 
     var facts = el('div', 'facts');
@@ -698,7 +732,16 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     fact('age', person.age ? 'Age ' + person.age : null);
     fact('grade', person.grade ? String(person.grade) : null);
     fact('location', person.location ? highlight(person.location, terms) : null);
-    if (person.networkContactCount > 0) facts.append(localLink(person.networkContactCount + ' warm-intro contact' + (person.networkContactCount === 1 ? '' : 's'), '/network'));
+    if (person.networkContactCount > 0) {
+      var netKey = person.profileKey || (person.catalogProfileUrl && person.catalogProfileUrl.startsWith('/profile#') ? person.catalogProfileUrl.slice('/profile#'.length) : '');
+      var netLink = localLink(person.networkContactCount + ' warm-intro contact' + (person.networkContactCount === 1 ? '' : 's'), '/network');
+      if (netKey) {
+        netLink.addEventListener('click', function () {
+          try { sessionStorage.setItem(NETWORK_CONNECTOR_KEY, netKey); } catch (e) {}
+        });
+      }
+      facts.append(netLink);
+    }
     if (facts.childNodes.length) side.append(facts);
 
     if (person.matchReason) side.append(el('span', 'match-reason', person.matchReason));
@@ -738,7 +781,9 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       if (now.openToMeet || now.city) strip.append(localLink([now.openToMeet && 'Open to meet', now.city].filter(Boolean).join(' · '), '/local'));
       main.append(strip);
     } else if (person.you && view.canEdit) {
-      main.append(localLink("Share what you're building on Local", '/local#me'));
+      var prompt = el('p', 'local-prompt');
+      prompt.append(localLink("Share what you're building on Local", '/local#me'));
+      main.append(prompt);
     }
     li.append(side, main);
 
@@ -808,7 +853,6 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
         addButton.disabled = true;
         mine.querySelectorAll('button, input, select').forEach(function (control) { control.disabled = true; });
         next.revision = person.editRevision;
-        next.hide = person.hide || [];
         send('/api/me', next).then(function (response) {
           if (response.status === 401) { location.reload(); return null; }
           return response.json().catch(function () { return {}; }).then(function (reply) {

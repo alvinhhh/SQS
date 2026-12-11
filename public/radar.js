@@ -23,6 +23,11 @@ let filterQuery = '';   // search string
 let filterMeet = false; // open to meet toggle
 let loading = null;     // active AbortController
 let shown = null;       // request guard token
+let prefillIntroCity = false;
+const CITY_DISMISS_KEY = 'sqs-city-suggestion-dismissed';
+let citySuggestionDismissed = (() => {
+  try { return sessionStorage.getItem(CITY_DISMISS_KEY) === '1'; } catch { return false; }
+})();
 
 const notice = (message = '') => showMessage(byId('notice'), message);
 
@@ -537,8 +542,19 @@ function buildStatusSection(current) {
   cityField.control.type = 'text';
   cityField.control.autocomplete = 'off';
   cityField.control.placeholder = 'e.g. San Francisco, CA or Tokyo';
-  cityField.control.value = status ? status.city : '';
+  const suggestedCity = data.mine?.introLocation || '';
+  cityField.control.value = status?.city || (prefillIntroCity ? suggestedCity : '');
+  prefillIntroCity = false;
   cityField.syncCount();
+
+  if (suggestedCity && !status?.city) {
+    const fill = button('Fill from intro (' + suggestedCity + ')', () => {
+      cityField.control.value = suggestedCity;
+      cityField.syncCount();
+      cityField.control.focus();
+    }, 'inline-btn');
+    form.append(fill);
+  }
 
   form.append(element('p', 'note', 'Name the region too when a city name is shared (Portland, OR or Portland, ME), so the right people find you. Separate from your Discord introduction location. Leaving this blank keeps you off the city list.'));
 
@@ -840,17 +856,29 @@ function paintView(current) {
   const host = byId('city-suggestion');
   const city = data.mine?.introLocation;
   const status = data.myStatus;
-  host.hidden = !city || Boolean(status?.city);
+  host.hidden = !city || Boolean(status?.city) || view === 'me' || citySuggestionDismissed;
   host.replaceChildren();
   if (!host.hidden) {
     const issue = issueLine();
-    host.append(element('p', '', 'Share your intro city (' + city + ') on Local?'), button('Use ' + city + ' on Local', async () => {
+    const useBtn = button('Use ' + city + ' on Local', async () => {
       const saved = await sending(host, issue, () => requestJSON('/api/me/status', {
-        method: 'POST', body: { city, building: status?.building || '', lookingFor: status?.lookingFor || '',
-          openToMeet: Boolean(status?.openToMeet), revision: status?.revision || 0 },
+        method: 'POST', body: { cityOnly: true, city, revision: status ? status.revision : 0 },
       }), () => shown === current);
-      if (saved) await afterSave(host, issue, refresh, 'City saved.');
-    }), issue);
+      if (!saved) return;
+      notice('City saved.');
+      await afterSave(host, issue, refresh, 'City saved.');
+    }, 'primary');
+    const editBtn = button('Edit city', () => {
+      prefillIntroCity = true;
+      goToView('me');
+    });
+    const dismissBtn = button('Dismiss', () => {
+      citySuggestionDismissed = true;
+      try { sessionStorage.setItem(CITY_DISMISS_KEY, '1'); } catch { /* storage optional */ }
+      host.hidden = true;
+      host.replaceChildren();
+    });
+    host.append(element('p', '', 'Share your intro city (' + city + ') on Local?'), useBtn, editBtn, dismissBtn, issue);
   }
   paintOverlaps();
   for (const name of VIEWS) byId(name + '-view').hidden = name !== view;

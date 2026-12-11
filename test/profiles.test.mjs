@@ -821,7 +821,11 @@ test('profile and directory contact counts follow page visibility and removal', 
   assert.equal((await f.profile('42', '44')).body.networkContactCount, 1);
   assert.equal((await entry('44')).networkContactCount, 1);
   await f.page({ visibility: 'private' });
-  assert.equal((await f.profile('42', '44')).body.networkContactCount, undefined);
+  const privateProfile = await f.profile('42', '44');
+  assert.equal(privateProfile.body.networkContactCount, undefined);
+  assert.equal('following' in privateProfile.body, false);
+  const oneKey = (await f.request('/api/me/nav', { member: '42' })).body.myPage.slice('/profile#'.length);
+  assert.equal((await f.request('/api/me/follows', { member: '44', method: 'POST', body: { key: oneKey, follow: true } })).status, 409);
   assert.equal((await entry('44')).networkContactCount, undefined);
   assert.equal((await entry('42')).networkContactCount, 1);
   f.sqlite.exec("INSERT INTO catalog_omissions(member_id) VALUES ('42')");

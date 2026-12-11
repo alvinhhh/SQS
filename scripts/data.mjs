@@ -155,12 +155,15 @@ if (command === 'pull') {
     console.log('Applied current erasures to the working copy.');
   }
   const problems = problemsIn(directory);
-  const hasRankings = directory.students.some((student) => Array.isArray(student.matches) && student.matches.length > 0)
-    || Object.keys(directory.messageMatches || {}).length > 0;
+  const rankedDoc = (doc) => Boolean(doc && (
+    (Array.isArray(doc.students) && doc.students.some((student) => Array.isArray(student?.matches) && student.matches.length > 0))
+    || Object.keys(doc.messageMatches || {}).length > 0
+  ));
+  const previousDoc = previous ? JSON.parse(previous) : null;
   let coverage = null;
-  if (!directory.demo && hasRankings) {
+  if (!directory.demo && (rankedDoc(directory) || rankedDoc(previousDoc))) {
     coverage = coverageOf(directory, readSavedMessages(where), readChosenSubjects(where));
-    problems.push(...coverageProblems(coverage));
+    problems.push(...coverageProblems(coverage, { strictShort: false }));
   }
   if (problems.length) {
     console.error(`Not pushed. Fix these in ${FILE} first:\n- ` + problems.join('\n- '));
@@ -195,7 +198,12 @@ if (command === 'pull') {
   }
   kv('put', 'directory', '--path', FILE);
   console.log(`Pushed ${directory.students.length} ${directory.students.length === 1 ? 'student' : 'students'} (${where.slice(2)})`);
-  if (coverage) console.log(coverage.summary);
+  if (coverage) {
+    console.log(coverage.summary);
+    if (coverage.short.length) {
+      console.warn(`Warning: ${coverage.short.length} member${coverage.short.length === 1 ? ' has' : 's have'} fewer than ${coverage.expected} matches (${coverage.short.map((item) => `${item.id}:${item.count}`).join(', ')})`);
+    }
+  }
 } else if (command === 'check') {
   const stored = readStored();
   if (!stored) {

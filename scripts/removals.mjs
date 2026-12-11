@@ -62,7 +62,8 @@ export function removalsFrom(output) {
   for (const row of rows) {
     let kinds;
     try { kinds = JSON.parse(row.hide); } catch { kinds = HIDEABLE; }
-    kinds = HIDEABLE.filter((kind) => Array.isArray(kinds) && kinds.includes(kind));
+    if (!Array.isArray(kinds)) kinds = HIDEABLE;
+    kinds = HIDEABLE.filter((kind) => kinds.includes(kind));
     if (row.member_id && kinds.length) removals.set(String(row.member_id), kinds);
   }
   return removals;

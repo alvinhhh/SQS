@@ -526,7 +526,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
         const extra = additions.get(kept[index].id);
         const entry = summary(kept[index], index, channelUrl, terms, index === mine,
           addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
-          hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars));
+          hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars), choices === null);
         if (sort === 'you' && viewer?.id === kept[mine].id && place.has(index)) {
           const reason = kept[mine].matchReasons?.[kept[index].id];
           if (MATCH_REASONS.includes(reason)) entry.matchReason = reason;
@@ -551,7 +551,7 @@ function identityOf(student, roles, avatars) {
   };
 }
 
-function summary(student, index, channelUrl, terms, isViewer, added, editRevision, hides = NOTHING_HIDDEN, identity = {}) {
+function summary(student, index, channelUrl, terms, isViewer, added, editRevision, hides = NOTHING_HIDDEN, identity = {}, failClosed = false) {
   const intro = introOf(student, hides);
   const cut = excerptOf(intro);
   const shown = cut ? cut.text : intro;
@@ -584,7 +584,8 @@ function summary(student, index, channelUrl, terms, isViewer, added, editRevisio
     // they have messages saved from Discord (which a removal deletes).
     ...(isViewer ? {
       you: true, added, editRevision, linkRoom: Math.max(0, MAX_LINKS - links.length),
-      hide: HIDEABLE.filter((kind) => hides.has(kind)), canHide: hideableOn(student).filter((kind) => !hides.has(kind)),
+      hide: failClosed ? [] : HIDEABLE.filter((kind) => hides.has(kind)),
+      canHide: hideableOn(student).filter((kind) => !hides.has(kind)),
       ...ownMarks(student, hides, shown),
       ...(student.selectedIntro ? { savedMessages: true } : {}),
     } : {}),
@@ -649,7 +650,7 @@ export function memberProfile(doc, viewer, memberId, choices, extra, roles = ROL
   const student = kept[index];
   return {
     ...summary(student, index, channelUrl, [], index === mine, addedBy(extra, linksOf(student)),
-      Number(extra?.revision) || 0, hiddenFor(choices, student), identityOf(student, roles, avatars)),
+      Number(extra?.revision) || 0, hiddenFor(choices, student), identityOf(student, roles, avatars), choices === null),
     // Contact details are not part of a profile: they are given on the entry, when asked for.
     intro: introOf(student, hiddenFor(choices, student)),
   };

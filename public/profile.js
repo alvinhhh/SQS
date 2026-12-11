@@ -59,7 +59,15 @@ function paintWho() {
     if (fact) facts.append(element('span', '', fact));
   }
   const count = profile.networkContactCount;
-  if (count > 0) facts.append(pageLink(count + ' warm-intro contact' + (count === 1 ? '' : 's'), '/network'));
+  if (count > 0) {
+    const netLink = pageLink(count + ' warm-intro contact' + (count === 1 ? '' : 's'), '/network');
+    if (key) {
+      netLink.addEventListener('click', () => {
+        try { sessionStorage.setItem('sqs-network-connector', key); } catch { /* storage optional */ }
+      });
+    }
+    facts.append(netLink);
+  }
   byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
   const follow = followControl();
   if (follow) facts.append(follow);
@@ -81,16 +89,20 @@ function followControl() {
   }
   if (typeof profile.following !== 'boolean') return null;
   const control = button(profile.following ? 'Following' : 'Follow', async () => {
+    const current = profile;
+    const targetKey = key;
     control.disabled = true;
     try {
-      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key, follow: !profile.following } });
-      profile.following = after.following;
+      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key: targetKey, follow: !current.following } });
+      if (profile !== current) return;
+      current.following = after.following;
       control.textContent = after.following ? 'Following' : 'Follow';
       control.setAttribute('aria-pressed', String(after.following));
     } catch (error) {
+      if (profile !== current) return;
       showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
     } finally {
-      control.disabled = false;
+      if (profile === current) control.disabled = false;
     }
   }, 'follow');
   control.setAttribute('aria-pressed', String(profile.following));

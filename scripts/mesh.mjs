@@ -288,7 +288,10 @@ console.log(`Scored ${done} pairs${tokens ? ` using ${tokens.toLocaleString('en-
 if (realDirectory) {
   const report = coverageOf(directory, messages, chosen, { target: KEEP });
   console.log(report.summary);
-  const issues = coverageProblems(report);
+  const issues = coverageProblems(report, { strictShort: false });
+  if (report.short.length) {
+    console.warn(`Note: ${report.short.length} member${report.short.length === 1 ? ' has' : 's have'} fewer than ${report.expected} matches above the ${FLOOR} score floor (${report.short.map((item) => `${item.id}:${item.count}`).join(', ')}).`);
+  }
   if (issues.length) {
     console.error('Warning — refresh coverage incomplete:\n- ' + issues.join('\n- '));
     process.exitCode = 1;

@@ -12,11 +12,16 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
   const own = { name: 'One', you: true, subjects, subjectRevision: 7, links: [], excerpt: 'I build robots.' };
   const other = { name: 'Two', profileKey: 'fictional', following: false, now: { building: '<robot>', lookingFor: 'Parts', openToMeet: true, city: 'Example' }, networkContactCount: 2, subjects: ['Music'], links: [], excerpt: 'I make music.' };
   window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const storage = new Map();
   const context = {
     window, document, HTMLElement: window.HTMLElement, URLSearchParams,
     location: { hash: '', pathname: '/', search: '' },
     history: { replaceState() {} }, navigator: {},
-    sessionStorage: { getItem() { return null; } },
+    sessionStorage: {
+      getItem(k) { return storage.has(k) ? storage.get(k) : null; },
+      setItem(k, v) { storage.set(k, String(v)); },
+      removeItem(k) { storage.delete(k); },
+    },
     setTimeout() {}, clearTimeout() {},
     // The page's imports from catalog-client.js, which this harness strips.
     avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'), mountNav: () => {},
@@ -52,7 +57,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
     pick.dispatchEvent(new window.Event('change', { bubbles: true }));
     await settle();
   };
-  return { document, requests, rows, add, select, settle };
+  return { document, requests, rows, add, select, settle, storage };
 }
 
 test('owners remove and add tags inline, saving each choice with the latest revision', async () => {
@@ -135,13 +140,62 @@ test('directory Follow toggles in both directions', async () => {
   }
 });
 
-test('directory cards render status text, Local and Networking links', async () => {
-  const [own, other] = (await catalog()).rows();
+test('directory cards render status text, Local and Networking links with connector handoff', async () => {
+  const page = await catalog();
+  const [own, other] = page.rows();
   const strip = other.querySelector('.now-strip');
   assert.match(strip.textContent, /Building: <robot>/);
   assert.match(strip.textContent, /Looking for: Parts/);
   assert.equal(strip.querySelector('robot'), null);
   assert.equal(strip.querySelector('a[href="/local"]').textContent, 'Open to meet · Example');
-  assert.equal(other.querySelector('a[href="/network"]').textContent, '2 warm-intro contacts');
+  const netLink = other.querySelector('a[href="/network"]');
+  assert.equal(netLink.textContent, '2 warm-intro contacts');
+  netLink.click();
+  assert.equal(page.storage.get('sqs-network-connector'), 'fictional');
   assert.ok(own.querySelector('a[href="/local#me"]'));
+});
+
+test('directory Follow preserves pending and updated state across subject-filter rerenders', async () => {
+  let resolveFollow;
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+  const { window, document } = parseHTML(html);
+  let followCalls = 0;
+  const own = { name: 'One', you: true, subjects: ['Robotics'], subjectRevision: 1, links: [], excerpt: 'Hi.' };
+  const other = { name: 'Two', profileKey: 'fictional', following: false, subjects: ['Music'], links: [], excerpt: 'Yo.' };
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  const context = {
+    window, document, HTMLElement: window.HTMLElement, URLSearchParams,
+    location: { hash: '', pathname: '/', search: '' },
+    history: { replaceState() {} }, navigator: {},
+    sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    setTimeout() {}, clearTimeout() {},
+    avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'), mountNav: () => {},
+    fetch: async (path) => {
+      if (path === '/api/me/follows') {
+        followCalls++;
+        return new Promise((resolve) => { resolveFollow = () => resolve(Response.json({ following: true })); });
+      }
+      return Response.json({ entries: [own, other], total: 2, matched: 2, more: false,
+        page: 0, version: '1', canEdit: true, listed: true, sort: 'new', subjects: [['Music', 1], ['Robotics', 1]],
+        subjectChoices: ['Music', 'Robotics'] });
+    },
+  };
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/m, '');
+  runInNewContext(script, context);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  await settle();
+  document.querySelectorAll('#list > li')[1].querySelector('.directory-follow').click();
+  await settle();
+  // Trigger a rerender by filtering to Music while POST /api/me/follows is still in flight.
+  [...document.querySelectorAll('#subjects button')].find(b => b.textContent.startsWith('Music')).click();
+  await settle();
+  const rebuilt = document.querySelectorAll('#list > li')[1].querySelector('.directory-follow');
+  assert.equal(rebuilt.disabled, true);
+  rebuilt.click();
+  assert.equal(followCalls, 1);
+  resolveFollow();
+  await settle();
+  assert.equal(rebuilt.disabled, false);
+  assert.equal(rebuilt.textContent, 'Following');
+  assert.equal(rebuilt.getAttribute('aria-pressed'), 'true');
 });

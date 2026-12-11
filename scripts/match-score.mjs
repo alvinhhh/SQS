@@ -25,16 +25,22 @@ export function matchProfile(person) {
 
 export function matchReason(viewer, peer, answers) {
   const first = viewer.id < peer.id;
+  const wants = first ? answers.firstWants : answers.secondWants;
+  const wantedBy = first ? answers.secondWants : answers.firstWants;
+  const helped = first ? answers.firstHelped : answers.secondHelped;
+  const helps = first ? answers.secondHelped : answers.firstHelped;
+  const bonus = 0.08 * (Math.max(0, Math.max(helped, helps) - 0.3) / 0.7) * (1 - answers.topic);
   const signals = [
-    [answers.topic, answers.topic >= 0.85 ? reasonLabels.topic : reasonLabels.related],
-    [first ? answers.firstWants : answers.secondWants, reasonLabels.wants],
-    [first ? answers.secondWants : answers.firstWants, reasonLabels.wantedBy],
-    [first ? answers.firstHelped : answers.secondHelped, reasonLabels.helped],
-    [first ? answers.secondHelped : answers.firstHelped, reasonLabels.helps],
-    [answers.ground, reasonLabels.ground],
-  ];
-  const [score, reason] = signals.reduce((best, signal) => signal[0] > best[0] ? signal : best);
-  return score >= 0.75 ? reason : null;
+    [answers.topic, 0.32 * answers.topic, answers.topic >= 0.85 ? reasonLabels.topic : reasonLabels.related],
+    [wants, 0.24 * wants, reasonLabels.wants],
+    [wantedBy, 0.12 * wantedBy, reasonLabels.wantedBy],
+    [helped, 0.16 * helped + (helped >= helps ? bonus : 0), reasonLabels.helped],
+    [helps, 0.08 * helps + (helps > helped ? bonus : 0), reasonLabels.helps],
+    [answers.ground, 0.08 * answers.ground, reasonLabels.ground],
+  ].filter(([raw]) => raw >= 0.75);
+  if (!signals.length) return null;
+  const [, , reason] = signals.reduce((best, signal) => signal[1] > best[1] ? signal : best);
+  return reason;
 }
 
 export function rankMatches(people, answersFor, roles, { floor = 0.12, keep = 25 } = {}) {

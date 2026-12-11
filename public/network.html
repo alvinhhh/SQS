@@ -142,9 +142,9 @@
   form { max-width: 66ch; margin: 0; font-size: 15px; }
   form label { display: block; margin: 14px 0 4px; font-size: 14px; font-weight: 700; }
   form label:first-child { margin-top: 0; }
-  form input, form select { width: 100%; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: inherit; outline: none; }
+  form input:not([type="radio"]):not([type="checkbox"]), form select { width: 100%; padding: 4px 0; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: none; color: inherit; font: inherit; outline: none; }
   form select, form option { background-color: var(--paper); color: var(--ink); }
-  form input:focus, form select:focus { box-shadow: 0 2px 0 var(--ink); }
+  form input:not([type="radio"]):not([type="checkbox"]):focus, form select:focus { box-shadow: 0 2px 0 var(--ink); }
   form textarea { display: block; width: 100%; min-height: 6em; resize: vertical; padding: 8px; border: 1px solid var(--ink); border-radius: 0; color: inherit; background: var(--paper); font: inherit; }
   form .note { margin: 10px 0 0; font-size: 14px; color: var(--quiet); }
   form .actions { margin-top: 12px; font-size: 15px; }
@@ -178,13 +178,14 @@
     .callout { padding: 14px 14px; }
     .form-pair { display: block; margin-top: 0; }
     .form-pair .cell label { margin-top: 14px; }
+    .form-pair .cell .category-picker { margin-top: 14px; }
     #editor-view .side { margin-bottom: 18px; }
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
-  .category-picker { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; margin: 0; padding: 0; border: 0; }
-  .category-picker legend { font-size: 14px; font-weight: bold; margin-bottom: 4px; }
+  .category-picker { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .category-picker legend { font-size: 14px; font-weight: bold; margin-bottom: 6px; }
   .form-pair .cell .category-picker label { display: inline-flex; align-items: center; gap: 4px; margin: 0; border: 1px solid currentColor; border-radius: 1em; padding: 2px 8px; cursor: pointer; }
-  .category-picker input { width: auto; margin: 0; }
+  .category-picker input[type="radio"] { width: auto; margin: 0; padding: 0; border: 0; accent-color: var(--ink); }
   .category-picker label:has(:checked) { background: var(--mark); color: var(--on-mark); }
   .category-picker label:focus-within { outline: 2px solid currentColor; }
 </style>

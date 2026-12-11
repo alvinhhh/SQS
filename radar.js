@@ -173,6 +173,33 @@ export async function statusAndTripsFor(db, memberId, own, now = Date.now()) {
 
 // Save or clear the signed-in member's live "Now" status + opt-in current city.
 export async function saveStatus(db, memberId, input, now = Date.now()) {
+  const revision = Number(input.revision);
+  if (!Number.isSafeInteger(revision) || revision < 0) return conflict;
+
+  if (input.cityOnly === true) {
+    const city = oneLine(input.city);
+    if (!city || city.length > MAX_CITY) {
+      return { status: 400, message: `Keep the city name to ${MAX_CITY} characters.` };
+    }
+    const cityKey = normalizeCityKey(city);
+    if (!cityKey) return { status: 400, message: 'Enter a valid city name.' };
+    const saved = revision === 0
+      ? await db.prepare(
+        `INSERT INTO member_status (member_id, building, looking_for, city, city_key, open_to_meet, updated, revision)
+         SELECT ?, '', '', ?, ?, 0, ?, 1 WHERE ${NOT_OMITTED}
+         ON CONFLICT(member_id) DO NOTHING`
+      ).bind(memberId, city, cityKey, now, memberId).run()
+      : await db.prepare(
+        `UPDATE member_status SET city = ?, city_key = ?, updated = ?, revision = revision + 1
+         WHERE member_id = ? AND revision = ? AND ${NOT_OMITTED}`
+      ).bind(city, cityKey, now, memberId, revision, memberId).run();
+    if (!changed(saved)) return conflict;
+    const row = await db.prepare(
+      'SELECT building, looking_for, city, city_key, open_to_meet, updated, revision FROM member_status WHERE member_id = ?'
+    ).bind(memberId).first();
+    return { status: 200, memberStatus: readStatusRow(row, true) };
+  }
+
   const building = oneLine(input.building);
   if (building.length > MAX_NOW_TEXT) {
     return { status: 400, message: `Keep what you are building to ${MAX_NOW_TEXT} characters.` };
@@ -190,8 +217,6 @@ export async function saveStatus(db, memberId, input, now = Date.now()) {
     return { status: 400, message: 'Enter a valid city name.' };
   }
   const openToMeet = Boolean(input.openToMeet);
-  const revision = Number(input.revision);
-  if (!Number.isSafeInteger(revision) || revision < 0) return conflict;
 
   const empty = !building && !lookingFor && !city && !openToMeet;
   if (empty) {
@@ -481,7 +506,7 @@ export async function radarFeed(db, ownId, members, byline, { city = '', q = '',
   }
 
   const nowItems = statuses
-    .filter((s) => s.building || s.lookingFor)
+    .filter((s) => s.building || s.lookingFor || s.openToMeet)
     .filter((s) => {
       if (openToMeet && !s.openToMeet) return false;
       if (wantCity) {

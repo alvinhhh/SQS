@@ -40,9 +40,11 @@ let contactPrefill = null;
 
 const filterState = {
   // `paths`: the exact contacts a wishlist entry's warm paths run through, and whom they reach.
-  network: { q: '', category: '', mine: false, paths: null },
+  // `connector`: one member's contacts when arriving from their Directory card or Profile.
+  network: { q: '', category: '', mine: false, paths: null, connector: null },
   wishlist: { q: '', category: '', mine: false },
 };
+const CONNECTOR_HANDOFF_KEY = 'sqs-network-connector';
 
 const notice = (message) => showMessage(byId('notice'), message);
 // A handle a member typed for a contact: shown as written, as a way to recognise them. Not a link.
@@ -189,7 +191,7 @@ byId('q').addEventListener('input', (event) => {
     const trimmed = value.trim();
     if (trimmed === state.q) return;
     state.q = trimmed;
-    if (activeTab === 'network') state.paths = null;
+    if (activeTab === 'network') { state.paths = null; state.connector = null; }
     refreshActive();
   }, 250);
 });
@@ -198,6 +200,7 @@ byId('mine-only').addEventListener('click', () => {
   if (activeTab !== 'network' && activeTab !== 'wishlist') return;
   const state = filterState[activeTab];
   state.mine = !state.mine;
+  if (activeTab === 'network' && state.mine) state.connector = null;
   refreshActive();
 });
 
@@ -205,6 +208,7 @@ byId('tab-network').addEventListener('click', (event) => {
   event.preventDefault();
   // The tab itself means every contact.
   filterState.network.paths = null;
+  filterState.network.connector = null;
   goTo('');
 });
 
@@ -616,9 +620,11 @@ async function loadNetwork(current, signal) {
   if (state.category) query.category = state.category;
   if (state.mine) query.mine = '1';
   if (state.paths) query.contactIds = state.paths.ids.join(',');
+  if (state.connector) query.connector = state.connector.key;
 
   const data = await requestJSON('/api/network', { query, signal });
   if (shown !== current) return;
+  if (state.connector) state.connector.name = (data.connector && data.connector.name) || state.connector.name || '';
   const contacts = onPaths(data.contacts || [], state.paths);
 
   canWrite = Boolean(data.mine);
@@ -633,12 +639,14 @@ async function loadNetwork(current, signal) {
   paintPathFilter();
 
   const empty = byId('network-empty');
-  const hasFilter = Boolean(state.q || state.category || state.mine || state.paths);
+  const hasFilter = Boolean(state.q || state.category || state.mine || state.paths || state.connector);
   byId('network-empty-text').textContent = state.paths
     ? 'Those warm paths are no longer listed. Clear the path filter to see every contact.'
-    : hasFilter
-      ? 'No contacts match that filter.'
-      : 'Nobody has added contacts to the network yet.';
+    : state.connector
+      ? 'No visible contacts listed for this member. Clear the filter to see every contact.'
+      : hasFilter
+        ? 'No contacts match that filter.'
+        : 'Nobody has added contacts to the network yet.';
   empty.hidden = contacts.length > 0;
 
   showView('network-view', 'network');
@@ -655,6 +663,7 @@ function jumpToWarmPaths(wish) {
   const state = filterState.network;
   state.category = '';
   state.mine = false;
+  state.connector = null;
   if (ids.length) {
     state.q = '';
     state.paths = { ids, target: wish.target || '' };
@@ -667,6 +676,7 @@ function jumpToWarmPaths(wish) {
 
 function clearPathFilter() {
   filterState.network.paths = null;
+  filterState.network.connector = null;
   refreshActive();
 }
 
@@ -682,10 +692,17 @@ function onPaths(groups, paths) {
 function paintPathFilter() {
   const host = byId('path-filter');
   const paths = filterState.network.paths;
-  if (!paths) { host.hidden = true; host.replaceChildren(); return; }
-  const label = element('span', 'path-label', paths.ids.length === 1 ? '1 warm path' : paths.ids.length + ' warm paths');
-  if (paths.target) label.append(' to ', element('strong', '', paths.target));
-  host.replaceChildren(label, button('Clear path filter', clearPathFilter, 'path-clear'));
+  const connector = filterState.network.connector;
+  if (!paths && !connector) { host.hidden = true; host.replaceChildren(); return; }
+  if (paths) {
+    const label = element('span', 'path-label', paths.ids.length === 1 ? '1 warm path' : paths.ids.length + ' warm paths');
+    if (paths.target) label.append(' to ', element('strong', '', paths.target));
+    host.replaceChildren(label, button('Clear path filter', clearPathFilter, 'path-clear'));
+  } else {
+    const label = element('span', 'path-label', connector.name ? 'Contacts from ' : 'Filtered to one member');
+    if (connector.name) label.append(element('strong', '', connector.name));
+    host.replaceChildren(label, button('Show all contacts', clearPathFilter, 'path-clear'));
+  }
   host.hidden = false;
 }
 
@@ -1086,6 +1103,22 @@ async function route() {
   }
 }
 
+function takeConnectorHandoff() {
+  let key = '';
+  try {
+    key = (sessionStorage.getItem(CONNECTOR_HANDOFF_KEY) || '').trim();
+    if (key) sessionStorage.removeItem(CONNECTOR_HANDOFF_KEY);
+  } catch { /* storage unavailable */ }
+  if (/^[0-9a-f]{64}$/.test(key)) {
+    filterState.network.paths = null;
+    filterState.network.mine = false;
+    filterState.network.q = '';
+    filterState.network.category = '';
+    filterState.network.connector = { key, name: '' };
+  }
+}
+
 wireChrome(byId('theme'), byId('logout'), notice);
 window.addEventListener('hashchange', route);
+takeConnectorHandoff();
 route();

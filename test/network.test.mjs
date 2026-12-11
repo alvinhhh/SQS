@@ -853,3 +853,21 @@ test('contact category pills require a choice and preserve an edited contact’s
   assert.ok(inputs().every(r => r.type === 'radio' && r.required && !r.checked));
   assert.deepEqual(inputs('mentor').filter(r => r.checked).map(r => r.value), ['mentor']);
 });
+
+test('networking directory supports member-scoped connector filter and respects Only you', async (t) => {
+  const f = await fixture(t);
+  await f.addContact({ name: 'Alice Contact', handle: '', org: 'Acme', role: 'Partner', category: 'investor' }, '42');
+  await f.addContact({ name: 'Bob Contact', handle: '', org: 'Beta', role: 'Founder', category: 'founder' }, '44');
+  const dir = await f.request('/api/directory', { member: '44' });
+  const oneKey = dir.body.entries.find(p => p.name === 'One').profileKey;
+  const scoped = await f.request('/api/network', { member: '44', query: { connector: oneKey } });
+  assert.equal(scoped.status, 200);
+  assert.equal(scoped.body.connector.name, 'One');
+  assert.deepEqual(scoped.body.contacts.map(c => c.name), ['Alice Contact']);
+  // Private Only-you page hides contacts from connector filter too.
+  assert.equal((await f.page({ visibility: 'private' }, '42')).status, 200);
+  const hidden = await f.request('/api/network', { member: '44', query: { connector: oneKey } });
+  assert.equal(hidden.status, 200);
+  assert.deepEqual(hidden.body.contacts, []);
+  assert.equal(hidden.body.connector, undefined);
+});

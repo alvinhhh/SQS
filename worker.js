@@ -12,7 +12,7 @@ import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, launchesByIds, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
-import { changeTrip, createTrip, pacificIsoDay, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
+import { MAX_CITY, changeTrip, createTrip, normalizeCityKey, pacificIsoDay, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
 import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
@@ -550,14 +550,16 @@ async function directory(request, env) {
   // whether they have chosen before (0: the tags are still the ones worked out for them).
   let subjectChoices = null;
   if (canEdit && !doc.demo) {
-    const { results } = await (await database(env)).prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
-      AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all();
-    const following = new Set(results.map(row => row.followee_id));
-    people.forEach((person, i) => {
-      if (person.you || ids[i] === ownId || !person.catalogProfileUrl) return;
-      person.profileKey = identities.byMember.get(ids[i]);
-      person.following = following.has(ids[i]);
-    });
+    const followRows = await (await database(env)).prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
+      AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all().catch(() => null);
+    if (followRows) {
+      const following = new Set(followRows.results.map(row => row.followee_id));
+      people.forEach((person, i) => {
+        if (person.you || ids[i] === ownId || !person.catalogProfileUrl) return;
+        person.profileKey = identities.byMember.get(ids[i]);
+        person.following = following.has(ids[i]);
+      });
+    }
     subjectChoices = subjectNames;
     const own = page.entries.find((person) => person.you);
     if (own) {
@@ -601,7 +603,7 @@ async function profile(request, env) {
   // A README a moderator hid is shown to its author only, with a note saying so.
   const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
   const tree = shown && (own || !pageHidden) ? await proxied(page.tree, env) : [];
-  const counts = shown ? await contactCountsFor(db, [memberId], own ? memberId : null) : new Map();
+  const counts = shown ? await contactCountsFor(db, [memberId], own ? memberId : null).catch(() => new Map()) : new Map();
   const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
   return json({
     person,
@@ -618,7 +620,7 @@ async function profile(request, env) {
     status: live.status,
     trips: live.trips,
     // Following: whether the reader follows this member; on their own page, how many follow them.
-    ...(await followState(db, doc, viewer, env, memberId, own)),
+    ...(shown ? await followState(db, doc, viewer, env, memberId, own) : {}),
   });
 }
 
@@ -1066,7 +1068,7 @@ async function upkeep(env, now = Date.now()) {
   // Radar stays current: a "Now" line nobody has touched in 30 days is cleared (the city stays),
   // and trips are deleted 30 days after they end.
   const month = 30 * 24 * 60 * 60 * 1000;
-  done.staleStatuses = Number((await db.prepare("UPDATE member_status SET building = '', looking_for = '' WHERE updated < ? AND (building <> '' OR looking_for <> '')")
+  done.staleStatuses = Number((await db.prepare("UPDATE member_status SET building = '', looking_for = '', revision = revision + 1 WHERE updated < ? AND (building <> '' OR looking_for <> '')")
     .bind(now - month).run()).meta?.changes || 0);
   const cutoff = pacificIsoDay(now - month);
   done.oldTrips = Number((await db.prepare('DELETE FROM member_trips WHERE end_day < ?').bind(cutoff).run()).meta?.changes || 0);
@@ -1175,17 +1177,23 @@ async function networkDirectory(request, env) {
 
   const mineOnly = asked.get('mine') === '1' && Boolean(ownId);
   const selectedIds = asked.has('contactIds') ? new Set(asked.get('contactIds').split(',').map(Number)) : null;
-  const contacts = groupContacts(selectedIds ? allContacts.filter(contact => selectedIds.has(contact.id)) : allContacts, byline, {
+  const connectorKey = asked.get('connector') || '';
+  const connectorId = connectorKey ? await resolveProfile(doc, connectorKey) : null;
+  const connectorAllowed = Boolean(connectorId && members.has(connectorId) && (connectorId === ownId || shared.has(connectorId)));
+  let scopedContacts = selectedIds ? allContacts.filter(contact => selectedIds.has(contact.id)) : allContacts;
+  if (connectorKey) scopedContacts = connectorAllowed ? scopedContacts.filter(contact => contact.memberId === connectorId) : [];
+  const contacts = groupContacts(scopedContacts, byline, {
     q: asked.get('q') || '',
     category: asked.get('category') || '',
     mine: mineOnly,
     ownId,
   });
-  const baseForCounts = mineOnly ? allContacts.filter((c) => c.memberId === ownId) : allContacts;
+  const baseForCounts = mineOnly ? allContacts.filter((c) => c.memberId === ownId) : connectorKey ? scopedContacts : allContacts;
   const inboxCount = ownId && !doc.demo ? await pendingInboxCount(db, ownId, members) : 0;
   const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
   return json({
     contacts,
+    ...(connectorAllowed ? { connector: { name: members.get(connectorId).name } } : {}),
     categories: categoryCounts(baseForCounts),
     totalContacts: allContacts.length,
     wishlistMatches: ownId ? wishlistPathsFor(ownWishlist, allContacts, byline) : [],
@@ -1326,7 +1334,8 @@ async function radar(request, env) {
   if (mine && !feed.myStatus?.city) {
     const choices = await hiddenChoices(env);
     if (choices && !choices.get(ownId)?.includes('location')) {
-      mine.introLocation = memberProfile(doc, viewer, ownId, choices)?.location || null;
+      const candidate = (memberProfile(doc, viewer, ownId, choices)?.location || '').trim();
+      if (candidate && candidate.length <= MAX_CITY && normalizeCityKey(candidate)) mine.introLocation = candidate;
     }
   }
   return json({

@@ -380,7 +380,7 @@ test('push and check enforce full ranking and tag-review coverage across bulk an
 
   const badCheck = box.run(DATA, ['check'], { REAL_SQLITE: file });
   assert.notEqual(badCheck.status, 0);
-  assert.match(badCheck.stdout, /Coverage: 2\/3 members have 2 valid peers \(1 unranked, 0 short, 0 invalid, 1 unreviewed\)/);
+  assert.match(badCheck.stdout, /Coverage: 2\/3 members have 2 valid peers \(1 unranked, 0 short, 0 invalid, 0 stale, 1 unreviewed\)/);
 
   const duped = { ...ranked, students: [{ ...ranked.students[0], matches: ['2', '2'] }, ranked.students[1]], messageMatches: { '3': ['1', '2'] } };
   writeFileSync(path, JSON.stringify(duped));
@@ -393,22 +393,44 @@ test('push and check enforce full ranking and tag-review coverage across bulk an
   writeFileSync(path, JSON.stringify(complete));
   const ok = box.run(DATA, ['push'], { REAL_SQLITE: file });
   assert.equal(ok.status, 0, ok.stderr);
-  assert.match(ok.stdout, /Coverage: 3\/3 members have 2 valid peers \(0 unranked, 0 short, 0 invalid, 0 unreviewed\)/);
+  assert.match(ok.stdout, /Coverage: 3\/3 members have 2 valid peers \(0 unranked, 0 short, 0 invalid, 0 stale, 0 unreviewed\)/);
 
+  // Wiping all rankings over a previously ranked directory must fail coverage.
+  const wiped = { ...ranked, students: ranked.students.map(({ matches, ...s }) => s) };
+  writeFileSync(path, JSON.stringify(wiped));
+  const wipeResult = box.run(DATA, ['push'], { REAL_SQLITE: file });
+  assert.notEqual(wipeResult.status, 0);
+  assert.match(wipeResult.stderr, /3 members have no match list/);
+
+  // A stale messageMatches owner whose saved message was deleted must fail coverage.
+  sql.exec(`DELETE FROM catalog_messages WHERE member_id = '3'`);
+  writeFileSync(path, JSON.stringify(complete));
+  const staleResult = box.run(DATA, ['push'], { REAL_SQLITE: file });
+  assert.notEqual(staleResult.status, 0);
+  assert.match(staleResult.stderr, /1 stale saved-message ranking owner/);
+
+  sql.exec(`INSERT INTO catalog_messages (message_id, member_id, username, name, intro, posted, tag_review)
+    VALUES ('100', '3', 'three', 'Three', 'I build robots.', '2026-12-09', '{"messages":["100"],"subjects":["Robotics"]}')`);
   const goodCheck = box.run(DATA, ['check'], { REAL_SQLITE: file });
   assert.equal(goodCheck.status, 0, goodCheck.stderr);
   assert.match(goodCheck.stdout, /Coverage: 3\/3 members have 2 valid peers/);
 });
 
-test('publication accepts ranked labels and rejects unrelated peers, owners and raw scores', t => {
+test('publication accepts ranked labels and rejects unrelated peers, owners and raw scores', async t => {
   const box = sandbox();
   t.after(box.cleanup);
+  const file = join(box.root, 'test.sqlite');
+  const sql = new DatabaseSync(file);
+  t.after(() => sql.close());
+  await ensureCatalog(d1Adapter(sql));
+  sql.exec(`INSERT INTO catalog_messages (message_id, member_id, username, name, intro, posted, tag_review)
+    VALUES ('200', '2', 'two', 'Two', 'I play piano.', '2026-12-09', '{"messages":["200"],"subjects":["Music"]}')`);
   box.state({});
   const doc = { ...DIRECTORY, students: [{ ...DIRECTORY.students[0], matches: ['2'], matchReasons: { '2': 'Could help your work' } }],
     messageMatches: { '2': ['1'] }, messageMatchReasons: { '2': { '1': 'Shared pastime' } } };
   function push() {
     writeFileSync(join(box.root, 'private/directory.json'), JSON.stringify(doc));
-    return box.run(DATA, ['push', '--local']);
+    return box.run(DATA, ['push', '--local'], { REAL_SQLITE: file });
   }
   const valid = push();
   assert.equal(valid.status, 0, valid.stderr);
@@ -419,4 +441,10 @@ test('publication accepts ranked labels and rejects unrelated peers, owners and 
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /Invalid saved-message reason owner/);
   assert.equal(invalid.stderr.match(/Invalid match reasons/g).length, 2);
+});
+
+test('non-array stored hide JSON fails closed in maintenance removals', async () => {
+  const { removalsFrom } = await import('../scripts/removals.mjs');
+  const map = removalsFrom(JSON.stringify([{ results: [{ member_id: '42', hide: '{}' }], success: true }]));
+  assert.deepEqual(map.get('42'), ['age', 'grade', 'location']);
 });

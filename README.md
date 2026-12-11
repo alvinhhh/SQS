@@ -327,6 +327,7 @@ npm run data:tags     # private list of new or changed saved introductions await
 # edit private/directory.json for any bulk import changes
 npm run data:mesh -- --retag  # review up to four subject tags and refresh peer rankings (needs TYPESAFE_API_KEY in .env)
 npm run data:push     # checks the file, backs up the previous version in KV, uploads
+npm run data:check    # read-only verification of live ranking & tag-review coverage
 ```
 
 **Removing age, school year and location.** A member can remove any of the three from their own
