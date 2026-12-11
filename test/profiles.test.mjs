@@ -659,7 +659,7 @@ test('a picture is fetched by the site with nothing about the reader attached', 
   assert.equal(response.headers.get('Set-Cookie'), null);
   assert.match(response.headers.get('Content-Security-Policy'), /sandbox/);
   assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
-  assert.equal(response.headers.get('Cache-Control'), 'private, max-age=86400');
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
   assert.equal(response.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate');
 
   assert.equal(calls.length, 1);
@@ -740,6 +740,62 @@ test('fetching pictures is rationed per member', async (t) => {
   assert.equal((await f.raw(src, { member: '44' })).status, 200);
   assert.equal((await f.raw(src, { member: '44' })).status, 429);
   assert.deepEqual(keys, ['image:44', 'image:44']);
+});
+
+test('previously issued /img/ and /avatar/ URLs stop working after Only you, edits, hides, omissions, or logout', async (t) => {
+  const f = await fixture(t);
+  stubFetch(t, () => new Response(new Uint8Array([9, 8, 7]), { headers: { 'Content-Type': 'image/png' } }));
+
+  // 1. README image stops working for readers immediately on "Only you", while owner still sees it.
+  const pageSrc = await pictureAddress(f, '![cat](https://pics.example/cat.png)');
+  assert.equal((await f.raw(pageSrc, { member: '44' })).status, 200);
+  await f.page({ readme: '![cat](https://pics.example/cat.png)', visibility: 'private', revision: 1 });
+  assert.equal((await f.raw(pageSrc, { member: '44' })).status, 404);
+  assert.equal((await f.raw(pageSrc, { member: '42' })).status, 200);
+
+  // 2. Removing the picture from the README invalidates the previously issued URL even after reopening.
+  await f.page({ readme: 'Plain text only.', visibility: 'sqs', revision: 2 });
+  assert.equal((await f.raw(pageSrc, { member: '44' })).status, 404);
+  assert.equal((await f.raw(pageSrc, { member: '42' })).status, 404);
+
+  // 3. Moderator-hiding a page blocks its README image for readers.
+  await f.page({ readme: '![dog](https://pics.example/dog.png)', visibility: 'sqs', revision: 3 });
+  const freshSrc = (await f.profile('42', '44')).body.page.tree[0].c[0].a.src;
+  assert.equal((await f.raw(freshSrc, { member: '44' })).status, 200);
+  f.sqlite.prepare("INSERT INTO moderation_hides (kind, target_id, hidden_by, reason, created) VALUES ('page', '42', 'mod', 'test', 1)").run();
+  assert.equal((await f.raw(freshSrc, { member: '44' })).status, 404);
+  assert.equal((await f.raw(freshSrc, { member: '42' })).status, 200);
+  f.sqlite.prepare("DELETE FROM moderation_hides WHERE kind = 'page'").run();
+
+  // 4. Launch image respects "Only you" and deletion.
+  const posted = await f.launch({ body: '![ship](https://pics.example/ship.png)' });
+  const launchSrc = posted.body.launch.tree[0].c[0].a.src;
+  assert.equal((await f.raw(launchSrc, { member: '44' })).status, 200);
+  await f.page({ readme: '![dog](https://pics.example/dog.png)', visibility: 'private', revision: 4 });
+  assert.equal((await f.raw(launchSrc, { member: '44' })).status, 404);
+  assert.equal((await f.raw(launchSrc, { member: '42' })).status, 200);
+  await f.page({ readme: '![dog](https://pics.example/dog.png)', visibility: 'sqs', revision: 5 });
+
+  // 5. Unsaved preview image is readable ONLY by its author.
+  const preview = await f.request('/api/me/readme-preview', { method: 'POST', body: { readme: '![draft](https://pics.example/draft.png)' } });
+  const previewSrc = preview.body.tree[0].c[0].a.src;
+  assert.equal((await f.raw(previewSrc, { member: '42' })).status, 200);
+  assert.equal((await f.raw(previewSrc, { member: '44' })).status, 404);
+
+  // 6. Logout revocation immediately blocks copied cookies on /img/ and /avatar/.
+  const key42 = (await f.request('/api/me/nav', { member: '42' })).body.myPage.slice('/profile#'.length);
+  f.sqlite.prepare("INSERT INTO member_avatars VALUES ('42', ?, ?, '2026-12-10')").run(key42, 'a'.repeat(32));
+  const avatarUrl = `/avatar/${key42}/${'a'.repeat(32)}`;
+  assert.equal((await f.raw(freshSrc, { member: '99' })).status, 200);
+  assert.equal((await f.raw(avatarUrl, { member: '99' })).status, 200);
+  assert.equal((await f.raw('/auth/logout', { member: '99', method: 'POST' })).status, 204);
+  assert.equal((await f.raw(freshSrc, { member: '99' })).status, 401);
+  assert.equal((await f.raw(avatarUrl, { member: '99' })).status, 401);
+
+  // 7. Omission immediately invalidates all member images.
+  f.sqlite.prepare("INSERT INTO catalog_omissions (member_id) VALUES ('42')").run();
+  assert.equal((await f.raw(freshSrc, { member: '44' })).status, 404);
+  assert.equal((await f.raw(launchSrc, { member: '44' })).status, 404);
 });
 
 test('comment threads use signed Discord usernames, stay flat and follow their parent’s audience', async t => {

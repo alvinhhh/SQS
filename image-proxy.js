@@ -39,26 +39,41 @@ function signingKey(secret) {
 
 const toBase64Url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const fromBase64Url = (text) => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
-const signed = (period, address) => new TextEncoder().encode('image\n' + period + '\n' + address);
+const memberSigned = (period, payload) => new TextEncoder().encode('mimg:' + period + '\n' + payload);
+export const MEMBER_IMAGE_KINDS = ['page', 'launches', 'preview'];
 
-// This site's address for a picture. It stops working one to two weeks after it was written;
-// pages are written fresh on every visit, so a reader never holds a stale one.
-export async function proxiedImagePath(address, secret, now = Date.now()) {
+// This site's address for a member's picture. Signed over who owns it and which page, launch or
+// unsaved preview it belongs to, so the server rechecks live visibility, moderation hides,
+// omissions, and session revocation on every request. Stops working after one to two weeks.
+export async function memberImagePath(address, { owner, kind, item = null }, secret, now = Date.now()) {
   const period = Math.floor(now / WEEK);
-  const signature = await crypto.subtle.sign('HMAC', await signingKey(secret), signed(period, address));
-  return '/img/' + period + '/' + toBase64Url(new Uint8Array(signature)) + '/' + toBase64Url(new TextEncoder().encode(address));
+  const body = kind === 'preview'
+    ? { url: address, owner, kind }
+    : { ref: await pictureRef(address, secret), owner, kind, ...(item !== null ? { item } : {}) };
+  const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(body)));
+  const signature = await crypto.subtle.sign('HMAC', await signingKey(secret), memberSigned(period, payload));
+  return '/img/' + period + '/' + toBase64Url(new Uint8Array(signature)) + '/' + payload;
 }
 
-async function requestedAddress(pathname, secret, now) {
-  const match = /^\/img\/(\d{1,6})\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]{1,3000})$/.exec(pathname);
+// What a member /img/ address was signed for: { owner, kind, ref?, item?, url? }, or null.
+export async function memberImageRequest(pathname, secret, now = Date.now()) {
+  const match = /^\/img\/(\d{1,6})\/([A-Za-z0-9_-]{43})\/([A-Za-z0-9_-]{1,4000})$/.exec(pathname);
   if (!match) return null;
   const period = Number(match[1]);
   const current = Math.floor(now / WEEK);
   if (period !== current && period !== current - 1) return null;
   try {
-    const address = new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(match[3]));
-    const valid = await crypto.subtle.verify('HMAC', await signingKey(secret), fromBase64Url(match[2]), signed(period, address));
-    return valid ? address : null;
+    const valid = await crypto.subtle.verify('HMAC', await signingKey(secret), fromBase64Url(match[2]), memberSigned(period, match[3]));
+    if (!valid) return null;
+    const signed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(match[3])));
+    if (!signed || !/^[0-9a-f]{64}$/.test(String(signed.owner || '')) || !MEMBER_IMAGE_KINDS.includes(signed.kind)) return null;
+    if (signed.kind === 'preview') {
+      if (!imageAddress(signed.url)) return null;
+      return { owner: signed.owner, kind: 'preview', url: signed.url };
+    }
+    if (!/^[0-9a-f]{64}$/.test(String(signed.ref || ''))) return null;
+    if (signed.kind === 'launches' && !(Number.isSafeInteger(signed.item) && signed.item > 0)) return null;
+    return { owner: signed.owner, kind: signed.kind, ref: signed.ref, ...(signed.kind === 'launches' ? { item: signed.item } : {}) };
   } catch {
     return null;
   }
@@ -116,14 +131,6 @@ function pictureResponse({ type, bytes }, cacheControl) {
     'Content-Disposition': 'inline; filename="image"',
     'Cross-Origin-Resource-Policy': 'same-origin',
   } });
-}
-
-// Answers GET /img/<period>/<signature>/<address>. `limit` is asked only when the picture has to
-// be fetched; it returns false when the reader has fetched too many in the last minute.
-export async function serveImage(request, secret, { limit, ctx, now = Date.now() } = {}) {
-  const address = await requestedAddress(new URL(request.url).pathname, secret, now);
-  if (!address) return refused(404);
-  return servePicture(request, address, { limit, ctx });
 }
 
 // ---------- pictures for guests ----------

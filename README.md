@@ -258,8 +258,11 @@ includes a GitHub-style profile README, projects, launches, and the introduction
 - **Pictures go through the Worker.** A README's pictures are served from `/img/...` on this site.
   The Worker fetches the real address with no cookies, referrer or reader details, accepts only
   picture types up to 5 MB, follows at most three redirects (each held to the same rules: public
-  https hosts only), and serves SVGs sandboxed. Addresses are signed with `SESSION_SECRET` and
-  expire within two weeks, so the route cannot be used as a general proxy. Cloudflare's edge keeps
+  https hosts only), and serves SVGs sandboxed with `Cache-Control: no-store`. Addresses are signed
+  with `SESSION_SECRET` over the owning page, launch, or author-only preview, expire within two
+  weeks, and recheck live session revocation, omissions, moderation hides, and “Only you”
+  visibility on every request, so previously issued image URLs stop working immediately when hidden
+  or revoked. Cloudflare's edge keeps
   a copy for a day. `IMAGE_LIMITER` rations how many a member can have fetched per minute.
 - **Projects.** Up to twelve, each with a title, a description and up to six links.
 - **Updates.** Short notes that belong to the introduction, shown the same way on the page and in

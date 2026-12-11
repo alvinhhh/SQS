@@ -17,7 +17,7 @@ import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { withoutOmissions } from './omissions.js';
-import { guestImagePath, guestImageRequest, pictureRef, proxiedImagePath, serveImage, servePicture } from './image-proxy.js';
+import { guestImagePath, guestImageRequest, memberImagePath, memberImageRequest, pictureRef, servePicture } from './image-proxy.js';
 import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
 import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
@@ -602,7 +602,8 @@ async function profile(request, env) {
   const shown = own || page.visibility !== 'private';
   // A README a moderator hid is shown to its author only, with a note saying so.
   const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
-  const tree = shown && (own || !pageHidden) ? await proxied(page.tree, env) : [];
+  const ownerKey = (await profileIndex(doc)).byMember.get(memberId);
+  const tree = shown && (own || !pageHidden) && ownerKey ? await proxied(page.tree, env, { owner: ownerKey, kind: 'page' }) : [];
   const counts = shown ? await contactCountsFor(db, [memberId], own ? memberId : null).catch(() => new Map()) : new Map();
   const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
   return json({
@@ -670,17 +671,20 @@ async function membersFor(doc, viewer, env) {
   return listedMembers(doc, viewer, rolesFor(env), await avatarPaths(doc, env));
 }
 
-// A member's Discord profile picture, fetched through the image proxy. Only for signed-in members,
-// and only a member's current picture: an old or made-up address gets "Not found". Pages only ever
-// hold addresses for people who are listed (see avatarPaths), and scripts/forget.mjs deletes the row.
+// A member's Discord profile picture, fetched through the image proxy. Only for signed-in members
+// with a live unrevoked session, and only a listed member's current picture.
 async function avatar(request, env, ctx, key, hash) {
-  const session = await readSession(request, env, false);
+  if (request.method !== 'GET') return new Response(null, { status: 405 });
+  const session = await readSession(request, env, true);
   if (!session) return new Response(null, { status: 401 });
   if (!env.DB) return new Response(null, { status: 404 });
+  const limiter = env.IMAGE_LIMITER;
+  if (limiter && !(await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success) {
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+  }
   const memberId = await avatarOwner(await database(env), key, hash).catch(() => null);
   if (!memberId) return new Response(null, { status: 404 });
-  const path = await proxiedImagePath(avatarAddress(memberId, hash), env.SESSION_SECRET);
-  return image(new Request(new URL(path, request.url), { headers: request.headers }), env, ctx);
+  return servePicture(request, avatarAddress(memberId, hash), { ctx, cacheControl: 'no-store' });
 }
 
 // ---------- reports, moderation and the organizer view ----------
@@ -1088,7 +1092,10 @@ function bylined({ memberId, revision, ...line }, members, shared, ownId) {
 async function launchInFull({ body, tree, ...line }, env, members, identities, ownId) {
   const own = line.memberId === ownId;
   const shared = await sharedProfileUrls(env.DB, identities, [line.memberId]);
-  return { ...bylined(line, members, shared, ownId), tree: await proxied(tree, env), ...(own ? { body } : {}),
+  const ownerKey = identities.byMember.get(line.memberId);
+  return { ...bylined(line, members, shared, ownId),
+    tree: ownerKey ? await proxied(tree, env, { owner: ownerKey, kind: 'launches', item: Number(line.id) }) : [],
+    ...(own ? { body } : {}),
     // Only its author can change an update, so only they are told which version each is.
     updates: own ? line.updates : line.updates.map(({ revision, ...update }) => update) };
 }
@@ -1455,7 +1462,7 @@ async function asks(request, env) {
   });
 }
 
-const proxied = (tree, env) => withProxiedImages(tree, (address) => proxiedImagePath(address, env.SESSION_SECRET));
+const proxied = (tree, env, scope) => withProxiedImages(tree, (address) => memberImagePath(address, scope, env.SESSION_SECRET));
 
 // Everything a member changes on their own page comes through here. Whose page it is comes from
 // their session, never from what was sent.
@@ -1482,13 +1489,18 @@ async function profileWrite(request, env, action, id) {
     case 'comment':
       result = await commentsFor(db, await membersFor(doc, viewer, env), memberId, viewer.username, request.method, input);
       break;
-    case 'preview':
+    case 'preview': {
       // Shows a README (or the body of a launch, where videos play) as it would look, without saving it.
       if (typeof input.readme !== 'string' || input.readme.length > MAX_README) return json({ message: 'That is too long to show.' }, 400);
-      return json({ tree: await proxied(renderReadme(input.readme, { videos: input.videos === true }).tree, env) });
+      const ownerKey = (await profileIndex(doc)).byMember.get(memberId);
+      return json({ tree: ownerKey ? await proxied(renderReadme(input.readme, { videos: input.videos === true }).tree, env, { owner: ownerKey, kind: 'preview' }) : [] });
+    }
     case 'page':
       result = await savePage(db, memberId, input);
-      if (result.page) result.page.tree = await proxied(result.page.tree, env);
+      if (result.page) {
+        const ownerKey = (await profileIndex(doc)).byMember.get(memberId);
+        result.page.tree = ownerKey ? await proxied(result.page.tree, env, { owner: ownerKey, kind: 'page' }) : [];
+      }
       break;
     case 'new-project': result = await createProject(db, memberId, input); break;
     case 'project': result = await changeProject(db, memberId, id, input, deleting); break;
@@ -1540,18 +1552,46 @@ async function profileWrite(request, env, action, id) {
   return json(body, status);
 }
 
-// A picture from a member's README, fetched by this site on the reader's behalf. Members only,
-// like everything else. Whether the session was signed out since is not looked up here: a page
-// can hold forty pictures, and all any of them shows is a picture from the public web.
+// A picture from a member's README, launch or unsaved preview, fetched by this site on the
+// reader's behalf. Rechecks live session revocation, omissions, page visibility ("Only you"),
+// moderation hides, and that the item still contains the picture on every request. Served no-store.
 async function image(request, env, ctx) {
   if (request.method !== 'GET') return new Response(null, { status: 405 });
-  const session = await readSession(request, env, false);
+  const session = await readSession(request, env, true);
   if (!session) return new Response(null, { status: 401 });
+  const signed = await memberImageRequest(new URL(request.url).pathname, env.SESSION_SECRET);
+  if (!signed || !env.DB) return new Response(null, { status: 404 });
   const limiter = env.IMAGE_LIMITER;
-  return serveImage(request, env.SESSION_SECRET, {
-    ctx,
-    limit: limiter ? async () => (await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success : null,
-  });
+  if (limiter && !(await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success) {
+    return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+  }
+  const viewer = { id: session.id, username: session.name };
+  const { doc } = await ownerDirectory(request, env, viewer);
+  const memberId = await resolveProfile(doc, signed.owner);
+  if (!memberId) return new Response(null, { status: 404 });
+  const db = await database(env);
+  if (await db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) {
+    return new Response(null, { status: 404 });
+  }
+  const own = !doc.demo && ownEntryId(doc, viewer) === memberId;
+  let resolved = null;
+  if (signed.kind === 'preview') {
+    if (!own) return new Response(null, { status: 404 });
+    resolved = signed.url;
+  } else if (signed.kind === 'page') {
+    const page = await pageFor(db, memberId);
+    if (!own && page.visibility === 'private') return new Response(null, { status: 404 });
+    if (!own && await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first()) {
+      return new Response(null, { status: 404 });
+    }
+    resolved = await treePictureForRef(page.tree, signed.ref, env.SESSION_SECRET);
+  } else if (signed.kind === 'launches') {
+    const found = await launchFor(db, signed.item, own ? memberId : '');
+    if (!found || found.memberId !== memberId) return new Response(null, { status: 404 });
+    resolved = await treePictureForRef(found.tree, signed.ref, env.SESSION_SECRET);
+  }
+  if (!resolved) return new Response(null, { status: 404 });
+  return servePicture(request, resolved, { ctx, cacheControl: 'no-store' });
 }
 
 // One person's full intro and contact details, on request and counted separately.

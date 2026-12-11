@@ -582,7 +582,7 @@ const TAGS = new Set(['p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquot
   'details', 'summary', 'a', 'img', 'check', 'video']);
 const ALIGNED = ['left', 'center', 'right'];
 // Pictures only ever come from this site's own picture address.
-const PICTURE = /^\/g?img\/\d{1,6}\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{1,3000}$/;
+const PICTURE = /^\/g?img\/\d{1,6}\/[A-Za-z0-9_-]{43}\/[A-Za-z0-9_-]{1,4000}$/;
 const SIZE = /^\d{1,4}%?$/;
 
 // A video in a launch. Nothing is loaded from YouTube or Google Drive until the reader presses
