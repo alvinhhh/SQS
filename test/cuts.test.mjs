@@ -33,6 +33,8 @@ test('whatever combination is removed, no labelled words of it may be left stand
   assert.match(problems(maya({ ...overlapping, 'age+grade': [['17, a', '']] }))[0], /would leave/);
   // Two pieces of the same kind must not overlap each other.
   assert.match(problems(maya({ ...CUTS, age: [[', 17', ''], ['17, a', 'a']] }))[0], /overlap/);
+  // Even a field with no words of its own can have a combined override.
+  assert.match(problems(maya({ age: CUTS.age, location: [], 'age+location': [[' 17', '']] }))[0], /would leave/);
 });
 
 test('a real entry with an age or location must be labelled; demo entries need not be', () => {
@@ -40,7 +42,7 @@ test('a real entry with an age or location must be labelled; demo entries need n
   assert.equal(problems(unlabelled).length, 2);
   assert.match(problems(unlabelled).join(' '), /has an age.*has a location/);
   assert.deepEqual(problems(unlabelled, true), []);
-  // An empty list says "no words state it", and that is enough. School year has no field, so no rule.
+  // An empty list says "no words state it", and that is enough.
   assert.deepEqual(problems(maya({ age: [], location: [] })), []);
   assert.deepEqual(problems({ id: '2', name: 'Lukas', intro: 'I like maps.' }), []);
 });
@@ -125,7 +127,7 @@ test('only the words that actually go are marked, even when a piece is reworded'
 });
 
 test('a school year given as a field is shown, removable and deleted like the others', () => {
-  const doc = { students: [{ id: '42', name: 'Maya', grade: '11th grade', intro: 'Hi, I am Maya.', posted: '2026-11-01' }] };
+  const doc = { students: [{ id: '42', name: 'Maya', grade: '11th grade', cuts: { grade: [] }, intro: 'Hi, I am Maya.', posted: '2026-11-01' }] };
   const shown = (choices) => listView(doc, { id: '42' }, {}, choices).build().entries[0];
   assert.deepEqual([shown(new Map()).grade, shown(new Map()).canHide], ['11th grade', ['grade']]);
   const removed = new Map([['42', ['grade']]]);
@@ -133,6 +135,22 @@ test('a school year given as a field is shown, removable and deleted like the ot
   assert.equal(shown(null).grade, undefined);
   assert.equal(applyRemovals(doc, removed), 1);
   assert.deepEqual(doc.students[0], { id: '42', name: 'Maya', intro: 'Hi, I am Maya.', posted: '2026-11-01' });
+});
+
+test('unlabelled school years are withheld even when the prose uses different words', () => {
+  const student = { id: '42', name: 'Maya', grade: '11', intro: 'I am a junior. I build tools.' };
+  const doc = { students: [student] };
+  const removed = new Map([['42', ['grade']]]);
+  const listed = q => listView(doc, { id: '1' }, { q }, removed).build();
+  assert.equal(listed('junior').matched, 0);
+  assert.equal(listed('').entries[0].excerpt, '');
+  assert.equal(detailView(doc, { id: '1' }, 0, removed).build().intro, '');
+  const before = JSON.stringify(doc);
+  assert.throws(() => applyRemovals(doc, removed), /redaction labels/);
+  assert.equal(JSON.stringify(doc), before);
+  student.cuts = { grade: [['I am a junior.', '']] };
+  assert.equal(applyRemovals(doc, removed), 1);
+  assert.deepEqual(student, { id: '42', name: 'Maya', intro: 'I build tools.' });
 });
 
 test('an entry with texts needs one for every combination that is left', () => {

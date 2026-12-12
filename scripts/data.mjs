@@ -9,10 +9,11 @@
 //
 // Add "-- --local" to use the local store that `npm run dev` reads instead of production.
 import { MATCH_REASONS } from '../match-reasons.js';
+import { additionsSchema } from '../catalog-storage.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { atomicWrite } from './atomic-write.mjs';
 import { parseSnapshot, snapshotStore } from './snapshots.mjs';
-import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, maintenanceQuery, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
 import { coverageOf, coverageProblems } from './coverage.mjs';
 import { cutProblems } from './cuts.mjs';
@@ -128,9 +129,11 @@ if (command === 'pull') {
     console.error(`Could not read ${FILE}: ${error.message}`);
     process.exit(1);
   }
-  // What members removed since this copy was made is deleted from it before anything else.
-  const removals = readRemovals();
   const previous = readStored();
+  // The local emulator may receive its first directory before the Worker has
+  // initialized D1. Always read the actual choices, including on a first push.
+  if (!previous && where === '--local') maintenanceQuery(where, additionsSchema);
+  const removals = readRemovals();
   const excluded = [...readOmissions(where), ...(previous?.optOut || []), ...(directory.optOut || [])];
   const scrubbed = withoutOmissions(directory, excluded);
   const hadOmissions = scrubbed !== directory;

@@ -1582,6 +1582,9 @@ test('a removal made while KV is pending takes effect on this read and malformed
     const data = await (await reading).json();
     assert.equal(data.entries ? data.entries[0].excerpt : data.intro, 'Hello.');
   }
-  await db.prepare("INSERT INTO catalog_omissions VALUES ('')").run();
-  assert.equal((await get(env, '/api/directory', cookies)).status, 503);
+  for (const id of ['42 ', '\t42', '', ' ']) {
+    await db.prepare('DELETE FROM catalog_omissions').run();
+    await db.prepare('INSERT INTO catalog_omissions VALUES (?)').bind(id).run();
+    assert.equal((await get(env, '/api/directory', cookies)).status, 503);
+  }
 });

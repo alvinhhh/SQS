@@ -157,11 +157,16 @@ A deletion request is one command:
 npm run data:forget -- <Discord id>
 ```
 
-It removes the person from the live record and from everyone's ranking, rewrites every backup in KV
-without them, deletes what they added themselves from D1, cleans the local working copy, Wrangler's
-local emulator snapshots and saved Jev scores, and leaves their id on a do-not-list list so a later
-update cannot add them back. The command exits unsuccessfully and identifies the store if any removal
-cannot be verified. It cannot
+With a Discord ID, the command first records and verifies the omission in D1. The Worker checks
+this record on every directory read. A handle requires every directory copy to be readable and
+the lookup to identify a single member before the command can record an omission.
+
+The command removes the person from the live record and everyone's rankings, rewrites every backup
+in KV without them, deletes what they added themselves from D1 and cleans the local working copy
+and saved Jev scores. A production erasure also clears the local Wrangler emulator snapshots.
+Unreadable copies are left intact. If any removal cannot be verified, the command exits
+unsuccessfully and identifies the affected store. Repair the affected copy and rerun with the
+same Discord ID. The verified omission stays in force during cleanup. The command cannot
 reach their Discord messages, anything TypeSafe AI kept from scoring requests, or D1's own recoverable
 history (7 days on the free plan, 30 on paid).
 
@@ -354,6 +359,11 @@ holds the wording for when those are removed together, where the separate pieces
 not read right side by side. `data:push` refuses a real entry that has an age or a location but no
 `cuts` for it, checks that every labelled piece is in the intro exactly once, and checks that no
 combination of removals can leave a removed kind's words standing.
+
+When a field appears only under a name, use an empty list such as `"grade": []` to say it
+has no words in the introduction. If a removed field has no labels, the site withholds the
+introduction and maintenance stops before rewriting that copy. Check the original wording,
+add the missing labels and rerun the removal.
 
 How a removal travels:
 

@@ -2,7 +2,8 @@ import { introductionFields, MAX_SUBJECTS, reviewedSubjects, subjectNames } from
 import { linkedUpdate } from './profiles.js';
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
-import { keyOf } from './public-view.js';
+import { labelProblems } from './scripts/cuts.mjs';
+import { validMemberId } from './omissions.js';
 
 // A bulk import is one KV value. Discard an unusable row or optional field,
 // but never use a partial opt-out list or fall back to an older directory.
@@ -14,21 +15,18 @@ export function parseDirectory(text) {
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
   if (!record(doc) || !Array.isArray(doc.students)
-      || (doc.optOut !== undefined && (!strings(doc.optOut) || doc.optOut.some(id => !id.trim() || id.trim() !== id)))
+      || (doc.optOut !== undefined && (!Array.isArray(doc.optOut) || !doc.optOut.every(validMemberId)))
       || (doc.demo !== undefined && typeof doc.demo !== 'boolean')) throw new InvalidDirectory();
   if (typeof doc.source?.channelUrl !== 'string') delete doc.source;
-  const labels = value => record(value) && Object.keys(value).every(key => key && keyOf(new Set(key.split('+'))) === key);
   doc.students = doc.students.filter(student => {
-    if (!record(student) || typeof student.id !== 'string' || !student.id.trim() || student.id.trim() !== student.id) return false;
+    if (!record(student) || !validMemberId(student.id)) return false;
     if (Number.isInteger(student.grade)) student.grade = String(student.grade);
     for (const key of ['discord', 'name', 'intro', 'location', 'grade', 'posted', 'selectedIntro']) {
       if (student[key] != null && typeof student[key] !== 'string') return false;
     }
-    // Malformed redaction metadata cannot safely be discarded while retaining the text.
-    if (student.texts != null && (student.cuts != null || !labels(student.texts) || !strings(Object.values(student.texts)))) return false;
-    if (student.cuts != null && (!labels(student.cuts) || Object.values(student.cuts).some(pairs =>
-      !Array.isArray(pairs) || pairs.some(pair => !strings(pair) || pair.length !== 2 || !pair[0]
-        || !student.intro?.includes(pair[0]) || student.intro.indexOf(pair[0]) !== student.intro.lastIndexOf(pair[0]))))) return false;
+    // Check overlapping cuts and every combination, just as on import. Older
+    // entries can lack labels altogether. introOf withholds their text on removal.
+    if (labelProblems(student, 'Entry').length) return false;
     for (const key of ['subjects', 'matches', 'messageIds']) {
       if (student[key] != null && !strings(student[key])) student[key] = [];
     }
@@ -44,9 +42,16 @@ export function parseDirectory(text) {
   return doc;
 }
 
+export const additionsSchema = "CREATE TABLE IF NOT EXISTS additions (member_id TEXT PRIMARY KEY, links TEXT NOT NULL, contact TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, hide TEXT NOT NULL DEFAULT '[]')";
+
+// Only an absent row means there are no choices on file. A null value on
+// an existing row is unreadable, so it must withhold the selected message.
+export const selectedMessagesQuery = `SELECT m.*, CASE WHEN a.member_id IS NULL THEN NULL ELSE COALESCE(a.hide, '') END AS removed
+  FROM catalog_messages AS m LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`;
+
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
-  "CREATE TABLE IF NOT EXISTS additions (member_id TEXT PRIMARY KEY, links TEXT NOT NULL, contact TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, hide TEXT NOT NULL DEFAULT '[]')",
+  additionsSchema,
   'CREATE TABLE IF NOT EXISTS revoked_sessions (session_id TEXT PRIMARY KEY, expires INTEGER NOT NULL)',
   'CREATE TABLE IF NOT EXISTS catalog_omissions (member_id TEXT PRIMARY KEY)',
   'CREATE TABLE IF NOT EXISTS catalog_messages (message_id TEXT PRIMARY KEY, member_id TEXT NOT NULL, username TEXT NOT NULL, name TEXT NOT NULL, intro TEXT NOT NULL, posted TEXT NOT NULL, tag_review TEXT)',
@@ -278,6 +283,7 @@ export function selectedBatches(base, messages) {
   const omitted = new Set(base.optOut || []);
   const byAuthor = new Map();
   for (const row of messages) {
+    if (!validMemberId(row?.member_id)) continue;
     if (filed.has(row.message_id) || omitted.has(row.member_id) || omitted.has(row.username)) continue;
     filed.add(row.message_id);
     const batch = byAuthor.get(row.member_id) || [];

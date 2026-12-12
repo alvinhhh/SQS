@@ -12,6 +12,7 @@ import { runCommand } from '../test-support/wrangler.mjs';
 const DATA = fileURLToPath(new URL('../scripts/data.mjs', import.meta.url));
 const MESH = fileURLToPath(new URL('../scripts/mesh.mjs', import.meta.url));
 const FORGET = fileURLToPath(new URL('../scripts/forget.mjs', import.meta.url));
+const TAGS = fileURLToPath(new URL('../scripts/subject-review.mjs', import.meta.url));
 const DIRECTORY = { updated: '2026-11-28', source: {}, optOut: [], students: [{ id: '1', name: 'One', intro: 'Hello', subjects: ['Art', 'Music', 'Film'] }] };
 
 function sandbox() {
@@ -20,6 +21,56 @@ function sandbox() {
   const run = (script, args, extra) => runCommand(root, script, args, extra);
   return { root, run, state: (value) => writeFileSync(join(root, 'kv-state.json'), JSON.stringify(value)), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
+
+test('tag review withholds saved messages on unreadable removals and respects an intervening change', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = join(box.root, 'db.sqlite');
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  await ensureCatalog(d1Adapter(db));
+  db.exec(`DROP TABLE additions;
+    CREATE TABLE additions (member_id TEXT PRIMARY KEY, hide TEXT);
+    INSERT INTO additions VALUES ('1', NULL);
+    INSERT INTO catalog_messages VALUES ('101', '1', 'first', 'First', 'Hidden words', '2026-10-01', NULL),
+      ('102', '2', 'second', 'Second', 'Visible words', '2026-10-02', NULL)`);
+  writeFileSync(join(box.root, 'private/directory.json'), JSON.stringify(DIRECTORY));
+  const review = (args = [], options = {}) => box.run(TAGS, args, { REAL_SQLITE: file, ...options });
+  const listed = await review();
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /Visible words/);
+  assert.doesNotMatch(listed.stdout, /Hidden words/);
+  const changed = await review(['102', 'Music'], { d1Reply(sql, reply) {
+    if (sql.includes('FROM catalog_messages AS m')) db.exec("INSERT INTO additions VALUES ('2', NULL)");
+    return reply;
+  } });
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /no longer available/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM catalog_messages WHERE tag_review IS NOT NULL').get().n, 0);
+  db.exec("UPDATE additions SET member_id = '1 ' WHERE member_id = '1'");
+  const padded = await review();
+  assert.equal(padded.status, 1);
+  assert.equal(padded.stdout, '');
+});
+
+test('a first local push initializes removal choices, but a lost table blocks later pushes', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = join(box.root, 'db.sqlite');
+  const path = join(box.root, 'private/directory.json');
+  writeFileSync(path, JSON.stringify(DIRECTORY));
+  const push = () => box.run(DATA, ['push', '--local'], { REAL_SQLITE: file });
+  const first = await push();
+  assert.equal(first.status, 0, first.stderr);
+  const db = new DatabaseSync(file);
+  try { db.exec('DROP TABLE additions'); } finally { db.close(); }
+  writeFileSync(path, JSON.stringify({ ...DIRECTORY, updated: 'changed' }));
+  const next = await push();
+  assert.equal(next.status, 1);
+  assert.match(next.stderr, /Could not read what members have removed/);
+  const stored = JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8'));
+  assert.deepEqual(JSON.parse(stored.directory), DIRECTORY);
+});
 
 test('a push aborts instead of replacing corrupt stored JSON', async () => {
   const box = sandbox();
@@ -520,6 +571,42 @@ test('erasure refuses ambiguous handles and reports every unreadable copy while 
   for (const key of ['directory', 'backup:ok']) assert.deepEqual(JSON.parse(stored[key]), { students: [], optOut: ['1'] });
   assert.equal(stored['backup:bad'], '{}');
   assert.deepEqual(readdirSync(dir).sort(), ['directory.json', 'mesh-scores.json', 'mesh-scores.other.json']);
+});
+
+test('a broken live ranking blocks handle lookup but cannot delay a verified ID omission', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = join(box.root, 'db.sqlite');
+  const working = join(box.root, 'private/directory.json');
+  const good = JSON.stringify({ students: [{ id: '1', discord: 'one' }] });
+  const broken = JSON.stringify({ students: [{ id: '1', discord: 'one' }, { id: '2', matches: null }] });
+  box.state({ directory: broken, 'backup:prior': good });
+  writeFileSync(working, good);
+  const run = name => box.run(FORGET, [name], { REAL_SQLITE: file });
+  const refused = await run('@one');
+  assert.match(refused.stderr, /avoid guessing/);
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  const omissions = () => db.prepare('SELECT member_id FROM catalog_omissions').all().map(row => row.member_id);
+  assert.deepEqual(omissions(), []);
+  await ensureCatalog(d1Adapter(db));
+  db.exec("INSERT INTO additions VALUES ('1', '[]', '[]', 1, '[]')");
+  const result = await run('1');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /Deletion incomplete/);
+  assert.match(result.stderr, /live directory in KV was unreadable/);
+  assert.deepEqual(omissions(), ['1']);
+  assert.equal(db.prepare('SELECT count(*) AS total FROM additions').get().total, 0);
+  const state = () => JSON.parse(readFileSync(join(box.root, 'kv-state.json'), 'utf8'));
+  assert.equal(state().directory, broken);
+  for (const copy of [state()['backup:prior'], readFileSync(working, 'utf8')]) {
+    assert.deepEqual(JSON.parse(copy), { students: [], optOut: ['1'] });
+  }
+  box.state({ directory: good });
+  const retried = await run('1');
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.deepEqual(JSON.parse(state().directory), { students: [], optOut: ['1'] });
+  assert.deepEqual(omissions(), ['1']);
 });
 
 test('a missing D1 verification row fails erasure even when the other counts are zero', async t => {

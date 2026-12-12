@@ -359,7 +359,9 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
         validate: value => Array.isArray(value.entries) && Array.isArray(value.subjects) && typeof value.version === 'string',
       });
       if (controller !== listRequest) return false;
-      if (data.version !== view.version) {
+      // The roster version does not change when a member deletes contact
+      // details. Refresh those too, even when the row keys stayed the same.
+      if (fromTheTop || data.version !== view.version) {
         cancelDetails();
         details.clear();
         open.clear();

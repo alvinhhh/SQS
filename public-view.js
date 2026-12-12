@@ -161,8 +161,17 @@ function cutFrom(whole, cuts, hides) {
 // the intro as it reads with those kinds gone too.
 const textKinds = (student) => HIDEABLE.filter((kind) => student.texts && typeof student.texts[kind] === 'string');
 
+// An empty list explicitly means the field never appeared in the prose.
+// A missing label gives us no safe way to remove it. The words can differ
+// from the field value, for instance "junior" and "11".
+export function missingLabel(student, kind) {
+  return student[kind] != null && student[kind] !== '' && !Array.isArray(student.cuts?.[kind])
+    && typeof student.texts?.[kind] !== 'string';
+}
+
 // The intro as other members may read it.
 function introOf(student, hides) {
+  for (const kind of hides) if (missingLabel(student, kind)) return '';
   let text = String(student.intro || '');
   if (hides.size && student.texts && typeof student.texts === 'object') {
     const left = new Set(textKinds(student).filter((kind) => hides.has(kind)));

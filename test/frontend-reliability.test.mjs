@@ -65,6 +65,28 @@ test('Read more and Contact share one detail request, recover from a refusal and
   assert.equal(page.requests('/api/entry').length, 2);
 });
 
+test('a same-version refresh forgets removed contact and intro text, even if another detail finishes late', async () => {
+  const page = openPage('index');
+  const list = directory();
+  await page.answer('/api/directory', list);
+  page.button('Read more').click();
+  page.button('Contact').click();
+  await page.answer('/api/entry', { intro: 'Former location', contact: [{ label: 'Email', value: 'removed@example.org' }] });
+  assert.match(page.find('#list').textContent, /Former location/);
+  assert.match(page.find('#list').textContent, /removed@example.org/);
+  page.find('[data-sort="az"]').click();
+  list.entries[0].hasContact = false;
+  await page.answer('/api/directory', list);
+  assert.doesNotMatch(page.find('#list').textContent, /Former location|removed@example.org/);
+  page.button('Read more').click();
+  assert.equal(page.requests('/api/entry').length, 2);
+  const pending = page.last('/api/entry');
+  page.find('[data-sort="new"]').click();
+  await page.answer('/api/directory', list);
+  await page.answer(pending, { intro: 'Former location', contact: [] });
+  assert.doesNotMatch(page.find('#list').textContent, /Former location/);
+});
+
 test('directory drops old-version details, and failed pagination waits for an explicit retry', async () => {
   const page = openPage('index');
   await page.answer('/api/directory', directory());

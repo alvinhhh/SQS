@@ -4,7 +4,7 @@
 //   npm run data:forget -- @handle           works when the handle points at exactly one person
 //   npm run data:forget -- <id> --local      against the local store that `npm run dev` reads
 //
-// In this order it removes them from:
+// First verify a durable do-not-list record in D1. Then remove them from:
 //   1. the live directory in KV: their entry and their place in everyone else's ranking. Their id
 //      goes on the do-not-list list, so a later update cannot add them back.
 //   2. every backup of the directory kept in KV.
@@ -16,7 +16,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { atomicWrite } from './atomic-write.mjs';
 import { parseSnapshot, readScores, snapshotStore } from './snapshots.mjs';
-import { withoutOmissions } from '../omissions.js';
+import { validMemberId, withoutOmissions } from '../omissions.js';
 import { catalogSchema } from '../catalog-storage.js';
 import { ownedTargets } from '../moderation.js';
 import { acquireMaintenanceLock, maintenanceQuery } from './maintenance-lock.mjs';
@@ -24,7 +24,7 @@ import { acquireMaintenanceLock, maintenanceQuery } from './maintenance-lock.mjs
 const args = process.argv.slice(2);
 const where = args.includes('--local') ? '--local' : '--remote';
 const named = args.find((arg) => !arg.startsWith('--'));
-if (!named || !named.trim() || named.trim() !== named || named === '@' || named === 'u:') {
+if (!validMemberId(named) || named === '@' || named === 'u:') {
   console.error('Usage: npm run data:forget -- <Discord id or @handle> [--local]');
   process.exit(1);
 }
@@ -32,12 +32,20 @@ const handle = /^\d+$/.test(named) || named.startsWith('u:') ? null : named.repl
 const ids = new Set(handle ? [] : [named]);
 acquireMaintenanceLock('forget', where);
 
+const d1 = sql => maintenanceQuery(where, sql);
+const sqlText = value => "'" + value.replaceAll("'", "''") + "'";
+function omit(id) {
+  d1('INSERT OR IGNORE INTO catalog_omissions(member_id) VALUES (' + sqlText(id) + ')');
+  const rows = d1('SELECT member_id FROM catalog_omissions WHERE member_id = ' + sqlText(id));
+  if (rows.length !== 1 || rows[0]?.member_id !== id) throw new Error('Could not verify the do-not-list record.');
+}
+// A damaged snapshot cannot delay an unambiguous removal. A handle still
+// needs every copy to be readable and to agree on a single identity.
+if (!handle) omit(named);
+
 const store = snapshotStore(where);
 function read(key) {
-  try { return store.read(key); } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
+  try { return store.read(key); } catch { return undefined; }
 }
 
 const matchesHandle = (student) => handle && String(student.discord || '').toLowerCase() === handle;
@@ -54,10 +62,9 @@ function scrub(doc) {
 // ---------- find every copy ----------
 
 const live = read('directory');
-const backups = store.backups().map(key => {
-  try { return { key, doc: read(key) ?? undefined }; }
-  catch { return { key, doc: undefined }; }
-});
+let backupKeys;
+try { backupKeys = store.backups(); } catch { backupKeys = null; }
+const backups = (backupKeys || []).map(key => ({ key, doc: read(key) ?? undefined }));
 const localFile = 'private/directory.json';
 let local = null;
 if (existsSync(localFile)) {
@@ -67,9 +74,6 @@ if (existsSync(localFile)) {
     local = undefined;
   }
 }
-
-const d1 = sql => maintenanceQuery(where, sql);
-const sqlText = value => "'" + value.replaceAll("'", "''") + "'";
 
 // Keep related writes in order in one Wrangler call, then check every result.
 // A compound query on D1 can have at most five SELECT terms.
@@ -86,14 +90,14 @@ function verifyEmpty(conditions) {
 // A handle is turned into ids by looking at every copy. If it has belonged to more than one
 // Discord id, stop: the id is what identifies a person, and guessing would delete the wrong one.
 if (handle) {
-  if (live === undefined || local === undefined || backups.some(backup => backup.doc === undefined)) {
+  if (live === undefined || local === undefined || !backupKeys || backups.some(backup => backup.doc === undefined)) {
     console.error('A stored directory is unreadable. Use a Discord ID to avoid guessing which member to delete.');
     process.exit(1);
   }
   d1(catalogSchema.join('; '));
   const saved = d1('SELECT DISTINCT member_id FROM catalog_messages WHERE username = ' + sqlText(handle) + ' COLLATE NOCASE');
   for (const row of saved) {
-    if (typeof row?.member_id !== 'string' || !row.member_id.trim() || row.member_id.trim() !== row.member_id) {
+    if (!validMemberId(row?.member_id)) {
       throw new Error('Could not verify the saved Discord ID. Rerun with a Discord ID.');
     }
     ids.add(row.member_id);
@@ -109,26 +113,26 @@ if (handle) {
     console.error(`Nobody called @${handle} is in the directory, its backups or the local copy. If they should be kept out of future updates, run this again with their Discord id.`);
     process.exit(1);
   }
+  for (const id of ids) omit(id);
 }
 
 // ---------- remove them ----------
 
-const report = [];
+const report = ['Verified the do-not-list record in D1.'];
 const failures = [];
 
 if (live === undefined) {
-  console.error('The live directory in KV is not readable as JSON, so nothing was changed. Fix that first.');
-  process.exit(1);
+  failures.push('The live directory in KV was unreadable and left intact. Check the snapshot and rerun with the Discord ID.');
+} else {
+  const liveDoc = live || { updated: null, source: { channelUrl: null, lastMessageId: null }, optOut: [], students: [] };
+  const hadEntry = liveDoc.students.some(student => ids.has(student.id));
+  try {
+    if (scrub(liveDoc)) store.write('directory', liveDoc);
+    report.push(`Live directory: ${hadEntry ? 'entry removed' : 'they had no entry'}; id is on the do-not-list list.`);
+  } catch {
+    failures.push('Could not verify the replacement of the live directory in KV. Rerun with the Discord ID.');
+  }
 }
-for (const id of ids) {
-  d1('INSERT OR IGNORE INTO catalog_omissions(member_id) VALUES (' + sqlText(id) + ')');
-  const rows = d1('SELECT member_id FROM catalog_omissions WHERE member_id = ' + sqlText(id));
-  if (rows.length !== 1 || rows[0]?.member_id !== id) throw new Error('Could not verify the do-not-list record.');
-}
-const liveDoc = live || { updated: null, source: { channelUrl: null, lastMessageId: null }, optOut: [], students: [] };
-const hadEntry = (liveDoc.students || []).some((student) => student && ids.has(student.id));
-if (scrub(liveDoc)) store.write('directory', liveDoc);
-report.push(`Live directory: ${hadEntry ? 'entry removed' : 'they had no entry'}; id is on the do-not-list list.`);
 
 let cleaned = 0;
 const unreadable = [];
@@ -145,7 +149,8 @@ for (const backup of backups) {
     }
   }
 }
-report.push(`Backups in KV: ${backups.length} checked, ${cleaned} rewritten without them.`);
+if (!backupKeys) failures.push('Could not list the backups in KV. Rerun with the Discord ID.');
+else report.push(`Backups in KV: ${backups.length} checked, ${cleaned} rewritten without them.`);
 
 // Block new writes before removing selected messages and posts, including in-flight requests
 // from a Worker that still has an older copy of the KV directory.

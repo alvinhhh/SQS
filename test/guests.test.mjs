@@ -414,6 +414,9 @@ test('a member’s age reaches guests only when chosen, and never once removed f
   assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).body.person.age, undefined);
   await f.share(ONE, ['page'], true);
   assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).body.person.age, 16);
+  f.sqlite.prepare("INSERT INTO additions VALUES (?, '[]', '[]', 1, ?)").run(ONE + ' ', '["age"]');
+  assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).body.person.age, undefined);
+  f.sqlite.prepare('DELETE FROM additions WHERE member_id = ?').run(ONE + ' ');
   const removed = await f.request('/api/me', { member: ONE, method: 'POST', body: { links: [], contact: [], hide: ['age'], revision: 0 } });
   assert.equal(removed.status, 200, removed.text);
   assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).body.person.age, undefined);

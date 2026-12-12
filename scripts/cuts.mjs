@@ -24,7 +24,9 @@ const isKey = (key) => {
   return kinds.length > 0 && kinds.every((kind) => HIDEABLE.includes(kind)) && keyOf(new Set(kinds)) === key;
 };
 
-export function cutProblems(student, who, isDemo) {
+// Used by both the Worker and the importer. The Worker must also handle
+// legacy entries where a whole field has no labels.
+export function labelProblems(student, who) {
   const problems = [];
   const intro = typeof student.intro === 'string' ? student.intro : '';
   const { cuts, texts } = student;
@@ -61,12 +63,12 @@ export function cutProblems(student, who, isDemo) {
     // Whatever combination someone removes, none of the words of a removed kind may be left
     // standing. A piece is dealt with if it is placed itself, or lies inside a wider piece that is.
     if (sound && !problems.length) {
-      const kinds = HIDEABLE.filter((kind) => (spans[kind] || []).length);
+      const kinds = HIDEABLE.filter(kind => Object.keys(spans).some(key => kindsIn(key).includes(kind)));
       for (const together of combinations(kinds)) {
         if (together.length < 2) continue;
         const placed = piecesToCut(intro, cuts, new Set(together));
         for (const kind of together) {
-          for (const piece of spans[kind]) {
+          for (const piece of spans[kind] || []) {
             if (placed.some((other) => other.from <= piece.from && other.to >= piece.to)) continue;
             problems.push(`${who}: removing ${together.join(' and ')} together would leave ${JSON.stringify(piece.words)} (${kind}) in place; add a "cuts.${together.join('+')}" piece that covers it`);
           }
@@ -87,6 +89,12 @@ export function cutProblems(student, who, isDemo) {
     }
   }
 
+  return problems;
+}
+
+export function cutProblems(student, who, isDemo) {
+  const problems = labelProblems(student, who);
+  const { cuts, texts } = student;
   // Real entries are labelled before they go in: anyone with an age or a location under their
   // name must have the words that state it marked (or an empty list, if no words do).
   if (!isDemo) {

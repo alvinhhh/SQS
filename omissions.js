@@ -1,3 +1,6 @@
+// Identity comparisons are exact. A padded ID would silently miss its privacy record.
+export const validMemberId = id => typeof id === 'string' && id.length > 0 && id.trim() === id && !id.includes('|');
+
 // Apply durable erasures to a directory snapshot, including rankings that still mention the member.
 export function withoutOmissions(doc, ids) {
   const excluded = new Set([...(doc.optOut || []), ...ids]);

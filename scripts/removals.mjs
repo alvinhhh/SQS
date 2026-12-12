@@ -13,7 +13,8 @@
 //   - what can still be removed later is kept as "texts": the intro as it would read with each
 //     remaining combination gone too.
 // The record of the removal stays where it is, so a later sync cannot bring the words back.
-import { HIDEABLE, hideableOn, introWithout, storedHide } from '../public-view.js';
+import { HIDEABLE, hideableOn, introWithout, missingLabel, storedHide } from '../public-view.js';
+import { validMemberId } from '../omissions.js';
 import { maintenanceQuery, maintenanceResults } from './maintenance-lock.mjs';
 import { combinations, cutProblems } from './cuts.mjs';
 
@@ -29,6 +30,7 @@ export function applyRemovals(doc, removals) {
     // Only what the entry still holds needs doing. (selectedIntro is not part of the stored copy.)
     const stored = { ...student, selectedIntro: undefined };
     if (cutProblems(stored, 'Entry', Boolean(doc.demo)).length ||
+        (stored.intro && gone.some(kind => missingLabel(stored, kind))) ||
         (stored.age != null && !Number.isInteger(stored.age)) || student.selectedIntro != null) {
       throw new Error('Cannot safely remove words from an entry with invalid redaction labels.');
     }
@@ -66,7 +68,7 @@ function removalsForRows(rows) {
   const removals = new Map();
   for (const row of rows) {
     const id = row?.member_id;
-    if (typeof id !== 'string' || !id.trim() || id !== id.trim()) throw new Error('Unidentified removal record.');
+    if (!validMemberId(id)) throw new Error('Unidentified removal record.');
     const kinds = storedHide(row.hide);
     if (kinds.length) removals.set(id, [...new Set([...(removals.get(id) || []), ...kinds])]);
   }

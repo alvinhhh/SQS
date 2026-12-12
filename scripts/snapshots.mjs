@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { withPrivateFile } from './atomic-write.mjs';
+import { validMemberId as id } from '../omissions.js';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
-const id = value => typeof value === 'string' && value.length > 0 && !value.includes('|') && value.trim() === value;
 const ids = values => Array.isArray(values) && values.every(id);
 const mapOf = (map, valid) => record(map) && Object.entries(map).every(([owner, value]) => id(owner) && valid(value));
 

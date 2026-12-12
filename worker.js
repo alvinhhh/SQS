@@ -7,7 +7,7 @@
 import { ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, storedHide, versionOf } from './public-view.js';
 
 import { readBatch } from './d1-reads.js';
-import { InvalidDirectory, parseDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
+import { InvalidDirectory, parseDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, selectedMessagesQuery, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
@@ -17,7 +17,7 @@ import { MAX_CITY, changeTrip, createTrip, normalizeCityKey, pacificIsoDay, rada
 import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
 import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
-import { withoutOmissions } from './omissions.js';
+import { validMemberId, withoutOmissions } from './omissions.js';
 import { guestImagePath, guestImageRequest, memberImagePath, memberImageRequest, pictureRef, servePicture } from './image-proxy.js';
 import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
 import { canOrganize, isModerator, rolesFor } from './roles.js';
@@ -416,28 +416,49 @@ async function ownerDirectory(request, env, viewer) {
 }
 
 async function storedDirectory(request, env) {
-  return mergedDirectory(await baseDirectory(request, env), env);
-}
-
-// Start both live reads after KV. A removal made while KV is pending must
-// apply even when the directory text and the merged document are unchanged.
-async function directoryAndChoices(request, env) {
   const base = await baseDirectory(request, env);
-  return Promise.all([mergedDirectory(base, env), hiddenChoices(env)]);
-}
-
-async function mergedDirectory(base, env) {
   if (base.doc.demo) return base;
   const db = await database(env);
-  // Read every override on every request. Only the merged document can be reused.
-  const [{ results }, omissions, chosen] = await readBatch(db, [
-    db.prepare(`SELECT m.*, CASE WHEN a.member_id IS NULL THEN NULL ELSE COALESCE(a.hide, '') END AS removed FROM catalog_messages AS m
-      LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`),
+  return mergedDirectory(base, await readBatch(db, directoryQueries(db)));
+}
+
+const removalsQuery = "SELECT member_id, hide FROM additions WHERE hide != '[]' OR hide IS NULL";
+
+// Take one D1 snapshot after KV resolves. Never pair a newer roster with
+// choices read before a member's removal, even when the roster is cached.
+async function directoryAndChoices(request, env) {
+  const base = await baseDirectory(request, env);
+  if (base.doc.demo) return [base, await hiddenChoices(env)];
+  const db = await database(env);
+  const queries = directoryQueries(db);
+  if (!db.batch) {
+    const roster = mergedDirectory(base, await readBatch(db, queries));
+    return [roster, await hiddenChoices(env)];
+  }
+  let rows;
+  try {
+    rows = await readBatch(db, [...queries, db.prepare(removalsQuery)]);
+  } catch {
+    // An unavailable choice table must not turn into consent. Omissions
+    // and all other roster inputs still need to be read successfully.
+    console.error('Could not read the directory with removal choices. Hiding removable fields.');
+    return [mergedDirectory(base, await readBatch(db, directoryQueries(db))), null];
+  }
+  return [mergedDirectory(base, rows), choicesFrom(rows.at(-1))];
+}
+
+function directoryQueries(db) {
+  return [
+    db.prepare(selectedMessagesQuery),
     db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id'),
     db.prepare('SELECT member_id, subjects, revision FROM member_subjects ORDER BY member_id'),
-  ]);
+  ];
+}
+
+// Read every override on every request. Only the merged document can be reused.
+function mergedDirectory(base, [{ results }, omissions, chosen]) {
   if (!results.length && !omissions.results.length && !chosen.results.length) { selectedDirectory = undefined; return base; }
-  if (omissions.results.some(row => typeof row?.member_id !== 'string' || !row.member_id.trim())) throw new InvalidDirectory();
+  if (omissions.results.some(row => !validMemberId(row?.member_id))) throw new InvalidDirectory();
   const ids = omissions.results.map(row => row.member_id);
   const records = JSON.stringify([results, ids, chosen.results]);
   if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
@@ -497,19 +518,22 @@ async function additionsFor(env, memberIds) {
 // Who has removed their age, school year or location: a Map of Discord id -> kinds removed.
 // Unlike additions, this fails closed. If it cannot be read the answer is null, and the view then
 // hides all of those for everyone rather than show one that somebody turned off.
-async function hiddenChoices(env, memberId = null) {
+function choicesFrom({ results, success }) {
+  if (success === false || !Array.isArray(results)) return null;
   const found = new Map();
-  if (!env.DB) return found;
+  for (const row of results) {
+    if (!validMemberId(row?.member_id)) return null;
+    found.set(row.member_id, storedHide(row.hide));
+  }
+  return found;
+}
+
+async function hiddenChoices(env) {
+  if (!env.DB) return new Map();
   try {
-    const select = "SELECT member_id, hide FROM additions WHERE hide != '[]' OR hide IS NULL";
-    const query = memberId ? env.DB.prepare("SELECT member_id, hide FROM additions WHERE member_id = ?").bind(memberId) : env.DB.prepare(select);
-    const { results, success } = await query.all();
-    if (success === false || !Array.isArray(results)) throw new Error('Missing removal choices.');
-    for (const row of results) {
-      if (typeof row?.member_id !== 'string' || !row.member_id) throw new Error('Unidentified removal choice.');
-      found.set(row.member_id, storedHide(row.hide));
-    }
-    return found;
+    // A lookup by exact ID alone cannot detect a padded or otherwise
+    // unidentifiable removal record, including on guest pages.
+    return choicesFrom(await env.DB.prepare(removalsQuery).all());
   } catch (error) {
     console.error('Could not read what members hide; hiding every age, school year and location for this request:', error);
     return null;
@@ -599,7 +623,7 @@ async function profile(request, env) {
   if (!memberId || !members.has(memberId)) return unavailable();
   const [additions, choices, omitted, page, hidden] = await Promise.all([
     additionsFor(env, [memberId]),
-    hiddenChoices(env, memberId),
+    hiddenChoices(env),
     db && db.prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first(),
     db && pageFor(db, memberId),
     db && db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first(),
@@ -1366,7 +1390,7 @@ async function radar(request, env) {
   const mine = ownId && !doc.demo && members.has(ownId) && identities.byMember.has(ownId)
     ? { profileUrl: '/profile#' + identities.byMember.get(ownId), introLocation: null } : null;
   if (mine && !feed.myStatus?.city) {
-    const choices = await hiddenChoices(env, ownId);
+    const choices = await hiddenChoices(env);
     if (choices && !choices.get(ownId)?.includes('location')) {
       const candidate = (memberProfile(doc, viewer, ownId, choices)?.location || '').trim();
       if (candidate && candidate.length <= MAX_CITY && normalizeCityKey(candidate)) mine.introLocation = candidate;
@@ -2105,7 +2129,7 @@ async function guestItem(request, env) {
     // Age requires both current opt-in and a readable removal choice.
     const showAge = sharing.page.get(memberId).age;
     const [choices, launches, projects, tree] = await Promise.all([
-      showAge ? hiddenChoices(env, memberId) : null,
+      showAge ? hiddenChoices(env) : null,
       sharing.launches.has(memberId) ? launchesBy(db, memberId, '') : [],
       projectsFor(db, memberId),
       pageHidden ? [] : guestTree(page.tree, env, keys.get(memberId), 'page'),

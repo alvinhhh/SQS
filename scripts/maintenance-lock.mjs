@@ -3,7 +3,8 @@ import { clearInterruptedWrites } from './atomic-write.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { chosenSubjects } from '../catalog-storage.js';
+import { chosenSubjects, selectedMessagesQuery } from '../catalog-storage.js';
+import { validMemberId } from '../omissions.js';
 
 function lockPath() {
   const git = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
@@ -44,15 +45,13 @@ export function readSavedMessages(where) {
   const exists = maintenanceQuery(where, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'catalog_messages'");
   if (!exists.length) return [];
   const hasAdditions = maintenanceQuery(where, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'additions'");
-  const sql = hasAdditions.length
-    ? "SELECT m.*, CASE WHEN a.member_id IS NULL THEN NULL ELSE COALESCE(a.hide, '') END AS removed FROM catalog_messages m LEFT JOIN additions a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id"
-    : 'SELECT *, NULL AS removed FROM catalog_messages ORDER BY posted, message_id';
+  const sql = hasAdditions.length ? selectedMessagesQuery : 'SELECT *, NULL AS removed FROM catalog_messages ORDER BY posted, message_id';
   return maintenanceQuery(where, sql);
 }
 
 export function readOmissions(where) {
   return maintenanceQuery(where, 'SELECT member_id FROM catalog_omissions ORDER BY member_id').map(row => {
-    if (typeof row?.member_id !== 'string' || !row.member_id.trim() || row.member_id !== row.member_id.trim()) {
+    if (!validMemberId(row?.member_id)) {
       throw new Error('An omission has no valid member ID.');
     }
     return row.member_id;

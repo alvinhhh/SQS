@@ -176,6 +176,65 @@ test('the merged directory and its identity index are reused only while every ov
   assert.equal((await listing()).total, 127);
 });
 
+test('the roster and privacy choices use one snapshot, and a failed choice read cannot restore fields', async t => {
+  const { request, sqlite, doc, env } = await fixture(t);
+  Object.assign(doc.students[0], { age: 18, location: 'Town', intro: 'Hello, 18, Town.',
+    cuts: { age: [[', 18', '']], location: [[', Town', '']] } });
+  const original = env.DB.batch;
+  let updated = false;
+  env.DB.batch = async queries => {
+    if (!updated && queries.some(q => q.info.sql.includes('FROM catalog_messages'))) {
+      // Let any independent read finish before this roster is taken.
+      await new Promise(resolve => setImmediate(resolve));
+      sqlite.exec(`UPDATE member_subjects SET revision = 4;
+        INSERT INTO additions VALUES ('1', '[]', '[]', 1, '["age","location"]')`);
+      updated = true;
+    }
+    return original(queries);
+  };
+  const { body } = await request('/api/directory');
+  const row = body.entries[0];
+  assert.deepEqual([row.subjectRevision, row.age, row.location, row.excerpt], [4, null, null, 'Hello.']);
+  const detail = await request('/api/entry', { key: row.key, v: body.version });
+  assert.equal(detail.body.intro, 'Hello.');
+  t.mock.method(console, 'error', () => {});
+  let failed = false;
+  env.DB.batch = async queries => {
+    if (queries.some(q => q.info.sql.startsWith('SELECT member_id, hide FROM additions'))) {
+      failed = true;
+      throw new Error('Unavailable choices');
+    }
+    return original(queries);
+  };
+  sqlite.exec('DELETE FROM additions');
+  assert.equal((await request('/api/directory')).body.entries[0].excerpt, 'Hello.');
+  assert.ok(failed);
+});
+
+test('ambiguous cuts, absent labels and padded removal IDs never release private text', async t => {
+  const { request, sqlite, doc } = await fixture(t);
+  const key = await profileKey('1');
+  const person = doc.students[0];
+  Object.assign(person, { age: 18, location: 'Town', intro: 'I am 18 in Town.',
+    cuts: { age: [['18 in', '']], location: [['in Town', '']] } });
+  sqlite.exec(`INSERT INTO additions VALUES ('1', '[]', '[]', 1, '["age","location"]')`);
+  assert.equal((await request('/api/directory')).body.total, 127);
+  assert.equal((await request('/api/directory', { q: 'Town' })).body.matched, 0);
+  person.cuts = { age: [['18', '']] };
+  const list = (await request('/api/directory')).body;
+  assert.equal(list.total, 128);
+  const row = list.entries[0];
+  assert.equal(row.excerpt, '');
+  assert.equal((await request('/api/directory', { q: 'Town' })).body.matched, 0);
+  assert.equal((await request('/api/entry', { key: row.key, v: list.version })).body.intro, '');
+  assert.equal((await request('/api/profile', { key })).body.person.intro, '');
+  person.cuts = { age: [[' 18', '']], location: [[' in Town', '']] };
+  sqlite.exec("UPDATE additions SET member_id = '1 '");
+  for (const view of [(await request('/api/directory')).body.entries[0], (await request('/api/profile', { key })).body.person]) {
+    assert.deepEqual([view.age, view.location, view.intro ?? view.excerpt], [null, null, 'I am.']);
+  }
+});
+
 test('SELECT batches preserve bindings and ordering, roll back failures and reject incomplete results', async t => {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
