@@ -18,15 +18,21 @@ export async function baseDirectory(request, env) {
       }
       fingerprint = sha;
     }
-    if (value) text = await new Response(value).text();
+    if (value) {
+      // Check the exact bytes KV supplied. Re-encoding a decoded catalog
+      // for the digest would allocate a second copy of the entire file.
+      const bytes = await new Response(value).arrayBuffer();
+      if (fingerprint && fingerprint !== await digest(bytes)) throw new InvalidDirectory();
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+      catch { throw new InvalidDirectory(); }
+    }
   } else text = await kv.get('directory');
   if (text == null) {
     if (!request) throw new InvalidDirectory();
     text = await (await env.ASSETS.fetch(new URL('/demo.json', request.url))).text();
   }
   if (!fingerprint && text === last?.text) return last;
-  const checked = await digest(text);
-  if (fingerprint && fingerprint !== checked) throw new InvalidDirectory();
+  const checked = fingerprint || await digest(text);
   const { doc, complete } = parseRoster(text);
   last = {
     version: fingerprint ? checked.slice(0, 16) : versionOf(text), doc: indexSnapshot(doc),

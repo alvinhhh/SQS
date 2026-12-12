@@ -65,6 +65,12 @@ export async function buildAssets(dest = output) {
         const usesPosts = code.includes('/catalog-posts.js');
         code = code.replace(/(['"])\.?\/catalog-(client|posts)\.js\1/g,
           (_, quote, name) => JSON.stringify(name === 'posts' ? posts : shared));
+        // A guest may sign in from a tab opened before a deployment. Keep
+        // the fast versioned import and resolve the live alias only on failure.
+        if (page === 'guest') {
+          const lazy = 'import("' + posts + '")';
+          code = code.replace(lazy, lazy + '.catch(() => import("/catalog-posts.js"))');
+        }
         const src = hashed(page, 'js', await minify(code, 'js', 'esm', tags));
         if (module[1]) save(module[1], 'import "' + src + '";');
         html = html.replace(module[0], '');

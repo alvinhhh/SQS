@@ -27,7 +27,7 @@ export const settle = () => new Promise(resolve => setImmediate(resolve));
 
 // No real timers or network. A late response can still be delivered after an
 // abort, as when the browser has already finished receiving the response.
-export function openPage(name, { hash = '', nav = {} } = {}) {
+export function openPage(name, { hash = '', nav = {}, IntersectionObserver } = {}) {
   const html = pageSource(name + '.html');
   const { document, window: dom } = parseHTML(html);
   const path = { index: '/', home: '/feed', radar: '/local', sunday: '/times' }[name] || '/' + name;
@@ -57,7 +57,7 @@ export function openPage(name, { hash = '', nav = {} } = {}) {
   }
   const script = name === 'index' ? html.match(/<script type="module">([\s\S]*?)<\/script>/)[1] : pageSource(name + '.js');
   const client = runPage(script, {
-    window, document, location, matchMedia, HTMLElement: dom.HTMLElement, Option, navigator: {},
+    window, document, location, matchMedia, HTMLElement: dom.HTMLElement, Option, navigator: {}, IntersectionObserver,
     sessionStorage, localStorage: sessionStorage, history: { replaceState, pushState: replaceState },
     setTimeout(fn, delay) { const id = { fn }; timers.set(id, delay); return id; },
     clearTimeout: id => timers.delete(id),

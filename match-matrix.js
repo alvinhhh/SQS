@@ -12,8 +12,9 @@ const SCORE_VERSION = 1; // Increment for changes to score weights, reasons or e
 const label = reason => MATCH_REASONS.indexOf(reason) + 1;
 const reason = code => MATCH_REASONS[code - 1] || null;
 
-export async function digest(text) {
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+export async function digest(value) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 

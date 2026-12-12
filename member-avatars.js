@@ -43,11 +43,9 @@ export async function allAvatars(db, memberIds = null) {
 
 // Whose picture an address asks for: the member ID, or null when the address is not (or no longer)
 // the current picture of a member who is in the catalog.
-export async function avatarOwner(db, profileKey, hash) {
-  if (!db) return null;
-  const row = await db.prepare(`SELECT a.member_id FROM member_avatars a WHERE a.profile_key = ? AND a.avatar = ?
-    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = a.member_id)`).bind(profileKey, hash).first();
-  return row ? row.member_id : null;
+export function avatarOwnerQuery(db, profileKey, hash) {
+  return db.prepare(`SELECT a.member_id FROM member_avatars a WHERE a.profile_key = ? AND a.avatar = ?
+    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = a.member_id)`).bind(profileKey, hash);
 }
 
 // The page's address for a member's picture.

@@ -16,6 +16,49 @@ const profile = (name, extra = {}) => ({
 });
 const badGateway = () => new Response('<html>proxy</html>', { status: 502 });
 
+test('scroll pagination observes each new end once and never overrides a search or a failed read', async () => {
+  let notify, observed, checks = 0;
+  class Observer {
+    constructor(callback, options) {
+      notify = (...states) => callback(states.map(isIntersecting => ({ isIntersecting })));
+      assert.equal(options.rootMargin, '800px 0px');
+    }
+    observe(node) { observed = node; checks++; }
+    unobserve() { observed = null; }
+    takeRecords() { return []; }
+  }
+  const page = openPage('index', { IntersectionObserver: Observer });
+  const path = '/api/directory';
+  const pager = page.find('#pager');
+  pager.getBoundingClientRect = () => assert.fail('scroll forced a geometry read');
+  await page.answer(path, { ...directory(), more: true });
+  assert.equal(observed, pager);
+  for (let i = 0; i < 20; i++) page.fire(page.window, 'scroll');
+  notify(true, false);
+  assert.equal(page.requests(path).length, 1);
+  notify(true);
+  notify(true);
+  assert.equal(page.requests(path).length, 2);
+  assert.equal(page.last(path).query.get('page'), '1');
+  await page.answer(path, { ...directory('Second'), more: true, page: 1 });
+  assert.equal(checks, 2);
+  notify(true);
+  await page.answer(path, badGateway());
+  notify(true);
+  assert.equal(page.requests(path).length, 3);
+  page.button('Retry').click();
+  await page.answer(path, { ...directory('Third'), more: true, page: 2 });
+  page.input('new search');
+  notify(true);
+  assert.equal(page.requests(path).length, 4);
+  page.tick(250);
+  assert.equal(page.last(path).query.get('q'), 'new search');
+  await page.answer(path, directory('Filtered'));
+  assert.equal(observed, null);
+  notify(true);
+  assert.equal(page.requests(path).length, 5);
+});
+
 test('Enter dispatches the latest catalog search once on every list', () => {
   for (const [name, endpoint] of Object.entries({
     index: 'directory', home: 'search', network: 'network', launches: 'launches', asks: 'asks', radar: 'radar',

@@ -336,6 +336,47 @@ test('a changed KV base discards the concurrent D1 read, including earlier priva
   assert.ok(!JSON.stringify(next.entries[0]).includes('City 0'));
 });
 
+test('an avatar checks the owner, omissions and revocation together before reading the image', async t => {
+  const calls = [];
+  const sample = await workload({ count: 52, onRead: e => { if (e.statements) calls.push(e.statements); } });
+  t.after(sample.close);
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('photo', { headers: { 'Content-Type': 'image/png' } }));
+  const data = await (await sample.api('/api/directory')).json();
+  const avatar = data.entries.find(entry => entry.you).avatar;
+  assert.ok(avatar);
+  calls.length = 0;
+  assert.equal(await (await sample.request(avatar)).text(), 'photo');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 2);
+  assert.match(calls[0][0], /revoked_sessions/);
+  assert.match(calls[0][1], /member_avatars[\s\S]*catalog_omissions/);
+
+  sample.env.IMAGE_LIMITER = { limit: async () => ({ success: false }) };
+  assert.equal((await sample.request(avatar)).status, 429);
+  delete sample.env.IMAGE_LIMITER;
+  sample.sqlite.prepare('INSERT INTO revoked_sessions VALUES (?, ?)').run('t'.repeat(24), Date.now() + 60000);
+  assert.equal((await sample.request(avatar)).status, 401);
+  sample.sqlite.exec('DELETE FROM revoked_sessions');
+  const batch = sample.env.DB.batch;
+  sample.env.DB.batch = async statements => (await batch(statements)).slice(1);
+  assert.equal((await sample.request(avatar)).status, 401);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('KV fingerprints cover original UTF-8 bytes and malformed input never becomes a replacement name', async () => {
+  const text = JSON.stringify({ students: [{ id: '1', name: 'Zoë 👋' }] });
+  const bytes = new TextEncoder().encode(text);
+  let sha256 = await digest(bytes);
+  assert.equal(sha256, await digest(text));
+  const env = { DIRECTORY: { async getWithMetadata() {
+    return { metadata: { sha256 }, value: new Response(bytes).body };
+  } } };
+  assert.equal((await baseDirectory(null, env)).doc.students[0].name, 'Zoë 👋');
+  bytes[bytes.indexOf(0xc3)] = 0xff;
+  sha256 = await digest(bytes);
+  await assert.rejects(baseDirectory(null, env));
+});
+
 test('a changed KV digest must verify, outages never serve the previous roster and legacy values stay readable', async () => {
   const doc = { students: [{ id: 'test', name: 'First' }] };
   let sha256 = await digest(JSON.stringify(doc));

@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 import { previewRequestAllowed } from './preview-http.mjs';
 import { workload } from '../test-support/catalog-workload.mjs';
@@ -268,6 +268,36 @@ async function checkEarlyInput(browser) {
   }
 }
 
+// Simulate a release between opening the guest page and loading the module
+// that is only needed after admission. A fresh tab must never need the alias.
+async function checkGuestImport(browser, stale) {
+  const page = await browser.newPage({ viewport: { width, height: 844 } });
+  try {
+    const imports = [];
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/catalog-posts.')) imports.push(path);
+    });
+    await page.route('**/api/guest/me', route => route.fulfill({ json: { guest: { name: 'Guest', cosigners: [] } } }));
+    await page.route('**/api/guest/view', route => route.fulfill({ json: { people: [] } }));
+    if (stale) {
+      const old = '/catalog-posts.' + '0'.repeat(20) + '.js';
+      await page.route(/\/guest\.[a-f0-9]{20}\.js$/, route => {
+        const file = new URL(route.request().url()).pathname.slice(1);
+        const code = readFileSync(new URL(file, assets), 'utf8').replace(/\/catalog-posts\.[a-f0-9]{20}\.js/, old);
+        return route.fulfill({ body: code, contentType: 'text/javascript' });
+      });
+      await page.route('**' + old, route => route.fulfill({ status: 404 }));
+    }
+    await page.goto(origin + '/guest');
+    await page.locator('#view:not([hidden]) > *').first().waitFor({ timeout: 5000 });
+    assert.equal(imports.length, stale ? 3 : 1);
+    assert.equal(imports.includes('/catalog-posts.js'), stale);
+  } finally {
+    await page.close();
+  }
+}
+
 const browser = await chromium.launch({ executablePath, headless: true, args: [
   '--no-first-run', '--disable-background-networking', '--enable-precise-memory-info',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
@@ -358,7 +388,11 @@ try {
     }
     await context.close();
   }
-  if (check && !searchOnly) await checkEarlyInput(browser);
+  if (check && !searchOnly) {
+    await checkEarlyInput(browser);
+    await checkGuestImport(browser, false);
+    await checkGuestImport(browser, true);
+  }
 } finally {
   await browser.close();
   server.close();

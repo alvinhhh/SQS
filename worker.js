@@ -23,7 +23,7 @@ import { profileIndex } from './profile-identity.js';
 import { commentsFor } from './comments.js';
 import { validMemberId, withoutOmissions } from './omissions.js';
 import { guestImagePath, guestImageRequest, memberImagePath, memberImageRequest, pictureRef, servePicture } from './image-proxy.js';
-import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwner, avatarPath, saveAvatar } from './member-avatars.js';
+import { AVATAR_ROUTE, allAvatars, avatarAddress, avatarOwnerQuery, avatarPath, saveAvatar } from './member-avatars.js';
 import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
 import { organizerStats } from './organizer.js';
@@ -789,14 +789,16 @@ async function membersFor(doc, viewer, env, ids = null) {
 // with a live unrevoked session, and only a listed member's current picture.
 async function avatar(request, env, ctx, key, hash) {
   if (request.method !== 'GET') return new Response(null, { status: 405 });
-  const session = await readSession(request, env, true);
+  // Verify the signature before the read, then check the current avatar,
+  // omissions and revocation in one database snapshot.
+  const { session, rows } = await sessionRead(request, env, db => avatarOwnerQuery(db, key, hash));
   if (!session) return new Response(null, { status: 401 });
   if (!env.DB) return new Response(null, { status: 404 });
   const limiter = env.IMAGE_LIMITER;
   if (limiter && !(await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success) {
     return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
   }
-  const memberId = await avatarOwner(env.DB, key, hash).catch(() => null);
+  const memberId = rows?.[0]?.member_id;
   if (!memberId) return new Response(null, { status: 404 });
   const address = avatarAddress(memberId, hash, request.headers.get('Accept') || '');
   const options = { ctx, cacheControl: 'no-store', signal: AbortSignal.timeout(10000) };
@@ -1673,7 +1675,7 @@ async function profileWrite(request, env, action, id) {
 // moderation hides, and that the item still contains the picture on every request. Served no-store.
 async function image(request, env, ctx) {
   if (request.method !== 'GET') return new Response(null, { status: 405 });
-  const session = await readSession(request, env, true);
+  const session = await readSession(request, env);
   if (!session) return new Response(null, { status: 401 });
   const signed = await memberImageRequest(new URL(request.url).pathname, env.SESSION_SECRET);
   if (!signed || !env.DB) return new Response(null, { status: 404 });
@@ -2442,7 +2444,7 @@ async function sealSession(data, env) {
 const allowedRoleIds = (env) => String(env.DISCORD_ROLE_ID || '').split(',').map((id) => id.trim()).filter(Boolean);
 const roleRule = (env) => [...new Set(allowedRoleIds(env))].sort().join(',');
 
-async function readSession(request, env, checkRevocation = true) {
+async function signedSession(request, env) {
   const [payload, signature] = (readCookie(request, SESSION_COOKIE) || '').split('.');
   if (!payload || !signature) return null;
   try {
@@ -2456,15 +2458,28 @@ async function readSession(request, env, checkRevocation = true) {
     const data = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
     const sameRule = data.guild === env.DISCORD_GUILD_ID && (data.role || '') === roleRule(env);
     if (!sameRule || data.exp <= Date.now() || !/^[A-Za-z0-9_-]{20,64}$/.test(String(data.sid || ''))) return null;
-    if (checkRevocation && env.DB) {
-      const db = await database(env);
-      const revoked = await db.prepare('SELECT session_id FROM revoked_sessions WHERE session_id = ? AND expires > ?')
-        .bind(data.sid, Date.now()).all();
-      if (revoked?.success === false || !Array.isArray(revoked?.results) || revoked.results.length) return null;
-    }
     return data;
   } catch {
     return null;
+  }
+}
+
+async function readSession(request, env) {
+  return (await sessionRead(request, env)).session;
+}
+
+async function sessionRead(request, env, select) {
+  const session = await signedSession(request, env);
+  if (!session || !env.DB) return { session };
+  try {
+    const db = await database(env);
+    const query = db.prepare('SELECT session_id FROM revoked_sessions WHERE session_id = ? AND expires > ?')
+      .bind(session.sid, Date.now());
+    const [revoked, extra] = select ? await readBatch(db, [query, select(db)]) : [await query.all()];
+    if (revoked?.success === false || !Array.isArray(revoked?.results) || revoked.results.length) return { session: null };
+    return { session, rows: extra?.results };
+  } catch {
+    return { session: null };
   }
 }
 
@@ -2473,7 +2488,7 @@ async function logout(request, env, url) {
   if (request.headers.get('X-Catalog-Page') !== '1' || (fetchSite && fetchSite !== 'same-origin')) {
     return json({ error: 'page_only' }, 403);
   }
-  const session = await readSession(request, env, false);
+  const session = await signedSession(request, env);
   if (session) {
     if (!env.DB) return json({ error: 'not_available', message: 'Sign out is temporarily unavailable.' }, 503);
     try {
