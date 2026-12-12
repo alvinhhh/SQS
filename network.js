@@ -330,12 +330,13 @@ export async function pendingInboxCount(db, ownId, members) {
 }
 
 // All private intro requests and offers for the signed-in member.
-export async function requestsFor(db, ownId, members, byline) {
+export async function requestsFor(db, ownId, members, bylinesFor) {
   if (!db || !ownId) return { incoming: [], outgoing: [] };
   const { results } = await db.prepare(
     `SELECT * FROM intro_requests WHERE (requester_id = ? OR connector_id = ?) AND NOT EXISTS
        (SELECT 1 FROM catalog_omissions WHERE member_id IN (requester_id, connector_id)) ORDER BY (status = 'pending') DESC, id DESC LIMIT 100`
   ).bind(ownId, ownId).all();
+  const byline = await bylinesFor(results.map(row => row.requester_id === ownId ? row.connector_id : row.requester_id));
   const incoming = [];
   const outgoing = [];
   for (const row of results) {

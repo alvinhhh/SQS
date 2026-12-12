@@ -24,11 +24,14 @@ export async function saveAvatar(db, memberId, profileKey, hash) {
   }
 }
 
-// Map of member ID -> picture hash, for everyone who has one.
-export async function allAvatars(db) {
+// Map of member ID -> picture hash, for the requested members, or everyone if omitted.
+export async function allAvatars(db, memberIds = null) {
   const avatars = new Map();
-  if (!db) return avatars;
-  const { results } = await db.prepare('SELECT member_id, avatar FROM member_avatars').all();
+  if (!db || memberIds?.length === 0) return avatars;
+  const select = 'SELECT member_id, avatar FROM member_avatars';
+  const query = memberIds ? db.prepare(select + ' WHERE member_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(memberIds))
+    : db.prepare(select);
+  const { results } = await query.all();
   for (const row of results || []) if (AVATAR_HASH.test(String(row.avatar))) avatars.set(row.member_id, row.avatar);
   return avatars;
 }

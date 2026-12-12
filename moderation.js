@@ -1,3 +1,4 @@
+import { readBatch } from './d1-reads.js';
 // Reports from members, and what moderators do about them.
 //
 // Any signed-in member can report a post they can see. A report holds the kind of post, which one,
@@ -114,7 +115,11 @@ const snippet = (text) => {
 // For moderators: open reports grouped by post, the posts hidden now, and the latest actions.
 // `describe(target)` returns { author, url } for a post's owner, from the server's own records.
 export async function moderationQueue(db, describe) {
-  const { results: open } = await db.prepare(`SELECT kind, target_id, reason, note, created FROM reports WHERE status = 'open' ORDER BY created`).all();
+  const [{ results: open }, { results: hides }, { results: log }] = await readBatch(db, [
+    db.prepare("SELECT kind, target_id, reason, note, created FROM reports WHERE status = 'open' ORDER BY created"),
+    db.prepare('SELECT kind, target_id, reason, created FROM moderation_hides ORDER BY created DESC LIMIT 100'),
+    db.prepare('SELECT id, actor_id, action, kind, target_id, note, created FROM moderation_log ORDER BY id DESC LIMIT 50'),
+  ]);
   const groups = new Map();
   for (const row of open) {
     const key = row.kind + ':' + row.target_id;
@@ -125,17 +130,19 @@ export async function moderationQueue(db, describe) {
     if (row.note && group.notes.length < 5) group.notes.push(row.note);
     group.last = row.created;
   }
-  const { results: hides } = await db.prepare('SELECT kind, target_id, reason, created FROM moderation_hides ORDER BY created DESC LIMIT 100').all();
   const hidden = new Set(hides.map((row) => row.kind + ':' + row.target_id));
 
   const targets = new Map();
   const wanted = [...groups.values(), ...hides.map(row => ({ kind: row.kind, id: row.target_id }))];
-  for (const kind of REPORT_KINDS) {
+  const kinds = REPORT_KINDS.filter(kind => wanted.some(item => item.kind === kind));
+  const details = kinds.length ? await readBatch(db, kinds.map(kind => {
     const ids = wanted.filter(item => item.kind === kind).map(item => kind === 'page' ? item.id : Number(item.id));
-    if (!ids.length) continue;
-    const { results } = await db.prepare(targetQuery(kind) + ' AND t.id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).all();
+    return db.prepare(targetQuery(kind) + ' AND t.id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids));
+  })) : [];
+  details.forEach(({ results }, i) => {
+    const kind = kinds[i];
     for (const row of results) targets.set(kind + ':' + row.id, { ...row, kind, id: String(row.id) });
-  }
+  });
   const excerpt = target => target.privateExcerpt ? { text: '', privateExcerpt: true } : { text: snippet(target.text) };
   const reports = [];
   for (const group of [...groups.values()].sort((a, b) => b.count - a.count || b.last - a.last)) {
@@ -148,7 +155,6 @@ export async function moderationQueue(db, describe) {
     hiddenPosts.push({ kind: row.kind, id: row.target_id, note: row.reason, created: row.created,
       ...(target ? { ...excerpt(target), ...describe(target) } : { gone: true }) });
   }
-  const { results: log } = await db.prepare('SELECT id, actor_id, action, kind, target_id, note, created FROM moderation_log ORDER BY id DESC LIMIT 50').all();
   return { reports, hidden: hiddenPosts, log };
 }
 

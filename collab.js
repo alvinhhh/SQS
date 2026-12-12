@@ -77,27 +77,17 @@ async function coauthorRows(db, launchId) {
 export async function coauthorsOf(db, launchIds) {
   const ids = [...new Set(launchIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
   const found = new Map();
-  for (let start = 0; start < ids.length; start += 50) {
-    const chunk = ids.slice(start, start + 50);
-    const marks = chunk.map(() => '?').join(',');
-    const { results } = await db.prepare(`SELECT launch_id, member_id, status FROM launch_coauthors
-      WHERE launch_id IN (${marks}) AND NOT EXISTS
-        (SELECT 1 FROM catalog_omissions o WHERE o.member_id = launch_coauthors.member_id)
-      ORDER BY created`).bind(...chunk).all();
-    for (const row of results) {
-      const id = Number(row.launch_id);
-      if (!found.has(id)) found.set(id, []);
-      found.get(id).push({ memberId: row.member_id, status: row.status });
-    }
+  if (!ids.length) return found;
+  const { results } = await db.prepare(`SELECT launch_id, member_id, status FROM launch_coauthors
+    WHERE launch_id IN (SELECT value FROM json_each(?)) AND NOT EXISTS
+      (SELECT 1 FROM catalog_omissions o WHERE o.member_id = launch_coauthors.member_id)
+    ORDER BY created`).bind(JSON.stringify(ids)).all();
+  for (const row of results) {
+    const id = Number(row.launch_id);
+    if (!found.has(id)) found.set(id, []);
+    found.get(id).push({ memberId: row.member_id, status: row.status });
   }
   return found;
-}
-
-// The launches a member co-wrote and accepted, newest first.
-export async function coauthoredIds(db, memberId) {
-  const { results } = await db.prepare("SELECT launch_id FROM launch_coauthors WHERE member_id = ? AND status = 'accepted' ORDER BY launch_id DESC LIMIT 50")
-    .bind(memberId).all();
-  return results.map((row) => Number(row.launch_id));
 }
 
 // ---------- vouches ----------

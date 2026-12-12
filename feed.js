@@ -6,6 +6,7 @@
 //
 // Saved posts and follow relationships are private to the member.
 
+import { readBatch } from './d1-reads.js';
 import { commentCount } from './comments.js';
 import { notHidden } from './moderation.js';
 import { parseCatalogDay } from './sunday-log.js';
@@ -100,16 +101,15 @@ async function bookmarksOf(db, memberId) {
 // (to followed members, or to saved posts) and `limit` caps how many of each are read.
 async function posts(db, reader, { extra = () => ({ sql: '', values: [] }), limit = FEED_DEPTH, savedOnly = false, now = Date.now() } = {}) {
   // `before`: values for any ? that comes ahead of the reader's in the query.
-  const run = async (sql, alias, kind, before = []) => {
+  const run = (sql, alias, kind, before = []) => {
     const more = extra(alias, kind);
     const key = kind === 'update' ? 'seq' : 'id';
     const join = savedOnly ? `JOIN bookmarks b ON b.member_id = ? AND b.kind = ? AND b.target_id = CAST(${alias}.${key} AS TEXT)` : '';
     const statement = sql.replace('/*bookmarks*/', join).replace('/*more*/', more.sql);
-    const { results } = await db.prepare(statement + ` LIMIT ${Number(limit) | 0}`)
-      .bind(...(savedOnly ? [reader, kind] : []), ...before, reader, ...more.values).all();
-    return results;
+    return db.prepare(statement + ` LIMIT ${Number(limit) | 0}`)
+      .bind(...(savedOnly ? [reader, kind] : []), ...before, reader, ...more.values);
   };
-  const [launches, launchUpdates, progress, asks] = await Promise.all([
+  const [{ results: launches }, { results: launchUpdates }, { results: progress }, { results: asks }] = await readBatch(db, [
     run(`SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline AS text,
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes, ${commentCount('launch', 'l.id')} AS comments
       FROM member_launches l /*bookmarks*/ WHERE ${shown('l', 'launch')} /*more*/ ORDER BY l.id DESC`, 'l', 'launch'),
@@ -150,23 +150,21 @@ export async function homeFeed(db, readerId, members, { scope = 'all', next = nu
   if (!Number.isSafeInteger(skip) || skip < 0 || skip > 4 * FEED_DEPTH) return { status: 400, message: 'That page of the feed could not be found.' };
   if (!['all', 'following', 'saved'].includes(scope)) return { status: 400, message: 'That feed could not be found.' };
   const reader = readerId || '';
-  const saved = await bookmarksOf(db, readerId);
-  let rows;
-  if (scope === 'saved') {
-    if (!readerId) return { status: 200, items: [], next: null };
-    rows = await posts(db, reader, { now, limit: MAX_BOOKMARKS, savedOnly: true });
-    // Saved posts come in the order they were saved, latest first.
-    rows.sort((a, b) => (saved.get(b.type + ':' + b.id) || 0) - (saved.get(a.type + ':' + a.id) || 0));
-  } else {
-    if (scope === 'following' && !readerId) return { status: 200, items: [], next: null };
-    rows = await posts(db, reader, {
+  if (!readerId && scope !== 'all') return { status: 200, items: [], next: null };
+  const [saved, rows] = await Promise.all([
+    bookmarksOf(db, readerId),
+    posts(db, reader, {
       now,
+      ...(scope === 'saved' ? { limit: MAX_BOOKMARKS, savedOnly: true } : {}),
       extra: scope === 'following'
         ? (alias) => ({ sql: ` AND ${alias}.member_id IN (SELECT followee_id FROM follows WHERE follower_id = ?)`, values: [readerId] })
         : undefined,
-    });
-    rows.sort(newestFirst);
-  }
+    }),
+  ]);
+  if (scope === 'saved') {
+    // Saved posts come in the order they were saved, latest first.
+    rows.sort((a, b) => (saved.get(b.type + ':' + b.id) || 0) - (saved.get(a.type + ':' + a.id) || 0));
+  } else rows.sort(newestFirst);
   const listed = rows.filter((row) => members.has(row.memberId));
   const page = listed.slice(skip, skip + FEED_PAGE).map((row) => line(row, saved));
   return { status: 200, items: page, next: skip + FEED_PAGE < listed.length ? skip + FEED_PAGE : null };
@@ -193,8 +191,8 @@ export async function searchAll(db, readerId, members, query, now = Date.now()) 
   const needle = words.toLowerCase();
   const has = (...columns) => '(' + columns.map((column) => `instr(lower(${column}), ?) > 0`).join(' OR ') + ')';
   const run = async (sql, count, ...before) => (await db.prepare(sql + ` LIMIT ${SEARCH_EACH * 2}`).bind(...before, reader, ...Array(count).fill(needle)).all()).results;
-  const saved = await bookmarksOf(db, readerId);
-  const [launches, asks, updates, projects] = await Promise.all([
+  const [saved, launches, asks, updates, projects] = await Promise.all([
+    bookmarksOf(db, readerId),
     run(`SELECT 'launch' AS type, l.id, l.member_id AS memberId, l.day, l.title, l.tagline AS text, ${commentCount('launch', 'l.id')} AS comments,
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes
       FROM member_launches l WHERE ${shown('l', 'launch')} AND ${has('l.title', 'l.tagline', 'l.body')} ORDER BY l.id DESC`, 3),

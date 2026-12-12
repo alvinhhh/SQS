@@ -1,3 +1,4 @@
+import { readBatch } from './d1-reads.js';
 // Sunday Ship Log: auto-compiles each Monday-to-Sunday week's existing launches,
 // launch updates, and progress updates into a weekly Sidequest Sundays issue.
 // Read-only over existing D1 tables; zero new storage tables.
@@ -102,20 +103,20 @@ function emptyIssue(meta, totalIssues = 0) {
 }
 
 // Compiles the weekly Sunday Ship Log issue and archive index from existing tables.
-export async function sundayIssue(db, ownId, members, byline, { week = '', now = Date.now(), profileUrl = () => null } = {}) {
+export async function sundayIssue(db, ownId, members, byline, { week = '', now = Date.now(), profileUrl = () => null, prepareBylines } = {}) {
   const who = ownId || '';
 
-  const archive = await Promise.all([
+  const archive = await readBatch(db, [
     db.prepare(`SELECT l.member_id AS memberId, l.day, COUNT(*) AS n FROM member_launches l
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')}
-       GROUP BY l.member_id, l.day`).bind(who).all(),
+       GROUP BY l.member_id, l.day`).bind(who),
     db.prepare(`SELECT u.member_id AS memberId, u.day, COUNT(*) AS n FROM launch_updates u
        JOIN member_launches l ON l.id = u.launch_id AND l.member_id = u.member_id
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')} AND ${notHidden('launch-update', 'u.id')}
-       GROUP BY u.member_id, u.day`).bind(who).all(),
+       GROUP BY u.member_id, u.day`).bind(who),
     db.prepare(`SELECT u.member_id AS memberId, u.day, COUNT(*) AS n FROM profile_updates u
        WHERE u.deleted = 0 AND ${SHOWN_UPDATE} AND ${notHidden('update', 'u.seq')}
-       GROUP BY u.member_id, u.day`).bind(who).all(),
+       GROUP BY u.member_id, u.day`).bind(who),
   ]);
   const buckets = new Map();
   const bucketFor = (dayText) => {
@@ -146,7 +147,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
   const selected = requested ? sundayWeekOf(requested).week : [...buckets.keys()].sort().at(-1);
   const days = JSON.stringify([...(buckets.get(selected)?.days || [])]);
 
-  const [launchesRes, launchUpdatesRes, progressUpdatesRes] = await Promise.all([
+  const [launchesRes, launchUpdatesRes, progressUpdatesRes] = await readBatch(db, [
     db.prepare(
       `SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline, l.project_id AS projectId, p.title AS project,
         ${commentCount('launch', 'l.id')} AS commentCount,
@@ -160,7 +161,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')}
        AND l.day IN (SELECT value FROM json_each(?))
        ORDER BY l.id DESC`
-    ).bind(now, who, who, days).all(),
+    ).bind(now, who, who, days),
     db.prepare(
       `SELECT u.id, u.launch_id AS launchId, l.title AS launchTitle, u.member_id AS memberId, u.day, u.body,
         ${commentCount('launch-update', 'u.id')} AS commentCount
@@ -169,7 +170,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')} AND ${notHidden('launch-update', 'u.id')}
        AND u.day IN (SELECT value FROM json_each(?))
        ORDER BY u.id DESC`
-    ).bind(who, days).all(),
+    ).bind(who, days),
     db.prepare(
       `SELECT u.seq AS id, u.member_id AS memberId, u.day, u.body,
         ${commentCount('update', 'u.seq')} AS commentCount
@@ -177,7 +178,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
        WHERE u.deleted = 0 AND ${SHOWN_UPDATE} AND ${notHidden('update', 'u.seq')}
        AND u.day IN (SELECT value FROM json_each(?))
        ORDER BY u.seq DESC`
-    ).bind(who, days).all(),
+    ).bind(who, days),
   ]);
 
   for (const row of launchesRes.results || []) {
@@ -270,6 +271,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
   const prevWeek = index > 0 ? ordered[index - 1].meta.week : null;
   const nextWeek = index < ordered.length - 1 ? ordered[index + 1].meta.week : null;
 
+  if (prepareBylines) await prepareBylines(bucket.memberIds);
   const stripAndByline = ({ memberId, ...item }) => ({
     ...item,
     ...byline(memberId),

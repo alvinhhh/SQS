@@ -88,7 +88,7 @@ const SELECT_ASK = `SELECT a.id, a.member_id, a.day, a.created, a.expires, a.kin
 // All visible asks and offers for members currently in the directory.
 // `onlyMembers` keeps it to posts by those members in the query itself (guests: only members who
 // share their asks), and `openOnly` to posts still open.
-export async function asksFeed(db, ownId, members, byline, { kind = '', q = '', state = 'open', mine = false, now = Date.now(), onlyMembers = null, openOnly = false } = {}) {
+export async function asksFeed(db, ownId, members, byline, { kind = '', q = '', state = 'open', mine = false, now = Date.now(), onlyMembers = null, openOnly = false, prepareBylines } = {}) {
   const where = [SHOWN];
   const values = [ownId || ''];
   if (onlyMembers) { where.push('a.member_id IN (SELECT value FROM json_each(?))'); values.push(JSON.stringify([...onlyMembers])); }
@@ -117,6 +117,7 @@ export async function asksFeed(db, ownId, members, byline, { kind = '', q = '', 
 
   for (const item of searched) counts[item.kind]++;
   const filtered = searched.filter(item => !wantKind || item.kind === wantKind);
+  if (prepareBylines) await prepareBylines(filtered.map(item => item.memberId));
   const asks = filtered.map(({ memberId, revision, ...item }) => ({
     ...item,
     ...byline(memberId),

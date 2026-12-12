@@ -6,11 +6,12 @@
 
 import { HIDEABLE, ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
 
+import { readBatch } from './d1-reads.js';
 import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
-import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, launchesByIds, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
+import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, launchUpdates, profileLaunches, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
 import { ASK_KINDS, asksFeed, changeAsk, createAsk } from './asks.js';
 import { MAX_CITY, changeTrip, createTrip, normalizeCityKey, pacificIsoDay, radarFeed, saveStatus, statusAndTripsFor, statusesFor } from './radar.js';
 import { pacificTodayDate, sundayIssue, sundayWeekOf } from './sunday-log.js';
@@ -23,7 +24,7 @@ import { canOrganize, isModerator, rolesFor } from './roles.js';
 import { REASONS, REPORT_KINDS, fileReport, moderate, moderationQueue, openReportCount } from './moderation.js';
 import { organizerStats } from './organizer.js';
 import { followingIds, followerIds, homeFeed, isFollowing, searchAll, setBookmark, setFollow } from './feed.js';
-import { answerCoauthor, coauthoredIds, coauthorsOf, deleteVouch, dismissVouch, saveVouch, setCoauthor, vouchesFor } from './collab.js';
+import { answerCoauthor, coauthorsOf, deleteVouch, dismissVouch, saveVouch, setCoauthor, vouchesFor } from './collab.js';
 import { notHidden } from './moderation.js';
 import { MAX_README, renderReadme, withProxiedImages } from './readme.js';
 import { GUEST_KINDS, LINK_DAYS, MAX_COSIGNS, SHARE_KINDS, activeGuest, admitted, admittedGuestIds, approveGuest, cosignGuest,
@@ -361,16 +362,18 @@ async function allow(request, env, limiter, what) {
 }
 
 // Reading the stored directory into memory is most of the work in a request, so the parsed copy
-// is kept between requests for as long as the stored text is unchanged. The fingerprint is taken
-// from the text on every request, so an update or a removal is picked up at once.
-let parsed = { version: null, doc: null };
+// is kept only while the stored text is identical. An edit or removal takes effect on the next read.
+let parsedText, parsed;
 
 async function baseDirectory(request, env) {
   let text = await env.DIRECTORY.get('directory');
   // Nothing synced yet: fall back to the fictional demo entries.
   if (!text) text = await (await env.ASSETS.fetch(new URL('/demo.json', request.url))).text();
-  const version = versionOf(text);
-  if (parsed.version !== version) parsed = { version, doc: JSON.parse(text) };
+  // The short version sent to browsers is not a collision-proof cache key.
+  if (text !== parsedText) {
+    parsed = { version: versionOf(text), doc: JSON.parse(text) };
+    parsedText = text;
+  }
   return parsed;
 }
 
@@ -379,7 +382,7 @@ async function ownerDirectory(request, env, viewer) {
   const base = await storedDirectory(request, env);
   const { doc } = base;
   if (doc.demo || ownEntryId(doc, viewer) || !env.DB || [viewer.id, viewer.username].some(id => doc.optOut?.includes(id))) return base;
-  const db = await database(env);
+  const db = env.DB;
   const retained = await db.prepare(`WITH self(id) AS (SELECT ?)
     SELECT 1 AS retained FROM self WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = self.id)
     AND (EXISTS (SELECT 1 FROM additions WHERE member_id = self.id)
@@ -404,24 +407,27 @@ async function ownerDirectory(request, env, viewer) {
       OR EXISTS (SELECT 1 FROM starter_hidden WHERE member_id = self.id))`).bind(viewer.id).first();
   if (!retained) return base;
   const self = { id: viewer.id, name: viewer.username, discord: viewer.username, subjects: [] };
-  return { ...base, doc: { ...doc, students: [...doc.students, self] } };
+  return { ...base, canonicalDoc: doc, doc: { ...doc, students: [...doc.students, self] } };
 }
 
 async function storedDirectory(request, env) {
   const base = await baseDirectory(request, env);
   if (base.doc.demo) return base;
   const db = await database(env);
-  const { results } = await db.prepare(`SELECT m.*, a.hide AS removed FROM catalog_messages AS m
-    LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`).all();
-  const omissions = await db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id').all();
-  // Tags members chose themselves replace the ones worked out for them, wherever an entry is shown.
-  const chosen = await db.prepare('SELECT member_id, subjects FROM member_subjects ORDER BY member_id').all();
+  // Read every override on every request. Only the merged document can be reused.
+  const [{ results }, omissions, chosen] = await readBatch(db, [
+    db.prepare(`SELECT m.*, a.hide AS removed FROM catalog_messages AS m
+      LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`),
+    db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id'),
+    db.prepare('SELECT member_id, subjects, revision FROM member_subjects ORDER BY member_id'),
+  ]);
   if (!results.length && !omissions.results.length && !chosen.results.length) { selectedDirectory = undefined; return base; }
   const ids = omissions.results.map(row => row.member_id);
   const records = JSON.stringify([results, ids, chosen.results]);
   if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
   const doc = withChosenSubjects(includeMessages(withoutOmissions(base.doc, ids), results), chosenSubjects(chosen.results));
-  const value = { version: base.version + '-' + versionOf(records), doc };
+  const subjectRevisions = new Map(chosen.results.map(row => [row.member_id, Number(row.revision)]));
+  const value = { version: base.version + '-' + versionOf(records), doc, subjectRevisions };
   selectedDirectory = { base, records, value };
   return value;
 }
@@ -451,8 +457,7 @@ async function additionsFor(env, memberIds) {
   const found = new Map();
   if (!env.DB || !memberIds.length) return found;
   try {
-    const db = await database(env);
-    const { results } = await db.prepare(`SELECT member_id, links, contact, revision, hide FROM additions WHERE member_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(memberIds)).all();
+    const { results } = await env.DB.prepare(`SELECT member_id, links, contact, revision, hide FROM additions WHERE member_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(memberIds)).all();
     for (const row of results || []) {
       try {
         found.set(row.member_id, { links: JSON.parse(row.links), contact: JSON.parse(row.contact), revision: Number(row.revision) || 1, hide: cleanHide(JSON.parse(row.hide || '[]')) || [] });
@@ -469,12 +474,13 @@ async function additionsFor(env, memberIds) {
 // Who has removed their age, school year or location: a Map of Discord id -> kinds removed.
 // Unlike additions, this fails closed. If it cannot be read the answer is null, and the view then
 // hides all of those for everyone rather than show one that somebody turned off.
-async function hiddenChoices(env) {
+async function hiddenChoices(env, memberId = null) {
   const found = new Map();
   if (!env.DB) return found;
   try {
-    const db = await database(env);
-    const { results } = await db.prepare("SELECT member_id, hide FROM additions WHERE hide != '[]'").all();
+    const select = "SELECT member_id, hide FROM additions WHERE hide != '[]' OR hide IS NULL";
+    const query = memberId ? env.DB.prepare("SELECT member_id, hide FROM additions WHERE member_id = ?").bind(memberId) : env.DB.prepare(select);
+    const { results } = await query.all();
     for (const row of results || []) {
       let kinds = null;
       try { kinds = cleanHide(JSON.parse(row.hide)); } catch { /* unreadable: treated as hiding everything */ }
@@ -505,72 +511,49 @@ async function directory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
 
-  const { version, doc } = await storedDirectory(request, env);
+  const [{ version, doc, subjectRevisions }, choices] = await Promise.all([storedDirectory(request, env), hiddenChoices(env)]);
+  const roles = rolesFor(env);
   const list = listView(doc, viewer, {
     q: asked.get('q'),
     subject: asked.get('s'),
     sort: asked.get('sort'),
     page: asked.get('page'),
-  }, await hiddenChoices(env), rolesFor(env));
-  // Everyone on this page: the list's entries, then the Academy team shown above the first page.
+  }, choices, roles);
   const ids = [...list.memberIds, ...list.teamIds];
-  const additions = await additionsFor(env, ids);
-  // A member can add to their entry only if they have one of their own and there is somewhere to keep it.
+  const db = env.DB;
   const ownId = ownEntryId(doc, viewer);
-  const canEdit = Boolean(env.DB && ownId);
-  const page = list.build(additions, await avatarPaths(doc, env));
-  const people = [...page.entries, ...page.team];
-  const identities = await profileIndex(doc);
-  const shared = await sharedProfileUrls(env.DB, identities, ids);
-  people.forEach((person, index) => {
-    const url = shared.get(ids[index]);
-    if (url) person.catalogProfileUrl = url;
-  });
-  const dates = await updateDates(env.DB, ids, ownId).catch(() => {
-    console.error('Could not load progress update dates.');
-    return null;
-  });
-  people.forEach((person, i) => {
-    if (!dates) { person.more = true; return; }
-    const days = dates.get(ids[i]);
-    if (days?.length) person.updateDates = days;
-  });
-  if (env.DB && !doc.demo) {
-    const counts = await contactCountsFor(await database(env), ids, ownId).catch(() => new Map());
-    const statuses = await statusesFor(await database(env), ids, ownId).catch(() => new Map());
-    people.forEach((person, i) => {
-      const count = counts.get(ids[i]);
-      if (count > 0) person.networkContactCount = count;
-      const live = statuses.get(ids[i]);
-      if (live) person.now = live;
-    });
-  }
-  const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
-  // A member can choose their own subject tags, from the catalog's list. The revision says
-  // whether they have chosen before (0: the tags are still the ones worked out for them).
-  let subjectChoices = null;
-  if (canEdit && !doc.demo) {
-    const followRows = await (await database(env)).prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
-      AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all().catch(() => null);
-    if (followRows) {
-      const following = new Set(followRows.results.map(row => row.followee_id));
-      people.forEach((person, i) => {
-        if (person.you || ids[i] === ownId || !person.catalogProfileUrl) return;
-        person.profileKey = identities.byMember.get(ids[i]);
-        person.following = following.has(ids[i]);
-      });
-    }
-    subjectChoices = subjectNames;
-    const own = page.entries.find((person) => person.you);
-    if (own) {
-      const row = await (await database(env)).prepare('SELECT revision FROM member_subjects WHERE member_id = ?').bind(ownId).first();
-      own.subjectRevision = row ? Number(row.revision) : 0;
-    }
-  }
-  // Staff and moderators get a link to the organizer view; moderators also see how many posts wait.
-  const roles = rolesFor(env);
+  const canEdit = Boolean(db && ownId);
   const organizing = canOrganize(viewer.id, roles);
-  const openReports = organizing && isModerator(viewer.id, roles) && env.DB ? await openReportCount(await database(env)).catch(() => 0) : 0;
+  const identities = await profileIndex(doc);
+  const [additions, avatars, shared, dates, counts, statuses, followRows, openReports] = await Promise.all([
+    additionsFor(env, ids),
+    avatarPaths(doc, env.DB, ids, identities),
+    sharedProfileUrls(db, identities, ids),
+    updateDates(db, ids, ownId).catch(() => { console.error('Could not load progress update dates.'); return null; }),
+    db && !doc.demo ? contactCountsFor(db, ids, ownId).catch(() => new Map()) : new Map(),
+    db && !doc.demo ? statusesFor(db, ids, ownId).catch(() => new Map()) : new Map(),
+    canEdit && !doc.demo && ids.length ? db.prepare(`SELECT followee_id FROM follows WHERE follower_id = ?
+      AND followee_id IN (SELECT value FROM json_each(?))`).bind(ownId, JSON.stringify(ids)).all().catch(() => null) : null,
+    organizing && isModerator(viewer.id, roles) && db ? openReportCount(db).catch(() => 0) : 0,
+  ]);
+  const following = followRows && new Set(followRows.results.map(row => row.followee_id));
+  const page = list.build(additions, avatars);
+  [...page.entries, ...page.team].forEach((person, i) => {
+    const id = ids[i];
+    const url = shared.get(id);
+    if (url) person.catalogProfileUrl = url;
+    if (!dates) person.more = true;
+    else if (dates.get(id)?.length) person.updateDates = dates.get(id);
+    if (counts.get(id) > 0) person.networkContactCount = counts.get(id);
+    if (statuses.has(id)) person.now = statuses.get(id);
+    if (following && !person.you && id !== ownId && url) {
+      person.profileKey = identities.byMember.get(id);
+      person.following = following.has(id);
+    }
+    if (canEdit && !doc.demo && person.you) person.subjectRevision = subjectRevisions?.get(id) || 0;
+  });
+  const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
+  const subjectChoices = canEdit && !doc.demo ? subjectNames : null;
   return json({ version, canEdit, editProfileUrl, subjectChoices, ...(organizing ? { organizer: true, openReports } : {}), ...page });
 }
 
@@ -587,56 +570,71 @@ async function profile(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
   if (refusal) return refusal;
   const unavailable = () => json({ message: 'This profile is unavailable.' }, 404);
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const memberId = await resolveProfile(doc, asked.get('key'));
-  if (!memberId) return unavailable();
-  const additions = await additionsFor(env, [memberId]);
-  const person = memberProfile(doc, viewer, memberId, await hiddenChoices(env), additions.get(memberId), rolesFor(env), await avatarPaths(doc, env));
+  const context = await readerContext(request, env, viewer);
+  const { doc, db, members, identities, ownId } = context;
+  const memberId = identities.byKey.get(asked.get('key'));
+  if (!memberId || !members.has(memberId)) return unavailable();
+  const [additions, choices, omitted, page, hidden] = await Promise.all([
+    additionsFor(env, [memberId]),
+    hiddenChoices(env, memberId),
+    db && db.prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first(),
+    db && pageFor(db, memberId),
+    db && db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first(),
+  ]);
+  if (omitted) return unavailable();
+  const person = memberProfile(doc, viewer, memberId, choices, additions.get(memberId), rolesFor(env));
   if (!person) return unavailable();
-  if (!env.DB) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [], status: null, trips: [] });
-  const db = await database(env);
-  if (await db.prepare('SELECT member_id FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) return unavailable();
+  if (!db) return json({ person, canEdit: false, page: { tree: [], layout: [...SECTIONS] }, projects: [], launches: [], updates: [], status: null, trips: [] });
 
   const own = Boolean(person.you);
-  const page = await pageFor(db, memberId);
   const shown = own || page.visibility !== 'private';
-  // A README a moderator hid is shown to its author only, with a note saying so.
-  const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
-  const ownerKey = (await profileIndex(doc)).byMember.get(memberId);
-  const tree = shown && (own || !pageHidden) && ownerKey ? await proxied(page.tree, env, { owner: ownerKey, kind: 'page' }) : [];
-  const counts = shown ? await contactCountsFor(db, [memberId], own ? memberId : null).catch(() => new Map()) : new Map();
-  const live = shown ? await statusAndTripsFor(db, memberId, own) : { status: null, trips: [] };
+  const ownerKey = identities.byMember.get(memberId);
+  // Do not fetch private sections for other readers. Only the author sees a hidden README.
+  const [tree, counts, live, projects, { launches: lines, contributors }, rows, updates, following] = await Promise.all([
+    shown && (own || !hidden) && ownerKey ? proxied(page.tree, env, { owner: ownerKey, kind: 'page' }) : [],
+    shown ? contactCountsFor(db, [memberId], own ? memberId : null).catch(() => new Map()) : new Map(),
+    shown ? statusAndTripsFor(db, memberId, own) : { status: null, trips: [] },
+    shown ? projectsFor(db, memberId) : [],
+    shown ? profileLaunches(db, memberId, ownId) : { launches: [], contributors: new Map() },
+    shown ? vouchesFor(db, memberId, ownId) : [],
+    shown ? updatesFor(db, memberId, own) : [],
+    shown ? followState(context, memberId, own) : {},
+  ]);
+  const authored = lines.filter(row => row.memberId === memberId).map(({ memberId, ...line }) => line);
+  const others = lines.filter(row => row.memberId !== memberId && members.has(row.memberId))
+    .map(({ memberId: author, revision, voted, ...line }) => ({ ...line, coauthored: true, author: members.get(author).name }));
+  const launches = [...authored, ...others];
+  const writers = rows.filter(row => members.has(row.memberId));
+  const ids = new Set([memberId, ...writers.map(row => row.memberId), ...coauthorIds(contributors)]);
+  const { byline, shared, avatars } = await presentationFor(context, ids);
+  if (avatars.has(memberId)) person.avatar = avatars.get(memberId);
+  const vouches = writers.map(({ memberId: writer, ...row }) => ({ ...row, ...byline(writer), ...(writer === ownId ? { you: true } : {}) }));
   return json({
     person,
     canEdit: own && !doc.demo,
-    // The markdown itself and the page's settings go only to the member whose page it is.
-    page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision, ...(pageHidden ? { hidden: true } : {}) } : { tree, layout: page.layout },
-    projects: shown ? await projectsFor(db, memberId) : [],
-    // Their own launches, then the ones they co-wrote (with whose they are).
-    launches: shown ? await pageLaunches(db, doc, viewer, env, memberId) : [],
-    ...(shown ? await pageVouches(db, doc, viewer, env, memberId, own) : { vouches: [] }),
-    // Oldest first, as the entry in the directory shows them.
-    updates: await updatesFor(db, memberId, own),
+    page: own ? { tree, layout: page.layout, readme: page.readme, visibility: page.visibility, revision: page.revision, ...(hidden ? { hidden: true } : {}) } : { tree, layout: page.layout },
+    projects,
+    launches: withCoauthors(launches, contributors, context, shared),
+    vouches,
+    ...(shown ? { canVouch: Boolean(ownId && !own), ...(own ? { canDismiss: true } : {}) } : {}),
+    updates,
     ...(shown ? { networkContactCount: counts.get(memberId) || 0 } : {}),
     status: live.status,
     trips: live.trips,
-    // Following: whether the reader follows this member; on their own page, how many follow them.
-    ...(shown ? await followState(db, doc, viewer, env, memberId, own) : {}),
+    ...following,
   });
 }
 
-async function followState(db, doc, viewer, env, memberId, own) {
-  const readerId = doc.demo ? null : ownEntryId(doc, viewer);
-  if (!readerId) return {};
+async function followState({ db, ownId, members }, memberId, own) {
+  if (!ownId) return {};
   if (own) {
-    const members = listedMembers(doc, viewer, rolesFor(env));
     const [followers, following] = await Promise.all([followerIds(db, memberId), followingIds(db, memberId)]);
     return {
       followers: followers.filter((id) => members.has(id)).length,
       followingCount: [...following].filter((id) => members.has(id)).length,
     };
   }
-  return { following: await isFollowing(db, readerId, memberId) };
+  return { following: await isFollowing(db, ownId, memberId) };
 }
 
 async function readComments(request, env) {
@@ -644,7 +642,7 @@ async function readComments(request, env) {
   if (refusal) return refusal;
   if (!env.DB) return json({ message: 'This discussion is unavailable.' }, 404);
   const { doc } = await ownerDirectory(request, env, viewer);
-  const { status, ...result } = await commentsFor(await database(env), await membersFor(doc, viewer, env),
+  const { status, ...result } = await commentsFor(env.DB, await membersFor(doc, viewer, env),
     doc.demo ? null : ownEntryId(doc, viewer), viewer.username, 'GET', Object.fromEntries(asked));
   return json(result, status);
 }
@@ -652,13 +650,11 @@ async function readComments(request, env) {
 // ---------- who someone is: role flairs and Discord profile pictures ----------
 
 // Map of member ID -> the page's address for their profile picture, for listed members who have one.
-async function avatarPaths(doc, env) {
+async function avatarPaths(doc, db, ids = null, identities = null) {
   const paths = new Map();
-  if (!env.DB || doc.demo) return paths;
-  const [hashes, identities] = await Promise.all([
-    database(env).then(allAvatars).catch(() => new Map()),
-    profileIndex(doc),
-  ]);
+  if (!db || doc.demo || ids?.length === 0) return paths;
+  const hashes = await allAvatars(db, ids).catch(() => new Map());
+  identities ||= await profileIndex(doc);
   for (const [id, hash] of hashes) {
     const key = identities.byMember.get(id);
     if (key) paths.set(id, avatarPath(key, hash));
@@ -667,8 +663,8 @@ async function avatarPaths(doc, env) {
 }
 
 // Byline fields for everyone listed, with their flair and picture.
-async function membersFor(doc, viewer, env) {
-  return listedMembers(doc, viewer, rolesFor(env), await avatarPaths(doc, env));
+async function membersFor(doc, viewer, env, ids = null) {
+  return listedMembers(doc, viewer, rolesFor(env), await avatarPaths(doc, env.DB, ids));
 }
 
 // A member's Discord profile picture, fetched through the image proxy. Only for signed-in members
@@ -682,7 +678,7 @@ async function avatar(request, env, ctx, key, hash) {
   if (limiter && !(await limiter.limit({ key: 'image:' + (session.id || 'unknown') })).success) {
     return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
   }
-  const memberId = await avatarOwner(await database(env), key, hash).catch(() => null);
+  const memberId = await avatarOwner(env.DB, key, hash).catch(() => null);
   if (!memberId) return new Response(null, { status: 404 });
   return servePicture(request, avatarAddress(memberId, hash), { ctx, cacheControl: 'no-store' });
 }
@@ -745,14 +741,16 @@ async function organizer(request, env) {
   const roles = rolesFor(env);
   if (!canOrganize(viewer.id, roles)) return json({ message: 'The organizer view is for Academy staff and moderators.' }, 403);
   const { doc } = await storedDirectory(request, env);
-  const members = await membersFor(doc, viewer, env);
-  const db = env.DB && !doc.demo ? await database(env) : null;
-  const stats = await organizerStats(db, members).catch(error => { console.error('Organizer statistics unavailable', error); return null; });
-  const statsFlag = stats ? {} : { statsError: true };
+  const members = listedMembers(doc, viewer, roles);
+  const db = !doc.demo && env.DB;
   const moderator = isModerator(viewer.id, roles);
-  if (!moderator || !db) return json({ stats, ...statsFlag, moderator, reasons: REASONS });
-  const identities = await profileIndex(doc);
-  const queue = await moderationQueue(db, describer(doc, members, identities));
+  const identities = moderator && db ? await profileIndex(doc) : null;
+  const [stats, queue] = await Promise.all([
+    organizerStats(db, members).catch(error => { console.error('Organizer statistics unavailable', error); return null; }),
+    moderator && db ? moderationQueue(db, describer(doc, members, identities)) : null,
+  ]);
+  const statsFlag = stats ? {} : { statsError: true };
+  if (!queue) return json({ stats, ...statsFlag, moderator, reasons: REASONS });
   // Posts are named to the page by kind and number; a README by its page key.
   const keyed = (item) => (item.kind === 'page' ? { ...item, id: identities.byMember.get(item.id) || '' } : item);
   const actorName = (id) => members.get(id)?.name || roles.get(id)?.flair || 'A moderator';
@@ -801,14 +799,28 @@ function feedLine({ memberId, ...item }, byline, ownId) {
   return { ...item, ...by, ...(url ? { url } : {}), ...(memberId === ownId ? { you: true } : {}) };
 }
 
-async function readerContext(request, env, viewer) {
-  const { doc } = await ownerDirectory(request, env, viewer);
+async function readerDirectory(request, env, viewer) {
+  const { doc, canonicalDoc = doc } = await ownerDirectory(request, env, viewer);
   const ownId = doc.demo ? null : ownEntryId(doc, viewer);
-  const db = await database(env);
-  const members = await membersFor(doc, viewer, env);
-  const identities = await profileIndex(doc);
-  const byline = bylineMaker(members, await allSharedProfileUrls(db, identities));
-  return { doc, ownId, db, members, byline, identities };
+  return { doc, canonicalDoc, ownId, db: env.DB };
+}
+
+async function readerContext(request, env, viewer) {
+  const reader = await readerDirectory(request, env, viewer);
+  const members = listedMembers(reader.doc, viewer, rolesFor(env));
+  return { ...reader, members, identities: await profileIndex(reader.doc) };
+}
+
+// Only enrich bylines that the response needs. The member map belongs to this
+// request, unlike the shared document and profile key index.
+async function presentationFor({ doc, db, members, identities }, ids = members.keys()) {
+  const wanted = [...new Set(ids)].filter(id => members.has(id));
+  const [avatars, shared] = await Promise.all([
+    avatarPaths(doc, db, wanted, identities),
+    sharedProfileUrls(db, identities, wanted),
+  ]);
+  for (const [id, avatar] of avatars) members.get(id).identity.avatar = avatar;
+  return { avatars, shared, byline: bylineMaker(members, shared) };
 }
 
 // The home feed: everyone's posts, the posts of members the reader follows, or the reader's saved posts.
@@ -816,14 +828,18 @@ async function home(request, env, defaultScope = null) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   if (!env.DB) return json({ items: [], next: null, scope: 'all', canFollow: false, following: 0, starter: null });
-  const { ownId, db, members, byline, identities } = await readerContext(request, env, viewer);
+  const context = await readerContext(request, env, viewer);
+  const { ownId, db, members, identities } = context;
   const scope = defaultScope || asked.get('scope') || 'all';
-  const { status, ...result } = await homeFeed(db, ownId, members, { scope, next: asked.get('next') });
-  if (status !== 200) return json(result, status);
-  const following = ownId ? (await followingIds(db, ownId)).size : 0;
-  // The starter checklist rides along with the first page of everyone's posts.
   const first = scope === 'all' && !asked.get('next') && ownId;
-  const steps = first ? await starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) : null;
+  const [{ status, ...result }, follows, steps] = await Promise.all([
+    homeFeed(db, ownId, members, { scope, next: asked.get('next') }),
+    ownId ? followingIds(db, ownId) : null,
+    first ? starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) : null,
+  ]);
+  if (status !== 200) return json(result, status);
+  const following = follows?.size || 0;
+  const { byline } = await presentationFor(context, result.items.map(item => item.memberId));
   return json({ items: result.items.map((item) => feedLine(item, byline, ownId)), next: result.next, scope, canFollow: Boolean(ownId), following, starter: steps });
 }
 
@@ -832,7 +848,7 @@ async function starter(request, env, saving) {
   const { refusal, viewer } = await allow(request, env, saving ? env.DETAIL_LIMITER : env.RATE_LIMITER, saving ? 'edit' : 'list');
   if (refusal) return refusal;
   if (!env.DB) return saving ? json({ message: 'Saving is unavailable.' }, 503) : json({ starter: null });
-  const { ownId, db, identities } = await readerContext(request, env, viewer);
+  const { ownId, db, doc } = await readerDirectory(request, env, viewer);
   if (!ownId) return saving ? json({ message: 'You need a catalog entry of your own for this.' }, 403) : json({ starter: null });
   if (saving) {
     const { problem, input } = await readJson(request);
@@ -840,7 +856,7 @@ async function starter(request, env, saving) {
     if (typeof input.hide !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
     await hideStarter(db, ownId, input.hide);
   }
-  return json({ starter: await starterFor(db, ownId, '/profile#' + identities.byMember.get(ownId)) });
+  return json({ starter: await starterFor(db, ownId, '/profile#' + (await profileIndex(doc)).byMember.get(ownId)) });
 }
 
 // One search box for members, launches, asks and offers, progress updates and projects.
@@ -848,9 +864,12 @@ async function search(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   if (!env.DB) return json({ query: '', members: [], launches: [], asks: [], updates: [], projects: [] });
-  const { ownId, db, members, byline } = await readerContext(request, env, viewer);
+  const context = await readerContext(request, env, viewer);
+  const { ownId, db, members } = context;
   const { status, ...result } = await searchAll(db, ownId, members, asked.get('q') || '');
   if (status !== 200) return json(result, status);
+  const authors = [...result.launches, ...result.asks, ...result.updates, ...result.projects].map(item => item.memberId);
+  const { byline } = await presentationFor(context, [...result.members, ...authors]);
   const line = (item) => feedLine(item, byline, ownId);
   return json({
     query: result.query,
@@ -875,9 +894,11 @@ async function followList(request, env) {
   if (refusal) return refusal;
   const empty = { following: [], followers: 0 };
   if (!env.DB) return json(empty);
-  const { ownId, db, members, byline } = await readerContext(request, env, viewer);
+  const context = await readerContext(request, env, viewer);
+  const { ownId, db, members } = context;
   if (!ownId) return json(empty);
   const [following, followers] = await Promise.all([followingIds(db, ownId), followerIds(db, ownId)]);
+  const { byline } = await presentationFor(context, following);
   // Who follows whom is private: return who the reader follows (keys only where a page is shared)
   // and only the count of currently listed followers.
   const list = [...following].filter((id) => members.has(id)).map((id) => {
@@ -899,7 +920,7 @@ async function follow(request, env) {
   if (!ownId) return json({ message: 'You need a catalog entry of your own to follow members.' }, 403);
   if (typeof input.follow !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
   const memberId = await resolveProfile(doc, input.key);
-  const members = await membersFor(doc, viewer, env);
+  const members = listedMembers(doc, viewer, rolesFor(env));
   if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
   const db = await database(env);
   const { status, added, ...result } = await setFollow(db, ownId, memberId, input.follow);
@@ -925,10 +946,11 @@ async function bookmark(request, env) {
 
 // Adds who co-wrote each launch: accepted co-authors for everyone; for the author, invitations
 // still waiting too; for an invited member, that they are invited (`detail`: one launch in full).
-async function withCoauthors(db, lines, members, identities, ownId, detail = false) {
-  if (!lines.length) return lines;
-  const found = await coauthorsOf(db, lines.map((line) => line.id));
-  const shared = await allSharedProfileUrls(db, identities);
+function coauthorIds(found, invited = false) {
+  return [...found.values()].flat().filter(row => row.status === 'accepted' || (invited && row.status === 'invited')).map(row => row.memberId);
+}
+
+function withCoauthors(lines, found, { members, identities, ownId }, shared, detail = false) {
   const person = (memberId) => {
     const member = members.get(memberId);
     return { name: member.name, ...bylineIdentity(member), ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
@@ -946,47 +968,15 @@ async function withCoauthors(db, lines, members, identities, ownId, detail = fal
   });
 }
 
-// A member's page lists their own launches and, after them, those they co-wrote.
-async function pageLaunches(db, doc, viewer, env, memberId) {
-  const readerId = ownEntryId(doc, viewer);
-  const members = await membersFor(doc, viewer, env);
-  const identities = await profileIndex(doc);
-  const [ownRows, coIds] = await Promise.all([launchesBy(db, memberId, readerId), coauthoredIds(db, memberId)]);
-  const own = ownRows.map(({ memberId: owner, ...line }) => line);
-  const coRows = coIds.length ? await launchesByIds(db, coIds, readerId) : [];
-  const others = coRows
-    .filter((row) => members.has(row.memberId) && row.memberId !== memberId)
-    .map(({ memberId: owner, revision, voted, ...line }) => ({ ...line, coauthored: true, author: members.get(owner).name }));
-  return withCoauthors(db, [...own, ...others], members, identities, readerId);
-}
-
-// The vouches on a member's page, and what the reader may do: write or change theirs, or (on their
-// own page) take any off.
-async function pageVouches(db, doc, viewer, env, memberId, own) {
-  const readerId = doc.demo ? null : ownEntryId(doc, viewer);
-  const members = await membersFor(doc, viewer, env);
-  const shared = await allSharedProfileUrls(db, await profileIndex(doc));
-  const byline = bylineMaker(members, shared);
-  const rows = (await vouchesFor(db, memberId, readerId)).filter((row) => members.has(row.memberId));
-  const vouches = rows.map(({ memberId: writer, ...row }) => ({ ...row, ...byline(writer), ...(writer === readerId ? { you: true } : {}) }));
-  const page = await pageFor(db, memberId);
-  return {
-    vouches,
-    canVouch: Boolean(readerId && !own && page.visibility !== 'private'),
-    ...(own ? { canDismiss: true } : {}),
-  };
-}
-
 async function launchOwnerInput(request, env) {
   const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'edit');
   if (refusal) return { refusal };
   if (!env.DB) return { refusal: json({ message: 'Saving is unavailable.' }, 503) };
   const { problem, input } = await readJson(request);
   if (problem) return { refusal: problem };
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = doc.demo ? null : ownEntryId(doc, viewer);
-  if (!ownId) return { refusal: json({ message: 'You need a catalog entry of your own for this.' }, 403) };
-  return { viewer, input, doc, ownId, db: await database(env) };
+  const reader = await readerDirectory(request, env, viewer);
+  if (!reader.ownId) return { refusal: json({ message: 'You need a catalog entry of your own for this.' }, 403) };
+  return { viewer, input, ...reader };
 }
 
 // The author invites a member by page key ({ key, invite: true }) or takes them off ({ key, invite: false }).
@@ -995,12 +985,14 @@ async function coauthorInvite(request, env, launchId) {
   if (refusal) return refusal;
   if (typeof input.invite !== 'boolean') return json({ message: 'Reload and try again.' }, 400);
   const memberId = await resolveProfile(doc, input.key);
-  const members = await membersFor(doc, viewer, env);
+  const members = listedMembers(doc, viewer, rolesFor(env));
   if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
   const { status, ...result } = await setCoauthor(db, ownId, launchId, memberId, input.invite);
   if (status !== 200) return json(result, status);
-  const found = await launchFor(db, launchId, ownId);
-  const [line] = await withCoauthors(db, [{ id: launchId, you: true, memberId: found.memberId }], members, await profileIndex(doc), ownId, true);
+  const identities = await profileIndex(doc);
+  const contributors = await coauthorsOf(db, [launchId]);
+  const { shared } = await presentationFor({ doc, db, members, identities }, coauthorIds(contributors, true));
+  const [line] = withCoauthors([{ id: launchId, you: true }], contributors, { members, identities, ownId }, shared, true);
   return json({ coauthors: line.coauthors || [], invited: line.invited || [] });
 }
 
@@ -1022,7 +1014,7 @@ async function vouch(request, env) {
     return json(result, status);
   }
   const memberId = await resolveProfile(doc, input.key);
-  const members = await membersFor(doc, viewer, env);
+  const members = listedMembers(doc, viewer, rolesFor(env));
   if (!memberId || !members.has(memberId)) return json({ message: 'This member is unavailable.' }, 404);
   const { status, ...result } = input.remove === true ? await deleteVouch(db, ownId, memberId) : await saveVouch(db, ownId, memberId, input);
   return json(result, status);
@@ -1037,14 +1029,17 @@ async function navigation(request, env) {
   const ownId = doc.demo ? null : ownEntryId(doc, viewer);
   const roles = rolesFor(env);
   const organizing = canOrganize(viewer.id, roles);
-  const db = env.DB ? await database(env) : null;
-  const identities = ownId ? await profileIndex(doc) : null;
+  const db = env.DB;
   const optedOut = [viewer.id, viewer.username].some((id) => doc.optOut?.includes(id));
+  const [identities, openReports, changelog] = await Promise.all([
+    ownId ? profileIndex(doc) : null,
+    organizing && db ? openReportCount(db) : 0,
+    !doc.demo && !optedOut && db ? unseenChangelog(db, viewer.id).catch(() => null) : null,
+  ]);
   return json({
     canUse: Boolean(ownId && db),
     myPage: ownId && identities.byMember.has(ownId) ? '/profile#' + identities.byMember.get(ownId) : null,
-    organizer: organizing, openReports: organizing && db ? await openReportCount(db) : 0,
-    changelog: !doc.demo && !optedOut && db ? await unseenChangelog(db, viewer.id).catch(() => null) : null,
+    organizer: organizing, openReports, changelog,
   });
 }
 
@@ -1089,9 +1084,9 @@ function bylined({ memberId, revision, ...line }, members, shared, ownId) {
 }
 
 // The same, with its body: the tree for everyone, the markdown only for its author.
-async function launchInFull({ body, tree, ...line }, env, members, identities, ownId) {
+async function launchInFull({ body, tree, ...line }, env, members, identities, ownId, shared = null) {
   const own = line.memberId === ownId;
-  const shared = await sharedProfileUrls(env.DB, identities, [line.memberId]);
+  shared ||= await sharedProfileUrls(env.DB, identities, [line.memberId]);
   const ownerKey = identities.byMember.get(line.memberId);
   return { ...bylined(line, members, shared, ownId),
     tree: ownerKey ? await proxied(tree, env, { owner: ownerKey, kind: 'launches', item: Number(line.id) }) : [],
@@ -1105,25 +1100,23 @@ async function launches(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   if (!env.DB) return json({ launches: [], next: null, mine: null });
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const db = await database(env);
-  const members = await membersFor(doc, viewer, env);
-  // A search also finds launches by the name of who wrote them.
+  const context = await readerContext(request, env, viewer);
+  const { db, members, identities, ownId } = context;
   const q = (asked.get('q') || '').trim().slice(0, MAX_SEARCH);
   const authors = q ? [...members].filter(([, member]) => member.name.toLowerCase().includes(q.toLowerCase())).map(([id]) => id) : [];
-  const { status, message, launches: found, next } = await launchFeed(db, ownId, { sort: asked.get('sort'), next: asked.get('next'), q, authors });
+  const [{ status, message, launches: found, next, contributors }, projects] = await Promise.all([
+    launchFeed(db, ownId, { sort: asked.get('sort'), next: asked.get('next'), q, authors, includeCoauthors: true }),
+    ownId ? projectsFor(db, ownId) : [],
+  ]);
   if (status !== 200) return json({ message }, status);
-  const identities = await profileIndex(doc);
-  const shared = await sharedProfileUrls(db, identities, found.map(line => line.memberId));
+  const visible = found.filter(line => members.has(line.memberId));
+  const { shared } = await presentationFor(context, [...visible.map(line => line.memberId), ...coauthorIds(contributors)]);
+  const lines = visible.map(line => bylined(line, members, shared, ownId));
   return json({
-    // Only people who are in the directory now: a launch does not outlast its author's entry.
-    launches: await withCoauthors(db, found.filter((line) => members.has(line.memberId)).map((line) => bylined(line, members, shared, ownId)),
-      members, identities, ownId),
+    launches: withCoauthors(lines, contributors, context, shared),
     next,
-    // What a member needs in order to write one: their own page, and the projects it can be about.
     mine: ownId ? { profileUrl: '/profile#' + identities.byMember.get(ownId),
-      projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })) } : null,
+      projects: projects.map(({ id, title }) => ({ id, title })) } : null,
   });
 }
 
@@ -1133,20 +1126,29 @@ async function launch(request, env) {
   if (refusal) return refusal;
   const unavailable = () => json({ message: 'This launch is unavailable.' }, 404);
   if (!env.DB) return unavailable();
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const members = await membersFor(doc, viewer, env);
-  const db = await database(env);
-  const found = await launchFor(db, asked.get('id'), ownId);
+  const context = await readerContext(request, env, viewer);
+  const { db, members, identities, ownId } = context;
+  const found = await launchFor(db, asked.get('id'), ownId, { includeUpdates: false });
   if (!found || !members.has(found.memberId)) return unavailable();
-  const identities = await profileIndex(doc);
-  const [full] = await withCoauthors(db, [await launchInFull(found, env, members, identities, ownId)], members, identities, ownId, true);
-  const shown = { launch: full };
-  // Upvotes come from members with an entry of their own, on launches that are not theirs.
-  if (found.memberId !== ownId) return json({ ...shown, canVote: Boolean(ownId) });
-  // For its author: the projects it can be about, and whether their page's switch is hiding it.
-  return json({ ...shown, projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })),
-    onlyYou: (await pageFor(db, ownId)).visibility === 'private' });
+  const own = found.memberId === ownId;
+  const [contributors, projects, onlyYou, updates] = await Promise.all([
+    coauthorsOf(db, [found.id]),
+    own ? projectsFor(db, ownId) : [],
+    own && privatePage(db, ownId),
+    launchUpdates(db, found.id, ownId),
+  ]);
+  const { shared } = await presentationFor(context, [found.memberId, ...coauthorIds(contributors, own)]);
+  const line = await launchInFull({ ...found, updates }, env, members, identities, ownId, shared);
+  const [full] = withCoauthors([line], contributors, context, shared, true);
+  return json({ launch: full, ...(own
+    ? { projects: projects.map(({ id, title }) => ({ id, title })), onlyYou }
+    : { canVote: Boolean(ownId) }) });
+}
+
+async function privatePage(db, ownId) {
+  if (!ownId) return false;
+  const page = await db.prepare('SELECT visibility FROM member_pages WHERE member_id = ?').bind(ownId).first();
+  return page?.visibility === 'private';
 }
 
 // ---------- warm-intro network ----------
@@ -1164,28 +1166,42 @@ function networkByline(members, shared) {
   };
 }
 
+function guestCountFor({ db, ownId, canonicalDoc }, env) {
+  if (!ownId) return 0;
+  const roles = rolesFor(env);
+  return pendingGuestCount(db, ownId, { roles, members: listedMembers(canonicalDoc, {}, roles), optOut: new Set(canonicalDoc.optOut || []) });
+}
+
+async function networkLists(request, env, viewer, directory) {
+  const context = await readerContext(request, env, viewer);
+  const { db, ownId, members } = context;
+  const [allContacts, allWishlist, inboxCount, guestCount, onlyYou] = await Promise.all([
+    visibleContacts(db, ownId, members),
+    visibleWishlist(db, ownId, members),
+    ownId ? pendingInboxCount(db, ownId, members) : 0,
+    guestCountFor(context, env),
+    directory && privatePage(db, ownId),
+  ]);
+  const ids = (directory ? [...allContacts, ...allWishlist] : allWishlist).map(row => row.memberId);
+  const { shared } = await presentationFor(context, ids);
+  const byline = networkByline(members, shared);
+  return { ...context, allContacts, allWishlist, inboxCount, guestCount, onlyYou, shared, byline };
+}
+
 async function networkDirectory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   const empty = { contacts: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), totalContacts: 0,
     wishlistMatches: [], pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0, onlyYou: false, mine: null, choices: { categories: CATEGORIES, warmths: WARMTHS } };
   if (!env.DB) return json(empty);
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const members = await membersFor(doc, viewer, env);
-  const db = await database(env);
-  const allContacts = await visibleContacts(db, ownId, members);
-  const allWishlist = await visibleWishlist(db, ownId, members);
-  const ownWishlist = ownId ? allWishlist.filter((w) => w.memberId === ownId) : [];
-  const memberIds = [...new Set([...allContacts.map((c) => c.memberId), ...allWishlist.map((w) => w.memberId)])];
-  const identities = await profileIndex(doc);
-  const shared = await sharedProfileUrls(db, identities, memberIds);
-  const byline = networkByline(members, shared);
+  const { doc, ownId, members, identities, allContacts, allWishlist, inboxCount, guestCount, onlyYou, shared, byline }
+    = await networkLists(request, env, viewer, true);
+  const ownWishlist = ownId ? allWishlist.filter(w => w.memberId === ownId) : [];
 
   const mineOnly = asked.get('mine') === '1' && Boolean(ownId);
   const selectedIds = asked.has('contactIds') ? new Set(asked.get('contactIds').split(',').map(Number)) : null;
   const connectorKey = asked.get('connector') || '';
-  const connectorId = connectorKey ? await resolveProfile(doc, connectorKey) : null;
+  const connectorId = identities.byKey.get(connectorKey);
   const connectorAllowed = Boolean(connectorId && members.has(connectorId) && (connectorId === ownId || shared.has(connectorId)));
   let scopedContacts = selectedIds ? allContacts.filter(contact => selectedIds.has(contact.id)) : allContacts;
   if (connectorKey) scopedContacts = connectorAllowed ? scopedContacts.filter(contact => contact.memberId === connectorId) : [];
@@ -1196,8 +1212,6 @@ async function networkDirectory(request, env) {
     ownId,
   });
   const baseForCounts = mineOnly ? allContacts.filter((c) => c.memberId === ownId) : connectorKey ? scopedContacts : allContacts;
-  const inboxCount = ownId && !doc.demo ? await pendingInboxCount(db, ownId, members) : 0;
-  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
   return json({
     contacts,
     ...(connectorAllowed ? { connector: { name: members.get(connectorId).name } } : {}),
@@ -1206,7 +1220,7 @@ async function networkDirectory(request, env) {
     wishlistMatches: ownId ? wishlistPathsFor(ownWishlist, allContacts, byline) : [],
     pendingInboxCount: inboxCount,
     pendingIntroCount: inboxCount,
-    pendingGuestCount: ownId && !doc.demo ? await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) : 0,
+    pendingGuestCount: guestCount,
     onlyYou,
     mine: ownId && !doc.demo ? {
       ...(identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : {}),
@@ -1221,15 +1235,8 @@ async function networkWishlist(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
   if (!env.DB) return json({ wishlist: [], categories: Object.fromEntries(CATEGORIES.map((c) => [c, 0])), pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0, mine: null });
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const members = await membersFor(doc, viewer, env);
-  const db = await database(env);
-  const allWishlist = await visibleWishlist(db, ownId, members);
-  const allContacts = await visibleContacts(db, ownId, members);
-  const identities = await profileIndex(doc);
-  const shared = await sharedProfileUrls(db, identities, [...new Set(allWishlist.map((w) => w.memberId))]);
-  const byline = networkByline(members, shared);
+  const { doc, ownId, identities, allContacts, allWishlist, inboxCount, guestCount, byline }
+    = await networkLists(request, env, viewer, false);
 
   const mineOnly = asked.get('mine') === '1' && Boolean(ownId);
   const category = CATEGORIES.includes(asked.get('category')) ? asked.get('category') : '';
@@ -1261,13 +1268,12 @@ async function networkWishlist(request, env) {
     };
   });
 
-  const inboxCount = ownId && !doc.demo ? await pendingInboxCount(db, ownId, members) : 0;
   return json({
     wishlist,
     categories: categoryCounts(baseForCounts),
     pendingInboxCount: inboxCount,
     pendingIntroCount: inboxCount,
-    pendingGuestCount: ownId && !doc.demo ? await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) : 0,
+    pendingGuestCount: guestCount,
     mine: ownId && !doc.demo && identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : null,
   });
 }
@@ -1276,21 +1282,26 @@ async function networkRequests(request, env) {
   const { refusal, viewer } = await allow(request, env, env.DETAIL_LIMITER, 'detail');
   if (refusal) return refusal;
   if (!env.DB) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  if (!ownId || doc.demo) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
-  const members = await membersFor(doc, viewer, env);
-  const db = await database(env);
-  const identities = await profileIndex(doc);
-  const { results: involved } = await db.prepare(
-    'SELECT requester_id, connector_id FROM intro_requests WHERE requester_id = ? OR connector_id = ?'
-  ).bind(ownId, ownId).all();
-  const ids = [...new Set(involved.flatMap((r) => [r.requester_id, r.connector_id]).filter((id) => members.has(id)))];
-  const shared = await sharedProfileUrls(db, identities, ids);
-  const { incoming, outgoing } = await requestsFor(db, ownId, members, networkByline(members, shared));
+  const context = await readerContext(request, env, viewer);
+  const { db, ownId, members } = context;
+  if (!ownId) return json({ incoming: [], outgoing: [], canWrite: false, pendingInboxCount: 0, pendingIntroCount: 0, pendingGuestCount: 0 });
+  const [{ incoming, outgoing }, guestCount] = await Promise.all([
+    requestsFor(db, ownId, members, async ids => networkByline(members, (await presentationFor(context, ids)).shared)),
+    guestCountFor(context, env),
+  ]);
   const pending = incoming.filter((item) => item.status === 'pending').length;
-  return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending, pendingIntroCount: pending,
-    pendingGuestCount: await pendingGuestCount(db, ownId, { members: listedMembers(doc, {}, rolesFor(env)), roles: rolesFor(env), optOut: new Set(doc.optOut || []) }) });
+  return json({ incoming, outgoing, canWrite: true, pendingInboxCount: pending, pendingIntroCount: pending, pendingGuestCount: guestCount });
+}
+
+// The boards can search names before they know which bylines they'll show.
+// Photos and page links are fetched once the matching authors are known.
+async function boardContext(request, env, viewer) {
+  const context = await readerContext(request, env, viewer);
+  const { members } = context;
+  let author = bylineMaker(members, new Map());
+  const byline = id => ({ ...author(id), subjects: members.get(id).subjects.slice(0, 4) });
+  const prepareBylines = async ids => { author = (await presentationFor(context, ids)).byline; };
+  return { ...context, byline, prepareBylines };
 }
 
 // ---------- live "now" status & travel radar ----------
@@ -1314,32 +1325,20 @@ async function radar(request, env) {
       mine: null,
     });
   }
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const db = await database(env);
-  const members = await membersFor(doc, viewer, env);
-  const identities = await profileIndex(doc);
-  const shared = await allSharedProfileUrls(db, identities);
-  const byline = (memberId) => {
-    const { name, discord, subjects } = members.get(memberId);
-    return {
-      author: name,
-      authorDiscord: discord,
-      ...bylineIdentity(members.get(memberId)),
-      subjects: subjects.slice(0, 4),
-      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
-    };
-  };
-  const feed = await radarFeed(db, ownId, members, byline, {
-    city: asked.get('city') || '',
-    q: asked.get('q') || '',
-    openToMeet: asked.get('meet') === '1',
-  });
-  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  const { doc, db, ownId, members, identities, byline, prepareBylines } = await boardContext(request, env, viewer);
+  const [feed, onlyYou] = await Promise.all([
+    radarFeed(db, ownId, members, byline, {
+      city: asked.get('city') || '',
+      q: asked.get('q') || '',
+      openToMeet: asked.get('meet') === '1',
+      prepareBylines,
+    }),
+    privatePage(db, ownId),
+  ]);
   const mine = ownId && !doc.demo && members.has(ownId) && identities.byMember.has(ownId)
     ? { profileUrl: '/profile#' + identities.byMember.get(ownId), introLocation: null } : null;
   if (mine && !feed.myStatus?.city) {
-    const choices = await hiddenChoices(env);
+    const choices = await hiddenChoices(env, ownId);
     if (choices && !choices.get(ownId)?.includes('location')) {
       const candidate = (memberProfile(doc, viewer, ownId, choices)?.location || '').trim();
       if (candidate && candidate.length <= MAX_CITY && normalizeCityKey(candidate)) mine.introLocation = candidate;
@@ -1372,28 +1371,16 @@ async function sunday(request, env) {
       mine: null,
     });
   }
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const db = await database(env);
-  const members = await membersFor(doc, viewer, env);
-  const identities = await profileIndex(doc);
-  const shared = await allSharedProfileUrls(db, identities);
-  const byline = (memberId) => {
-    const { name, discord, subjects } = members.get(memberId);
-    return {
-      author: name,
-      authorDiscord: discord,
-      ...bylineIdentity(members.get(memberId)),
-      subjects: subjects.slice(0, 4),
-      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
-    };
-  };
-  const { status, ...result } = await sundayIssue(db, ownId, members, byline, {
-    week: asked.get('week') || '',
-    profileUrl: (id) => (identities.byMember.has(id) ? '/profile#' + identities.byMember.get(id) : null),
-  });
+  const { doc, db, ownId, members, identities, byline, prepareBylines } = await boardContext(request, env, viewer);
+  const [{ status, ...result }, onlyYou] = await Promise.all([
+    sundayIssue(db, ownId, members, byline, {
+      week: asked.get('week') || '',
+      profileUrl: (id) => (identities.byMember.has(id) ? '/profile#' + identities.byMember.get(id) : null),
+      prepareBylines,
+    }),
+    privatePage(db, ownId),
+  ]);
   if (status !== 200) return json(result, status);
-  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
   return json({
     ...result,
     canVote: Boolean(ownId && !doc.demo),
@@ -1403,10 +1390,6 @@ async function sunday(request, env) {
 }
 
 // ---------- asks & offers ----------
-
-async function allSharedProfileUrls(db, identities) {
-  return sharedProfileUrls(db, identities, [...identities.byMember.keys()]);
-}
 
 async function askBylined(ask, env, members, identities, ownId) {
   const shared = await sharedProfileUrls(env.DB, identities, [ask.memberId]);
@@ -1428,35 +1411,24 @@ async function asks(request, env) {
       choices: { kinds: ASK_KINDS },
     });
   }
-  const { doc } = await ownerDirectory(request, env, viewer);
-  const ownId = ownEntryId(doc, viewer);
-  const db = await database(env);
-  const members = await membersFor(doc, viewer, env);
-  const identities = await profileIndex(doc);
-  const shared = await allSharedProfileUrls(db, identities);
-  const byline = (memberId) => {
-    const { name, discord, subjects } = members.get(memberId);
-    return {
-      author: name,
-      authorDiscord: discord,
-      ...bylineIdentity(members.get(memberId)),
-      subjects: subjects.slice(0, 4),
-      ...(shared.has(memberId) ? { profileUrl: shared.get(memberId) } : {}),
-    };
-  };
-  const feed = await asksFeed(db, ownId, members, byline, {
-    kind: asked.get('kind') || '',
-    q: asked.get('q') || '',
-    state: asked.get('state') || 'open',
-    mine: asked.get('mine') === '1',
-  });
-  const onlyYou = ownId ? (await pageFor(db, ownId)).visibility === 'private' : false;
+  const { doc, db, ownId, members, identities, byline, prepareBylines } = await boardContext(request, env, viewer);
+  const [feed, projects, onlyYou] = await Promise.all([
+    asksFeed(db, ownId, members, byline, {
+      prepareBylines,
+      kind: asked.get('kind') || '',
+      q: asked.get('q') || '',
+      state: asked.get('state') || 'open',
+      mine: asked.get('mine') === '1',
+    }),
+    ownId ? projectsFor(db, ownId) : [],
+    privatePage(db, ownId),
+  ]);
   return json({
     ...feed,
     onlyYou,
     mine: ownId && !doc.demo ? {
       ...(identities.byMember.has(ownId) ? { profileUrl: '/profile#' + identities.byMember.get(ownId) } : {}),
-      projects: (await projectsFor(db, ownId)).map(({ id, title }) => ({ id, title })),
+      projects: projects.map(({ id, title }) => ({ id, title })),
     } : null,
     choices: { kinds: ASK_KINDS },
   });
@@ -1507,12 +1479,12 @@ async function profileWrite(request, env, action, id) {
     case 'new-launch':
     case 'launch':
       result = action === 'new-launch' ? await createLaunch(db, memberId, input) : await changeLaunch(db, memberId, id, input, deleting);
-      if (result.launch) result.launch = await launchInFull(result.launch, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
+      if (result.launch) result.launch = await launchInFull(result.launch, env, await membersFor(doc, viewer, env, [memberId]), await profileIndex(doc), memberId);
       break;
     case 'new-ask':
     case 'ask':
       result = action === 'new-ask' ? await createAsk(db, memberId, input) : await changeAsk(db, memberId, id, input, deleting);
-      if (result.ask) result.ask = await askBylined(result.ask, env, await membersFor(doc, viewer, env), await profileIndex(doc), memberId);
+      if (result.ask) result.ask = await askBylined(result.ask, env, await membersFor(doc, viewer, env, [memberId]), await profileIndex(doc), memberId);
       break;
     case 'status': result = await saveStatus(db, memberId, input); break;
     case 'new-trip': result = await createTrip(db, memberId, input); break;
@@ -1524,7 +1496,7 @@ async function profileWrite(request, env, action, id) {
     case 'contact': result = await changeContact(db, memberId, id, input, deleting); break;
     case 'new-wish': result = await createWish(db, memberId, input); break;
     case 'wish': result = await changeWish(db, memberId, id, input, deleting); break;
-    case 'new-intro-request': result = await createIntroRequest(db, memberId, await membersFor(doc, viewer, env), input); break;
+    case 'new-intro-request': result = await createIntroRequest(db, memberId, listedMembers(doc, viewer, rolesFor(env)), input); break;
     case 'intro-request': result = await updateIntroRequest(db, memberId, id, input, listedMembers(doc, viewer, rolesFor(env))); break;
     case 'post':
     case 'update':
@@ -1536,15 +1508,15 @@ async function profileWrite(request, env, action, id) {
   for (const field of ['contact', 'wish']) {
     if (!result[field]) continue;
     const { memberId: owner, ...details } = result[field];
-    const members = await membersFor(doc, viewer, env);
-    const shared = await sharedProfileUrls(db, await profileIndex(doc), [owner]);
+    const members = listedMembers(doc, viewer, rolesFor(env));
+    const { shared } = await presentationFor({ doc, db, members, identities: await profileIndex(doc) }, [owner]);
     result[field] = { ...details, ...networkByline(members, shared)(owner), you: true };
   }
   if (result.request) {
     const { requesterId, connectorId, ...safe } = result.request;
     const otherId = requesterId === memberId ? connectorId : requesterId;
-    const members = await membersFor(doc, viewer, env);
-    const shared = await sharedProfileUrls(db, await profileIndex(doc), [otherId]);
+    const members = listedMembers(doc, viewer, rolesFor(env));
+    const { shared } = await presentationFor({ doc, db, members, identities: await profileIndex(doc) }, [otherId]);
     const other = networkByline(members, shared)(otherId);
     result.request = { ...safe, other, ...(safe.status === 'accepted' ? { otherDiscord: other.authorDiscord } : {}) };
   }
@@ -1569,27 +1541,20 @@ async function image(request, env, ctx) {
   const { doc } = await ownerDirectory(request, env, viewer);
   const memberId = await resolveProfile(doc, signed.owner);
   if (!memberId) return new Response(null, { status: 404 });
-  const db = await database(env);
-  if (await db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(memberId).first()) {
-    return new Response(null, { status: 404 });
-  }
+  const db = env.DB;
   const own = !doc.demo && ownEntryId(doc, viewer) === memberId;
+  if (signed.kind === 'preview' && !own) return new Response(null, { status: 404 });
+  const [omitted, page, hidden, launch] = await Promise.all([
+    db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(memberId).first(),
+    signed.kind === 'page' && pageFor(db, memberId),
+    signed.kind === 'page' && !own && db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first(),
+    signed.kind === 'launches' && launchFor(db, signed.item, own ? memberId : '', { includeUpdates: false }),
+  ]);
+  if (omitted || hidden || (!own && page?.visibility === 'private')) return new Response(null, { status: 404 });
   let resolved = null;
-  if (signed.kind === 'preview') {
-    if (!own) return new Response(null, { status: 404 });
-    resolved = signed.url;
-  } else if (signed.kind === 'page') {
-    const page = await pageFor(db, memberId);
-    if (!own && page.visibility === 'private') return new Response(null, { status: 404 });
-    if (!own && await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first()) {
-      return new Response(null, { status: 404 });
-    }
-    resolved = await treePictureForRef(page.tree, signed.ref, env.SESSION_SECRET);
-  } else if (signed.kind === 'launches') {
-    const found = await launchFor(db, signed.item, own ? memberId : '');
-    if (!found || found.memberId !== memberId) return new Response(null, { status: 404 });
-    resolved = await treePictureForRef(found.tree, signed.ref, env.SESSION_SECRET);
-  }
+  if (signed.kind === 'preview') resolved = signed.url;
+  else if (page) resolved = await treePictureForRef(page.tree, signed.ref, env.SESSION_SECRET);
+  else if (launch?.memberId === memberId) resolved = await treePictureForRef(launch.tree, signed.ref, env.SESSION_SECRET);
   if (!resolved) return new Response(null, { status: 404 });
   return servePicture(request, resolved, { ctx, cacheControl: 'no-store' });
 }
@@ -1601,14 +1566,16 @@ async function entry(request, env) {
 
   const key = asked.get('key') || '';
   if (!/^\d{1,6}$/.test(key)) return json({ error: 'not_found' }, 404);
-  const { version, doc } = await storedDirectory(request, env);
+  const [{ version, doc }, choices] = await Promise.all([storedDirectory(request, env), hiddenChoices(env)]);
   // The page's list is out of date: it has to reload before a position means anything.
   if (asked.get('v') !== version) return json({ error: 'stale' }, 409);
-  const detail = detailView(doc, viewer, Number(key), await hiddenChoices(env));
+  const detail = detailView(doc, viewer, Number(key), choices);
   if (!detail) return json({ error: 'not_found' }, 404);
-  const additions = await additionsFor(env, [detail.memberId]);
+  const [additions, updates] = await Promise.all([
+    additionsFor(env, [detail.memberId]),
+    updatesFor(env.DB, detail.memberId, detail.memberId === ownEntryId(doc, viewer)),
+  ]);
   const response = detail.build(additions.get(detail.memberId));
-  const updates = await updatesFor(env.DB, detail.memberId, detail.memberId === ownEntryId(doc, viewer));
   if (updates.length) response.updates = updates;
   return json(response);
 }
@@ -1875,8 +1842,7 @@ async function readGuestCookie(request, env) {
 // The guest behind a request, checked live: the cookie is genuine, the guest is in now (not
 // suspended, approved by a current moderator or Academy staff member, and cosigned by a listed
 // member), and nothing has ended their sessions since the cookie was made.
-async function guestForSession(db, request, env) {
-  const data = await readGuestCookie(request, env);
+async function guestForSession(db, request, env, data) {
   if (!data || !db) return null;
   const guest = await activeGuest(db, data.g, data.v);
   if (!guest) return null;
@@ -1894,7 +1860,7 @@ async function liveGuest(request, env) {
   const cookieData = env.DB ? await readGuestCookie(request, env) : null;
   if (!cookieData) return false;
   if (env.RATE_LIMITER && !(await env.RATE_LIMITER.limit({ key: 'guest-asset:' + cookieData.g })).success) return false;
-  return Boolean(await guestForSession(await database(env), request, env));
+  return Boolean(await guestForSession(await database(env), request, env, cookieData));
 }
 
 // The checks for a guest's own requests: the page's own request (all three signs for a change), an
@@ -1916,7 +1882,7 @@ async function allowGuest(request, env, limiter, what) {
     }
   }
   const db = await database(env);
-  const session = await guestForSession(db, request, env);
+  const session = await guestForSession(db, request, env, cookieData);
   if (!session) return { refusal: json({ error: 'sign_in_required' }, 401) };
   return { ...session, db, asked: new URLSearchParams(request.headers.get('X-Catalog-Query') || '') };
 }
@@ -1981,12 +1947,12 @@ async function guestReach(env, db, doc, members) {
   const sharing = Object.fromEntries(SHARE_KINDS.map((kind) => [kind, new Map()]));
   const keys = new Map();
   const byKey = new Map();
-  for (const row of rows) {
+  const signed = await Promise.all(rows.map(row => guestMemberKey(row.memberId, env.SESSION_SECRET)));
+  rows.forEach((row, i) => {
     for (const kind of row.shares) sharing[kind].set(row.memberId, { age: row.age });
-    const key = await guestMemberKey(row.memberId, env.SESSION_SECRET);
-    keys.set(row.memberId, key);
-    byKey.set(key, row.memberId);
-  }
+    keys.set(row.memberId, signed[i]);
+    byKey.set(signed[i], row.memberId);
+  });
   // A guest's byline: the guest-safe name, and the member's guest key only if they show guests their page.
   const byline = (memberId) => ({
     author: guestSafeName(members.get(memberId)),
@@ -2018,8 +1984,12 @@ async function guestMe(request, env) {
 async function guestView(request, env) {
   const { refusal, guest, db, doc, members, asked } = await allowGuest(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
-  const { sharing, byline } = await guestReach(env, db, doc, members);
   const tab = asked.get('tab') || 'people';
+  const [{ sharing, byline }, requests, posts] = await Promise.all([
+    guestReach(env, db, doc, members),
+    tab === 'mine' ? reachoutsFrom(db, guest.id) : [],
+    tab === 'mine' ? openingsOf(db, guest.id) : [],
+  ]);
   if (tab === 'people') {
     const people = [...sharing.page.keys()].map((memberId) => ({ ...byline(memberId), subjects: members.get(memberId).subjects.slice(0, 4),
       ...(sharing.reach.has(memberId) ? { canReach: true } : {}) }))
@@ -2047,10 +2017,10 @@ async function guestView(request, env) {
   if (tab === 'mine') {
     // The guest's own requests and posts. Members who left the directory are not named.
     const named = (memberId) => (members.has(memberId) ? byline(memberId) : { author: 'A former member' });
-    const reachouts = (await reachoutsFrom(db, guest.id)).map(({ guestId, memberId, status, ...reachout }) => ({
+    const reachouts = requests.map(({ guestId, memberId, status, ...reachout }) => ({
       ...reachout, status: status === 'blocked' ? 'declined' : status, ...named(memberId),
     }));
-    const openings = (await openingsOf(db, guest.id)).map(({ guestId, interest, ...opening }) => ({ ...opening,
+    const openings = posts.map(({ guestId, interest, ...opening }) => ({ ...opening,
       interest: interest.filter((row) => members.has(row.memberId)).map(({ memberId, ...row }) => ({ ...row, ...byline(memberId) })) }));
     return json({ reachouts, openings, openingKinds: OPENING_KINDS });
   }
@@ -2095,17 +2065,25 @@ async function guestItem(request, env) {
   if (kind === 'person') {
     const memberId = memberFor(asked.get('key') || asked.get('id'), 'page');
     if (!memberId) return unavailable();
-    const page = await pageFor(db, memberId);
+    const [page, pageHidden] = await Promise.all([
+      pageFor(db, memberId),
+      db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first(),
+    ]);
     if (page.visibility === 'private') return unavailable();
-    const pageHidden = Boolean(await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first());
-    // The age only when the member chose to show it to guests, and never once they removed it.
-    const age = sharing.page.get(memberId).age ? ageFor(doc, memberId, await hiddenChoices(env)) : null;
-    const launches = sharing.launches.has(memberId) ? (await launchesBy(db, memberId, '')).map(guestLaunchLine) : [];
+    // Age requires both current opt-in and a readable removal choice.
+    const showAge = sharing.page.get(memberId).age;
+    const [choices, launches, projects, tree] = await Promise.all([
+      showAge ? hiddenChoices(env, memberId) : null,
+      sharing.launches.has(memberId) ? launchesBy(db, memberId, '') : [],
+      projectsFor(db, memberId),
+      pageHidden ? [] : guestTree(page.tree, env, keys.get(memberId), 'page'),
+    ]);
+    const age = showAge ? ageFor(doc, memberId, choices) : null;
     return json({ person: {
       ...byline(memberId), subjects: members.get(memberId).subjects, ...(age !== null ? { age } : {}), ...(sharing.reach.has(memberId) ? { canReach: true } : {}),
-      tree: pageHidden ? [] : await guestTree(page.tree, env, keys.get(memberId), 'page'),
-      projects: (await projectsFor(db, memberId)).map(({ revision, ...project }) => project),
-      launches,
+      tree,
+      projects: projects.map(({ revision, ...project }) => project),
+      launches: launches.map(guestLaunchLine),
     } });
   }
   if (kind === 'launch') {
@@ -2145,7 +2123,7 @@ async function guestImage(request, env, ctx) {
     return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
   }
   const db = await database(env);
-  const session = await guestForSession(db, request, env);
+  const session = await guestForSession(db, request, env, cookieData);
   if (!session) return new Response(null, { status: 401 });
   const signed = await guestImageRequest(new URL(request.url).pathname, env.SESSION_SECRET);
   if (!signed) return new Response(null, { status: 404 });
@@ -2154,12 +2132,14 @@ async function guestImage(request, env, ctx) {
   if (!memberId) return new Response(null, { status: 404 });
   let tree = null;
   if (signed.kind === 'page') {
-    if (await db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first()) return new Response(null, { status: 404 });
-    const page = await pageFor(db, memberId);
-    if (page.visibility === 'private') return new Response(null, { status: 404 });
+    const [hidden, page] = await Promise.all([
+      db.prepare("SELECT 1 AS hidden FROM moderation_hides WHERE kind = 'page' AND target_id = ?").bind(memberId).first(),
+      pageFor(db, memberId),
+    ]);
+    if (hidden || page.visibility === 'private') return new Response(null, { status: 404 });
     tree = page.tree;
   } else {
-    const found = await launchFor(db, signed.item, '');
+    const found = await launchFor(db, signed.item, '', { includeUpdates: false });
     if (!found || found.memberId !== memberId) return new Response(null, { status: 404 });
     tree = found.tree;
   }
@@ -2194,35 +2174,39 @@ async function guestsPage(request, env) {
   const roles = rolesFor(env);
   const choices = { kinds: GUEST_KINDS, shareKinds: SHARE_KINDS, maxCosigns: MAX_COSIGNS, openingKinds: OPENING_KINDS, linkDays: LINK_DAYS };
   if (!env.DB) return json({ guests: [], sharing: null, canNominate: false, moderator: canOrganize(viewer.id, roles), ...choices, board: [], reachouts: [], interest: [], pendingGuestCount: 0 });
-  const { doc, ownId, db } = await readerContext(request, env, viewer);
-  const { doc: canonicalDoc } = await storedDirectory(request, env);
+  const { doc, canonicalDoc, ownId, db } = await readerDirectory(request, env, viewer);
   const members = listedMembers(canonicalDoc, {}, roles);
   const optOut = new Set(canonicalDoc.optOut || []);
-  const moderator = canOrganize(viewer.id, roles) && !(await db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(viewer.id).first());
   const listedSelf = Boolean(ownId && !doc.demo && members.has(ownId));
-  const guests = await guestList(db, ownId || '');
-  const board = await openingBoard(db, ownId);
-  const reachouts = ownId ? await reachoutsTo(db, ownId) : [];
+  const [omitted, guests, board, reachouts, sharing, interest, guestCount] = await Promise.all([
+    canOrganize(viewer.id, roles) && db.prepare('SELECT 1 FROM catalog_omissions WHERE member_id = ?').bind(viewer.id).first(),
+    guestList(db, ownId || ''),
+    openingBoard(db, ownId),
+    ownId ? reachoutsTo(db, ownId) : [],
+    ownId ? guestSharing(db, ownId) : null,
+    ownId ? interestOf(db, ownId) : [],
+    listedSelf ? pendingGuestCount(db, ownId, { members, roles, optOut }) : 0,
+  ]);
+  const moderator = canOrganize(viewer.id, roles) && !omitted;
   const inNow = await admittedGuestIds(db, [...board, ...reachouts].map((item) => item.guestId), members, roles, optOut);
   return json({
     guests: guests.map((guest) => guestShown(guest, members, moderator, roles, optOut)),
-    sharing: ownId && !doc.demo ? await guestSharing(db, ownId) : null,
+    sharing,
     canNominate: listedSelf, moderator, ...choices,
     board: board.filter((opening) => inNow.has(opening.guestId)).map(({ guestId, ...opening }) => opening),
     reachouts: reachouts.filter((item) => inNow.has(item.guestId) || (item.status === 'accepted' && !item.retracted)).map(({ guestId, memberId, ...item }) => item),
     // Posts the reader noted interest in, closed/hidden ones too, so the note can always be deleted.
-    interest: ownId ? await interestOf(db, ownId) : [],
-    pendingGuestCount: listedSelf ? await pendingGuestCount(db, ownId, { members, roles, optOut }) : 0,
+    interest,
+    pendingGuestCount: guestCount,
   });
 }
 
 // What the reader shows guests: { shares: ['page', 'launches', 'asks', 'reach'], age: true | false }.
 async function saveSharing(request, env) {
-  const { refusal, input, ownId, db, viewer } = await launchOwnerInput(request, env);
+  const { refusal, input, ownId, db, canonicalDoc } = await launchOwnerInput(request, env);
   if (refusal) return refusal;
   // Unlisted retained-only members may turn sharing off (shares: []), but not turn sharing on.
   if (Array.isArray(input.shares) && input.shares.length) {
-    const { doc: canonicalDoc } = await storedDirectory(request, env);
     if (!listedMembers(canonicalDoc, {}, rolesFor(env)).has(ownId)) {
       return json({ message: 'You need a catalog entry of your own for this.' }, 403);
     }
@@ -2243,8 +2227,7 @@ async function guestAction(request, env) {
   if (!env.DB) return json({ message: 'Saving is unavailable.' }, 503);
   const { problem, input } = await readJson(request);
   if (problem) return problem;
-  const { doc, ownId, db } = await readerContext(request, env, viewer);
-  const { doc: canonicalDoc } = await storedDirectory(request, env);
+  const { doc, canonicalDoc, ownId, db } = await readerDirectory(request, env, viewer);
   const roles = rolesFor(env);
   const members = listedMembers(canonicalDoc, {}, roles);
   const optOut = new Set(canonicalDoc.optOut || []);

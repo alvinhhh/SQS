@@ -5,6 +5,7 @@
 // moderator hid, nobody who left the catalog, and no private intro requests. It names people only
 // where members already see their names (the authors of the most upvoted launches).
 
+import { readBatch } from './d1-reads.js';
 import { notHidden } from './moderation.js';
 import { pacificTodayDate, parseCatalogDay, sundayWeekOf } from './sunday-log.js';
 import { pacificIsoDay, radarFeed } from './radar.js';
@@ -56,22 +57,42 @@ export async function organizerStats(db, members, { now = Date.now() } = {}) {
 
   if (!db) return emptyStats(weeks, students.length, listed.length - students.length, subjects);
 
-  const { results: launches } = await db.prepare(`SELECT l.id, l.member_id, l.day, l.title,
-      (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes
-    FROM member_launches l WHERE ${PUBLIC_PAGE('l.member_id')} AND ${notHidden('launch', 'l.id')}`).all();
+  // Only the aggregate statistics depend on these reads. The moderation queue
+  // can still load if this batch fails.
+  const [activity, contacts, wishlist, radar] = await Promise.all([
+    readBatch(db, [
+      db.prepare(`SELECT l.id, l.member_id, l.day, l.title,
+          (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes
+        FROM member_launches l WHERE ${PUBLIC_PAGE('l.member_id')} AND ${notHidden('launch', 'l.id')}`),
+      db.prepare(`SELECT u.member_id, u.day FROM launch_updates u
+        WHERE ${PUBLIC_PAGE('u.member_id')} AND ${notHidden('launch-update', 'u.id')} AND ${notHidden('launch', 'u.launch_id')}`),
+      db.prepare(`SELECT u.member_id, u.day FROM profile_updates u
+        WHERE u.deleted = 0 AND ${PUBLIC_PAGE('u.member_id')} AND ${notHidden('update', 'u.seq')}`),
+      db.prepare(`SELECT a.member_id, a.created, a.expires, a.kind, a.resolved FROM member_asks a
+        WHERE ${PUBLIC_PAGE('a.member_id')} AND ${notHidden('ask', 'a.id')}`),
+      db.prepare(`SELECT c.member_id, c.created FROM comments c
+        LEFT JOIN member_launches l ON l.id = c.launch_id LEFT JOIN profile_updates p ON p.seq = c.profile_update_id
+        WHERE c.body <> '' AND ${notHidden('comment', 'c.id')} AND ${PUBLIC_PAGE('COALESCE(l.member_id, p.member_id)')}
+          AND (c.launch_id IS NULL OR ${notHidden('launch', 'c.launch_id')})
+          AND (c.launch_update_id IS NULL OR ${notHidden('launch-update', 'c.launch_update_id')})
+          AND (c.profile_update_id IS NULL OR ${notHidden('update', 'c.profile_update_id')})
+        UNION ALL SELECT c.member_id, c.created FROM ask_comments c JOIN member_asks a ON a.id = c.ask_id
+        WHERE c.body <> '' AND ${notHidden('ask-comment', 'c.id')} AND ${notHidden('ask', 'a.id')} AND ${PUBLIC_PAGE('a.member_id')}`),
+      db.prepare(`SELECT p.member_id FROM member_pages p WHERE p.readme <> '' AND p.visibility = 'sqs'
+        AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id) AND ${notHidden('page', 'p.member_id')}`),
+    ]),
+    visibleContacts(db, null, members),
+    visibleWishlist(db, null, members),
+    radarFeed(db, null, members, () => ({}), { now }),
+  ]);
+  const [launches, launchUpdates, progress, asks, comments, pages] = activity.map(row => row.results);
   const shownLaunches = launches.filter((row) => members.has(row.member_id));
   for (const row of shownLaunches) count('launches', weekOfDay(row.day), row.member_id);
 
-  const { results: launchUpdates } = await db.prepare(`SELECT u.member_id, u.day FROM launch_updates u
-    WHERE ${PUBLIC_PAGE('u.member_id')} AND ${notHidden('launch-update', 'u.id')} AND ${notHidden('launch', 'u.launch_id')}`).all();
   for (const row of launchUpdates) if (members.has(row.member_id)) count('launchUpdates', weekOfDay(row.day), row.member_id);
 
-  const { results: progress } = await db.prepare(`SELECT u.member_id, u.day FROM profile_updates u
-    WHERE u.deleted = 0 AND ${PUBLIC_PAGE('u.member_id')} AND ${notHidden('update', 'u.seq')}`).all();
   for (const row of progress) if (members.has(row.member_id)) count('progressUpdates', weekOfDay(row.day), row.member_id);
 
-  const { results: asks } = await db.prepare(`SELECT a.member_id, a.created, a.expires, a.kind, a.resolved FROM member_asks a
-    WHERE ${PUBLIC_PAGE('a.member_id')} AND ${notHidden('ask', 'a.id')}`).all();
   const openAsks = Object.fromEntries(ASK_KINDS.map((kind) => [kind, 0]));
   let resolvedAsks = 0;
   for (const row of asks) {
@@ -81,26 +102,9 @@ export async function organizerStats(db, members, { now = Date.now() } = {}) {
     else if (Number(row.expires) > now && Object.hasOwn(openAsks, row.kind)) openAsks[row.kind]++;
   }
 
-  // A comment counts when members can read it: its post is on a page members can see and neither
-  // the comment nor its post was hidden.
-  const { results: comments } = await db.prepare(`SELECT c.member_id, c.created FROM comments c
-    LEFT JOIN member_launches l ON l.id = c.launch_id LEFT JOIN profile_updates p ON p.seq = c.profile_update_id
-    WHERE c.body <> '' AND ${notHidden('comment', 'c.id')} AND ${PUBLIC_PAGE('COALESCE(l.member_id, p.member_id)')}
-      AND (c.launch_id IS NULL OR ${notHidden('launch', 'c.launch_id')})
-      AND (c.launch_update_id IS NULL OR ${notHidden('launch-update', 'c.launch_update_id')})
-      AND (c.profile_update_id IS NULL OR ${notHidden('update', 'c.profile_update_id')})
-    UNION ALL SELECT c.member_id, c.created FROM ask_comments c JOIN member_asks a ON a.id = c.ask_id
-    WHERE c.body <> '' AND ${notHidden('ask-comment', 'c.id')} AND ${notHidden('ask', 'a.id')} AND ${PUBLIC_PAGE('a.member_id')}`).all();
   for (const row of comments) if (members.has(row.member_id)) count('comments', weekOfTime(row.created), row.member_id);
 
-  const contacts = await visibleContacts(db, null, members);
-  const wishlist = await visibleWishlist(db, null, members);
   const byCategory = (items) => Object.fromEntries(CATEGORIES.map((c) => [c, items.filter((item) => item.category === c).length]));
-
-  const radar = await radarFeed(db, null, members, () => ({}), { now });
-
-  const { results: pages } = await db.prepare(`SELECT p.member_id FROM member_pages p WHERE p.readme <> '' AND p.visibility = 'sqs'
-    AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id) AND ${notHidden('page', 'p.member_id')}`).all();
 
   const recent = shownLaunches.filter((row) => {
     const parsed = parseCatalogDay(row.day);

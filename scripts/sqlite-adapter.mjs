@@ -20,7 +20,11 @@ export function d1Adapter(sqlite) {
         async all() { return { results: statement().all(...bindings) }; },
         async first() { return statement().get(...bindings) || null; },
         async run() { return query.execute(); },
-        execute() { return { meta: { changes: Number(statement().run(...bindings).changes) } }; },
+        execute() {
+          const prepared = statement();
+          if (prepared.columns().length) return { results: prepared.all(...bindings), meta: { changes: 0 } };
+          return { meta: { changes: Number(prepared.run(...bindings).changes) } };
+        },
       };
       return query;
     },

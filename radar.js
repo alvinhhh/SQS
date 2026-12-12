@@ -1,3 +1,4 @@
+import { readBatch } from './d1-reads.js';
 // Live "Now" status and City / Travel Radar:
 // - Opt-in 1-line "what I'm building" / "what I'm looking for" status
 // - Opt-in current city and "open to meet" toggle (separate from intro location)
@@ -159,12 +160,12 @@ export async function statusesFor(db, memberIds, ownId) {
 // Single member's live status and upcoming/active trips for their profile page.
 export async function statusAndTripsFor(db, memberId, own, now = Date.now()) {
   const today = pacificIsoDay(now);
-  const statusRow = await db.prepare(
-    'SELECT building, looking_for, city, city_key, open_to_meet, updated, revision FROM member_status WHERE member_id = ?'
-  ).bind(memberId).first();
-  const { results: tripRows } = await db.prepare(
-    'SELECT id, city, city_key, start_day, end_day, note, revision FROM member_trips WHERE member_id = ? AND end_day >= ? ORDER BY start_day ASC, id ASC'
-  ).bind(memberId, today).all();
+  const [{ results: [statusRow] }, { results: tripRows }] = await readBatch(db, [
+    db.prepare('SELECT building, looking_for, city, city_key, open_to_meet, updated, revision FROM member_status WHERE member_id = ?')
+      .bind(memberId),
+    db.prepare('SELECT id, city, city_key, start_day, end_day, note, revision FROM member_trips WHERE member_id = ? AND end_day >= ? ORDER BY start_day ASC, id ASC')
+      .bind(memberId, today),
+  ]);
   return {
     status: readStatusRow(statusRow, own),
     trips: (tripRows || []).map((row) => readTripRow(row, own)),
@@ -356,19 +357,17 @@ function pickCityLabel(labels) {
 }
 
 // Complete Radar payload: Live Now feed, City clusters, upcoming Trips, and viewer Overlaps.
-export async function radarFeed(db, ownId, members, byline, { city = '', q = '', openToMeet = false, now = Date.now() } = {}) {
+export async function radarFeed(db, ownId, members, byline, { city = '', q = '', openToMeet = false, now = Date.now(), prepareBylines } = {}) {
   const today = pacificIsoDay(now);
   const who = ownId || '';
 
-  const { results: statusRows } = await db.prepare(
-    `SELECT s.member_id, s.building, s.looking_for, s.city, s.city_key, s.open_to_meet, s.updated, s.revision
-     FROM member_status s WHERE ${SHOWN_STATUS} ORDER BY s.updated DESC, s.member_id ASC`
-  ).bind(who).all();
-
-  const { results: tripRows } = await db.prepare(
-    `SELECT t.id, t.member_id, t.city, t.city_key, t.start_day, t.end_day, t.note, t.revision
-     FROM member_trips t WHERE t.end_day >= ? AND ${SHOWN_TRIP} ORDER BY t.start_day ASC, t.id ASC`
-  ).bind(today, who).all();
+  const [{ results: statusRows }, { results: tripRows }, { results: pastTrips } = { results: [] }] = await readBatch(db, [
+    db.prepare(`SELECT s.member_id, s.building, s.looking_for, s.city, s.city_key, s.open_to_meet, s.updated, s.revision
+      FROM member_status s WHERE ${SHOWN_STATUS} ORDER BY s.updated DESC, s.member_id ASC`).bind(who),
+    db.prepare(`SELECT t.id, t.member_id, t.city, t.city_key, t.start_day, t.end_day, t.note, t.revision
+      FROM member_trips t WHERE t.end_day >= ? AND ${SHOWN_TRIP} ORDER BY t.start_day ASC, t.id ASC`).bind(today, who),
+    ...(ownId ? [db.prepare('SELECT * FROM member_trips WHERE member_id = ? AND end_day < ? ORDER BY end_day DESC').bind(ownId, today)] : []),
+  ]);
 
   const statuses = (statusRows || [])
     .filter((row) => members.has(row.member_id))
@@ -408,6 +407,7 @@ export async function radarFeed(db, ownId, members, byline, { city = '', q = '',
     bucket.memberIds.add(t.memberId);
   }
 
+  if (prepareBylines) await prepareBylines([...statuses, ...trips].map(row => row.memberId));
   const decorateMember = (memberId, extra = {}) => ({
     ...byline(memberId),
     ...(memberId === ownId ? { you: true } : {}),
@@ -596,7 +596,7 @@ export async function radarFeed(db, ownId, members, byline, { city = '', q = '',
     overlaps,
     myStatus,
     myTrips,
-    myPastTrips: ownId ? (await db.prepare('SELECT * FROM member_trips WHERE member_id = ? AND end_day < ? ORDER BY end_day DESC').bind(ownId, today).all()).results.map(row => readTripRow(row, true)) : [],
+    myPastTrips: pastTrips.map(row => readTripRow(row, true)),
     totals: {
       nowCount: statuses.filter((s) => s.building || s.lookingFor).length,
       cityCount: cityBuckets.size,

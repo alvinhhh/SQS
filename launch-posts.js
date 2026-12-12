@@ -6,6 +6,7 @@
 // The body goes through readme.js exactly as a README does: parsed once when it is saved, kept as
 // a tree of plain data, never sent to a browser as HTML.
 
+import { coauthorsOf } from './collab.js';
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
 import { linkedUpdate } from './profiles.js';
@@ -58,8 +59,19 @@ async function withUpdateDays(db, lines, readerId = '') {
     AND (member_id = ? OR ${notHidden('launch-update', 'launch_updates.id')}) ORDER BY id`)
     .bind(JSON.stringify(lines.map((line) => line.id)), readerId || '').all();
   const days = new Map();
-  for (const { launchId, day } of results) days.set(launchId, [...(days.get(launchId) || []), day]);
+  for (const { launchId, day } of results) {
+    if (!days.has(launchId)) days.set(launchId, []);
+    days.get(launchId).push(day);
+  }
   return lines.map((line) => (days.has(line.id) ? { ...line, updateDays: days.get(line.id) } : line));
+}
+
+async function launchSummaries(db, lines, reader, includeCoauthors) {
+  const [launches, contributors] = await Promise.all([
+    withUpdateDays(db, lines, reader),
+    includeCoauthors ? coauthorsOf(db, lines.map(line => line.id)) : null,
+  ]);
+  return { launches, ...(contributors ? { contributors } : {}) };
 }
 
 // One member's launches, newest first.
@@ -69,14 +81,15 @@ export async function launchesBy(db, memberId, readerId) {
   return withUpdateDays(db, results.map(readLine), readerId);
 }
 
-// Specific launches by ID (e.g. co-authored launches on a profile) in one batched query.
-export async function launchesByIds(db, ids, readerId) {
-  const wanted = [...new Set(ids.map(Number).filter((id) => wholeNumber(id, 1)))];
-  if (!wanted.length) return [];
+// A profile shows the member's own launches and up to 50 they co-wrote. Check
+// visibility for each original author before fetching any update dates.
+export async function profileLaunches(db, memberId, readerId) {
   const reader = readerId || '';
-  const { results } = await db.prepare(`${SELECTED} WHERE l.id IN (SELECT value FROM json_each(?)) AND ${SHOWN} ORDER BY l.id DESC`)
-    .bind(reader, JSON.stringify(wanted), reader).all();
-  return withUpdateDays(db, results.map(readLine), reader);
+  const { results } = await db.prepare(`${SELECTED} WHERE (l.member_id = ? OR l.id IN (
+      SELECT launch_id FROM launch_coauthors WHERE member_id = ? AND status = 'accepted'
+      ORDER BY launch_id DESC LIMIT 50))
+    AND ${SHOWN} ORDER BY l.id DESC`).bind(reader, memberId, memberId, reader).all();
+  return launchSummaries(db, results.map(readLine), reader, true);
 }
 
 // Everyone's, a page at a time: newest first, or the most upvoted first. `next` is what the
@@ -87,7 +100,7 @@ export async function launchesByIds(db, ids, readerId) {
 // are in the directory, not here, so whoever calls this finds them). `onlyMembers`, when given,
 // keeps the list to launches by those members before it is cut into pages (guests: only members
 // who share their launches), so no page comes back empty and no cursor points past what is shown.
-export async function launchFeed(db, readerId, { sort = 'new', next = null, q = '', authors = [], onlyMembers = null } = {}) {
+export async function launchFeed(db, readerId, { sort = 'new', next = null, q = '', authors = [], onlyMembers = null, includeCoauthors = false } = {}) {
   const top = sort === 'top';
   const from = next === null || next === '' ? null : Number(next);
   if (from !== null && (!wholeNumber(from, 1) || (top && from > 5000))) return { status: 400, message: 'That page of launches could not be found.' };
@@ -109,14 +122,14 @@ export async function launchFeed(db, readerId, { sort = 'new', next = null, q = 
   if (top) values.push(from || 0);
   const { results } = await db.prepare(`${SELECTED} WHERE ${where.join(' AND ')} ORDER BY ${top ? 'votes DESC, ' : ''}l.id DESC LIMIT ${PAGE_SIZE + 1}${top ? ' OFFSET ?' : ''}`)
     .bind(...values).all();
-  const launches = await withUpdateDays(db, results.slice(0, PAGE_SIZE).map(readLine), reader);
+  const summary = await launchSummaries(db, results.slice(0, PAGE_SIZE).map(readLine), reader, includeCoauthors);
   const more = results.length > PAGE_SIZE;
-  return { status: 200, launches, next: !more ? null : top ? (from || 0) + PAGE_SIZE : launches.at(-1).id };
+  return { status: 200, ...summary, next: !more ? null : top ? (from || 0) + PAGE_SIZE : summary.launches.at(-1).id };
 }
 
 // One launch in full, if the reader may see it: its line, its body as a tree, the markdown, and
 // the updates its author has added.
-export async function launchFor(db, id, readerId) {
+export async function launchFor(db, id, readerId, { includeUpdates = true } = {}) {
   const launchId = Number(id);
   if (!wholeNumber(launchId, 1)) return null;
   const row = await db.prepare(`${select(' l.body, l.tree, l.rendered, p.links AS projectLinks,')} WHERE l.id = ? AND ${SHOWN}`)
@@ -131,7 +144,7 @@ export async function launchFor(db, id, readerId) {
     try { tree = JSON.parse(stored); } catch { /* rebuilt below */ }
   }
   if (!Array.isArray(tree)) tree = treeOf(body);
-  return { ...readLine(line), body, tree, links, updates: await launchUpdates(db, launchId, readerId) };
+  return { ...readLine(line), body, tree, links, updates: includeUpdates ? await launchUpdates(db, launchId, readerId) : [] };
 }
 
 // { title, tagline, body, projectId } checked, or { problem } saying why not.
