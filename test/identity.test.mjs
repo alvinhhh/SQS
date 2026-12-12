@@ -134,8 +134,39 @@ async function fixture(t) {
     }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), env, { waitUntil() {} });
     return response;
   }
-  return { sqlite, db, env, request };
+  return { sqlite, db, doc, env, request };
 }
+
+test('the Contributor badge follows a member across the catalog without granting a role', async (t) => {
+  const f = await fixture(t);
+  f.doc.students[0].badge = 'Contributor';
+  f.doc.students[1].badge = 'Another badge';
+  const directory = await (await f.request('/api/directory', { query: { q: 'contributor' } })).json();
+  assert.equal(directory.matched, 1);
+  assert.equal(directory.entries[0].name, 'One');
+  assert.equal(directory.entries[0].flair, 'Contributor');
+  assert.equal(directory.entries[0].mod, undefined);
+  assert.equal(directory.entries[0].staff, undefined);
+  assert.equal(directory.organizer, undefined);
+  assert.equal((await f.request('/api/organizer')).status, 403);
+
+  const key = await profileKey('42');
+  const profile = await (await f.request('/api/profile', { member: JB, query: { key } })).json();
+  assert.equal(profile.person.flair, 'Contributor');
+  const posted = await f.request('/api/me/launches', { method: 'POST', body: { title: 'Ship', body: 'It works.', requestId: randomUUID() } });
+  const { launch } = await posted.json();
+  assert.equal(launch.authorFlair, 'Contributor');
+  assert.equal(launch.authorMod, undefined);
+  const comment = await f.request('/api/me/comments', { method: 'POST', body: { kind: 'launch', id: launch.id, text: 'Thanks', requestId: randomUUID() } });
+  const [mine] = (await comment.json()).comments;
+  assert.equal(mine.authorFlair, 'Contributor');
+  assert.equal(mine.authorMod, undefined);
+  f.doc.students[0].badge = 'Another badge';
+  f.doc.students[1].badge = 'Contributor';
+  const people = listedMembers(f.doc, { id: '42' }, new Map([[JB, { group: 'mod', flair: 'Guide' }]]));
+  assert.deepEqual(people.get('42').identity, {});
+  assert.deepEqual(people.get(JB).identity, { flair: 'Guide', mod: true });
+});
 
 // Fakes Discord's sign-in for an account with the given ID and profile picture.
 function fakeDiscord(t, user, pictures = {}) {

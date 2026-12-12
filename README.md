@@ -75,10 +75,10 @@ Discord profile picture from the same answer is kept in D1 (`member_avatars`) an
 
 Operator-configured roles live in the `CATALOG_ROLES` Worker secret (JSON mapping Discord IDs to
 `{ "flair": "...", "group": "mod" | "staff" }`; see `.dev.vars.example`). No Discord IDs are committed
-to public source. Everyone with a role is a moderator and sees `/organizer`. Academy staff get their
-own flair and are listed apart from SQS members as the Academy team above the directory, while still
-being matched and ranked like everyone else (with the 50% staff-to-staff discount) in "For you" and
-Top 5. The local preview (`npm run dev:preview`) gives fictional members stand-in roles through
+to public source. Everyone with a role is a moderator and sees `/organizer`. Display badges such as
+Contributor do not grant a role. Academy staff have their own flair within the main directory.
+They participate in "For you" and Top 5 with a 50% staff-to-staff discount.
+The local preview (`npm run dev:preview`) gives fictional members stand-in roles through
 `PREVIEW_ROLES`.
 
 ## Moderation and the organizer view
@@ -397,7 +397,9 @@ entries. Without it the site works the same, just without the "For you" order.
 
 `private/` is git-ignored. The live site picks up a push on the next page load. An entry can carry an
 optional `"badge"`, a short label such as `"Academy Staff"` that is shown next to the name and can be
-searched for. The badge is never sent to Jev. Add `-- --local` to either
+searched for. A `"Contributor"` badge also appears on profiles and bylines. It grants no
+moderation or organizer permissions. A configured role takes precedence on bylines.
+The badge is never sent to Jev. Add `-- --local` to either
 command to work against the local store that `npm run dev` reads.
 
 ## Tests

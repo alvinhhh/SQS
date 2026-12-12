@@ -94,6 +94,7 @@
   .entry:first-child, #list:empty + #empty { border-top-width: 5px; }
   .entry h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; overflow-wrap: anywhere; }
   .facts { display: flex; flex-direction: column; margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts .flair { margin-bottom: 3px; }
   .facts .handle { color: var(--ink); }
   .facts .hide { margin-left: 4px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; color: var(--ink); }
   /* Removing your own age, school year or location: the words are underlined in your intro, and a
@@ -190,7 +191,8 @@
     .status { margin-top: 12px; }
     .tools { flex: 1 0 100%; margin-top: 10px; }
     .entry, #empty { padding-bottom: 32px; }
-    .facts { flex-direction: row; flex-wrap: wrap; gap: 0 14px; }
+    .facts { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+    .facts .flair { margin-bottom: 0; }
     .tags { margin-top: 4px; }
     #member-tags { margin: 6px 0 0; }
     .intro { margin-top: 12px; }
@@ -234,7 +236,7 @@
         <a href="/local">Local</a>
       </nav>
       <input id="q" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Search subjects, names, anything" aria-label="Search the catalog">
+             placeholder="Search names or subjects" aria-label="Search names, subjects and introductions">
       <div id="subjects" role="group" aria-label="Filter by subject"></div>
     </div>
   </header>
@@ -548,7 +550,7 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
     var side = el('div', 'side');
     side.append(avatar(person.name, person.avatar, 'large'));
     if (person.you) side.append(el('span', 'you', 'You'));
-    if (person.badge) side.append(el('span', 'badge', person.badge));
+    if (person.badge && person.badge !== person.flair) side.append(el('span', 'badge', person.badge));
     var name = el('h2');
     var nameText = highlight(person.name, terms);
     if (/^\/profile#[0-9a-f]{64}$/.test(person.catalogProfileUrl || '')) {

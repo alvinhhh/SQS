@@ -708,6 +708,38 @@ test('a rejected guest link leaves a signed-out page without an automatic redemp
   assert.equal(page.storage.has('sqs-return'), false);
 });
 
+test('member labels appear once and comment actions survive wrapping and cancellation', async () => {
+  const index = openPage('index');
+  const data = directory();
+  Object.assign(data.entries[0], { badge: 'Contributor', flair: 'Contributor' });
+  await index.answer('/api/directory', data);
+  assert.equal(index.find('.entry .side').textContent.split('Contributor').length - 1, 1);
+  assert.equal(index.find('.entry .flair').className, 'flair');
+
+  const page = openPage('asks');
+  const ask = { id: 8, title: 'Example', author: 'Sample', profileUrl: '/profile#' + 'a'.repeat(64), body: 'Text', kind: 'offer', day: '12/1/26' };
+  await page.answer('/api/asks', { asks: [ask], mine: {} });
+  assert.equal(page.find('.by .author-label a').getAttribute('href'), ask.profileUrl);
+  const thread = page.find('.discussion');
+  thread.open = true;
+  page.fire(thread, 'toggle');
+  const comment = { id: 3, created: Date.now(), username: 'sample_member', authorFlair: 'Contributor', body: 'Example', canDelete: true };
+  await page.answer('/api/comments', { count: 1, comments: [comment], canPost: true });
+  const label = page.find('.byline .author-label', thread);
+  assert.equal(page.find('strong', label).textContent, '@sample_member');
+  assert.equal(page.find('.avatar', label).getAttribute('aria-hidden'), 'true');
+  assert.equal(page.find('.byline .flair', thread).textContent, 'Contributor');
+  const meta = page.find('.comment-meta', thread);
+  assert.ok(page.find('time', meta).dateTime);
+  page.button('Report', meta).click();
+  assert.equal(page.find('.report-form', meta).hidden, false);
+  page.button('Cancel', meta).click();
+  page.button('Delete', meta).click();
+  page.button('Cancel', page.find('.comment-list', thread)).click();
+  assert.equal(page.find('.byline .author-label strong', thread).textContent, '@sample_member');
+  assert.equal(page.requests('/api/me/comments').length, 0);
+});
+
 test('malformed comment data leaves retry available and a failed comment save preserves the draft', async () => {
   const page = openPage('asks');
   const ask = { id: 8, title: 'Example', body: 'Text', kind: 'offer', day: '12/1/26' };

@@ -106,14 +106,14 @@
   .match-wish strong { color: var(--ink); }
   .path-list { margin: 0; padding: 0; list-style: none; }
   .path-item + .path-item { margin-top: 10px; }
-  .path-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
+  .path-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
   .path-note { margin: 3px 0 0; font-size: 14px; color: var(--quiet); white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* ---------- connectors inside a target card ---------- */
   .connectors { margin: 14px 0 0; padding: 0; list-style: none; }
   .connector { padding-top: 12px; margin-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
   .connector:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
-  .connector-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
+  .connector-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 15px; overflow-wrap: anywhere; }
   .who { font-weight: 700; letter-spacing: -0.01em; }
   .handle { color: var(--quiet); font-size: 14px; }
   .day { color: var(--quiet); font-size: 13px; }
@@ -123,7 +123,7 @@
   .pill.met, .pill.declined, .pill.withdrawn { border: 1px solid var(--quiet); color: var(--quiet); }
   .pill.accepted { background: var(--ink); color: var(--paper); }
   .copy { max-width: 66ch; margin: 6px 0 0; font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 10px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 10px 0 0; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
   .by .who { color: var(--ink); font-size: 15px; }
   .actions { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 14px; }
 
@@ -229,7 +229,7 @@
       </nav>
       <div id="controls" hidden>
         <input id="q" type="search" autocomplete="off" spellcheck="false"
-               placeholder="Search people, orgs, handles, notes" aria-label="Search contacts">
+               placeholder="Search contacts" aria-label="Search contacts">
         <div class="filter-row">
           <div id="categories" role="group" aria-label="Filter by category"></div>
           <button type="button" id="mine-only" class="toggle" aria-pressed="false" hidden>Mine only</button>

@@ -62,6 +62,15 @@ export function flair(who) {
 // The picture that goes before a byline's name.
 export const authorAvatar = (item, size = '') => avatar(item && item.author, item && item.authorAvatar, size);
 
+// Keep the picture and its label together when the rest of a byline wraps.
+export function authorLabel(item, label) {
+  const group = element('span', 'author-label');
+  const name = item?.author || item?.username || 'A member';
+  group.append(avatar(name, item?.authorAvatar), label ||
+    (item?.profileUrl ? pageLink(name, item.profileUrl, 'who') : element('span', 'who', name)));
+  return group;
+}
+
 // ---------- reporting a post to the moderators ----------
 
 const REASON_LABELS = {
@@ -85,7 +94,7 @@ export function reportControl(kind, id) {
   const note = element('input');
   note.type = 'text';
   note.maxLength = 500;
-  note.placeholder = 'Anything a moderator should know (optional)';
+  note.placeholder = 'Optional note';
   note.setAttribute('aria-label', 'Note for the moderators');
   const issue = issueLine();
   const close = () => { form.hidden = true; open.hidden = false; showMessage(issue); open.focus(); };
@@ -867,16 +876,18 @@ export function commentThread(kind, parent, expanded = false) {
   function row(comment) {
     const item = element('li');
     const by = element('div', 'byline');
+    const meta = element('span', 'comment-meta');
     const time = element('time', '', commentTime.format(comment.created));
     time.dateTime = new Date(comment.created).toISOString();
-    by.append(avatar(comment.username, comment.authorAvatar), element('strong', '', '@' + comment.username));
+    by.append(authorLabel(comment, element('strong', '', '@' + comment.username)));
     const role = flair(comment);
     if (role) by.append(role);
-    by.append(time);
-    if (canPost && !comment.mine) by.append(button('Reply', () => compose(comment.username)));
-    if (!comment.mine) by.append(reportControl(kind === 'ask' ? 'ask-comment' : 'comment', comment.id));
+    by.append(meta);
+    meta.append(time);
+    if (canPost && !comment.mine) meta.append(button('Reply', () => compose(comment.username)));
+    if (!comment.mine) meta.append(reportControl(kind === 'ask' ? 'ask-comment' : 'comment', comment.id));
     if (comment.canDelete) {
-      by.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
+      meta.append(button('Delete', () => confirming(by, 'Delete this comment?', 'Delete comment', async () => {
         if (busy) return;
         busy = true;
         try {

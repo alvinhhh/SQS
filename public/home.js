@@ -118,10 +118,11 @@ function personRow(person) {
   const li = element('li');
   li.append(avatar(person.name, person.avatar));
   const text = element('div');
-  const name = linkOr(person.name, person.profileUrl, 'name');
-  text.append(name);
+  const by = element('div', 'by');
+  by.append(linkOr(person.name, person.profileUrl, 'name'));
   const tag = flair(person);
-  if (tag) text.append(' ', tag);
+  if (tag) by.append(tag);
+  text.append(by);
   text.append(element('span', 'sub', ['@' + person.discord, ...(person.subjects || [])].filter(Boolean).join(' · ')));
   li.append(text);
   return li;

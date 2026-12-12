@@ -8,7 +8,6 @@
   justify-content: center;
   width: 22px;
   height: 22px;
-  margin-right: 6px;
   overflow: hidden;
   vertical-align: middle;
   border-radius: 0;
@@ -24,11 +23,20 @@
 .avatar.large { width: 48px; height: 48px; margin: 0 0 8px; font-size: 17px; }
 .avatar.huge { width: 72px; height: 72px; margin: 0 0 10px; font-size: 24px; }
 
+.author-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
 .flair {
   display: inline-block;
-  align-self: flex-start;
   width: fit-content;
-  margin: 0 0 0 6px;
+  max-width: 100%;
   padding: 0 4px;
   border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent);
   border-radius: 0;
@@ -36,7 +44,8 @@
   font: 700 10px/1.6 "Helvetica Neue", Helvetica, Arial, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   vertical-align: 1px;
 }
 /* The people who built and run the catalog. */
@@ -44,8 +53,7 @@
 /* Founders and staff of the Academy. */
 .flair.staff { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 
-.facts .flair { margin: 0 0 3px; }
-.by > .flair:first-child { margin-left: 0; }
+.by, .person-head, .peer-chip, .builders-inline li { overflow-wrap: anywhere; }
 .side > .avatar.large { display: flex; }
 
 /* Reporting a post, and the note on a post a moderator hid. */

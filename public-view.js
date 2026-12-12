@@ -564,9 +564,11 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
 // Academy team, and the page's address for their Discord profile picture. Never the Discord ID.
 function identityOf(student, roles, avatars) {
   const role = flairOf(student.id, roles);
+  // Contributor is also a display badge. Only configured roles grant moderation access.
+  const flair = role.flair || (badgeOf(student) === 'Contributor' ? 'Contributor' : '');
   const avatar = avatars && avatars.get(student.id);
   return {
-    ...(role.flair ? { flair: role.flair } : {}),
+    ...(flair ? { flair } : {}),
     ...(role.mod ? { mod: true } : {}),
     ...(isStaffEntry(student, roles) ? { staff: true } : {}),
     ...(avatar ? { avatar } : {}),

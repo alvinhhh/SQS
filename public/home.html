@@ -62,9 +62,10 @@
   .scopes button[aria-pressed="true"] { font-weight: 700; text-decoration: none; background: var(--mark); color: var(--on-mark); padding: 0 5px; margin: 0 -5px; }
 
   .feed { list-style: none; margin: 0; padding: 0; }
-  .feed > li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 4px 14px; padding: 14px 0 15px; border-bottom: 1px solid var(--rule); }
-  .feed .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; }
-  .feed .by .name { font-weight: 700; }
+  .feed > li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; padding: 14px 0 15px; border-bottom: 1px solid var(--rule); }
+  .by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .feed .by { font-size: 14px; }
+  .feed .by .name { font-weight: 700; overflow-wrap: anywhere; }
   .feed .kind { display: inline-block; padding: 0 5px; background: var(--ink); color: var(--paper); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
   .feed .day { color: var(--quiet); }
   .feed .title { display: block; margin: 4px 0 0; font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.01em; }
@@ -73,9 +74,9 @@
   .feed .meta button { color: var(--quiet); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
   .feed .meta button[aria-pressed="true"] { color: var(--ink); font-weight: 700; }
   .people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 22px; }
-  .people li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 2px 12px; align-items: center; }
-  .people .name { font-weight: 700; }
-  .people .sub { display: block; color: var(--quiet); font-size: 13px; }
+  .people li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; align-items: center; }
+  .people .name { font-weight: 700; overflow-wrap: anywhere; }
+  .people .sub { display: block; overflow-wrap: anywhere; color: var(--quiet); font-size: 13px; }
   .results h3 { margin: 26px 0 6px; font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
   .results h3:first-child { margin-top: 0; }
   .more { margin-top: 18px; font-size: 14px; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -120,7 +121,7 @@
       <p id="notice" role="status" hidden></p>
       <h1>Feed</h1>
       <p class="lede">What SQS members are shipping and asking for, newest first. Search finds members, launches, asks and offers, updates and projects.</p>
-      <input id="q" class="search" type="search" autocomplete="off" spellcheck="false" placeholder="Search members, launches, asks, updates, projects" aria-label="Search the whole catalog" aria-keyshortcuts="/" maxlength="80">
+      <input id="q" class="search" type="search" autocomplete="off" spellcheck="false" placeholder="Search the catalog" aria-label="Search the catalog" aria-keyshortcuts="/" maxlength="80">
       <div id="scopes" class="scopes" role="group" aria-label="Which posts">
         <button type="button" data-scope="all" aria-pressed="true">Everyone</button>
         <button type="button" data-scope="following" aria-pressed="false" hidden>Following</button>

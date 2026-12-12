@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorAvatar, authorLabel, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const PROFILE_URL = /^\/profile#[0-9a-f]{64}$/;
@@ -191,7 +191,7 @@ function paintCityPills() {
 
 function peerChip(peer, metaText) {
   const chip = element('span', 'peer-chip');
-  chip.append(authorAvatar(peer), safeProfileLink(peer.author, peer.profileUrl));
+  chip.append(authorLabel(peer, safeProfileLink(peer.author, peer.profileUrl)));
   if (metaText) chip.append(element('span', 'meta-note', metaText));
   return chip;
 }
@@ -380,7 +380,7 @@ function cityRow(cluster) {
     for (const resident of cluster.residents) {
       const person = element('li', 'cluster-person');
       const head = element('div', 'person-head');
-      head.append(authorAvatar(resident), safeProfileLink(resident.author, resident.profileUrl, 'who'));
+      head.append(authorLabel(resident, safeProfileLink(resident.author, resident.profileUrl, 'who')));
       const residentRole = flair(resident);
       if (residentRole) head.append(residentRole);
       if (resident.authorDiscord) head.append(element('span', 'handle', '@' + resident.authorDiscord));
@@ -411,7 +411,7 @@ function cityRow(cluster) {
     for (const traveler of cluster.travelers) {
       const person = element('li', 'cluster-person');
       const head = element('div', 'person-head');
-      head.append(authorAvatar(traveler), safeProfileLink(traveler.author, traveler.profileUrl, 'who'));
+      head.append(authorLabel(traveler, safeProfileLink(traveler.author, traveler.profileUrl, 'who')));
       const travelerRole = flair(traveler);
       if (travelerRole) head.append(travelerRole);
       if (traveler.authorDiscord) head.append(element('span', 'handle', '@' + traveler.authorDiscord));
@@ -461,7 +461,7 @@ function tripRow(trip) {
   main.append(heading);
 
   const by = element('p', 'by');
-  by.append(authorAvatar(trip), safeProfileLink(trip.author, trip.profileUrl, 'who'));
+  by.append(authorLabel(trip, safeProfileLink(trip.author, trip.profileUrl, 'who')));
   const role = flair(trip);
   if (role) by.append(role);
   if (trip.authorDiscord) by.append(element('span', 'handle', '@' + trip.authorDiscord));

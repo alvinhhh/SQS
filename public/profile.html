@@ -45,7 +45,7 @@
   .tools { display: flex; flex-direction: column; align-items: flex-start; margin-top: 12px; font-size: 14px; color: var(--quiet); }
   h1 { margin: 0; font-size: clamp(38px, 5.6vw, 54px); font-weight: 700; line-height: 0.95; letter-spacing: -0.045em; overflow-wrap: anywhere; }
   .you { display: inline-block; margin: 0 0 10px; padding: 1px 6px; font-size: 13px; font-weight: 700; background: var(--mark); color: var(--on-mark); }
-  .facts { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 14px; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
+  .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 14px; font-size: 14px; color: var(--quiet); overflow-wrap: anywhere; }
   .facts .handle { color: var(--ink); }
   .facts .follow { color: var(--ink); font-weight: 700; padding: 0 8px; border: 1px solid var(--ink); }
   .facts .follow[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
@@ -53,9 +53,9 @@
   #vouches-section { padding: 22px 0 26px; border-top: 2px solid var(--ink); }
   .small { font-size: 13px; margin: 6px 0 0; }
   .vouches { list-style: none; margin: 0; padding: 0; }
-  .vouches > li { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 2px 12px; padding: 10px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
-  .vouches .by { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; font-size: 14px; }
-  .vouches .by .name { font-weight: 700; }
+  .vouches > li { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; padding: 10px 0 12px; border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent); }
+  .vouches .by { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 14px; }
+  .vouches .by .name { font-weight: 700; overflow-wrap: anywhere; }
   .vouches .day { color: var(--quiet); font-size: 13px; }
   .vouches .text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 66ch; }
   .vouches .actions { margin-top: 4px; }

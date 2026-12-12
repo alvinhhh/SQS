@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorLabel, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, three hashes:
 //   nothing / #     open asks & offers
@@ -150,8 +150,7 @@ function askForm({ existing = null, projects = [], preselectedProjectId = null, 
 
 function authorByline(ask) {
   const by = element('p', 'by');
-  const name = ask.author || 'A member';
-  by.append(authorAvatar(ask), ask.profileUrl ? pageLink(name, ask.profileUrl, 'who') : element('span', 'who', name));
+  by.append(authorLabel(ask));
   const role = flair(ask);
   if (role) by.append(role);
   if (ask.authorDiscord) by.append(element('span', 'handle', '@' + ask.authorDiscord));

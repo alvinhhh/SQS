@@ -100,7 +100,7 @@
   .overlap-summary { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
   .overlap-filter { font-size: 13px; white-space: nowrap; }
   .peer-chips { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 8px; font-size: 14px; }
-  .peer-chip { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); }
+  .peer-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); }
   .peer-chip .meta-note { font-size: 12px; color: var(--quiet); }
   #city-suggestion { margin: 0 0 20px; padding: 14px 16px; border: 2px solid var(--ink); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-size: 15px; }
   #city-suggestion p { margin: 0; font-weight: 700; }
@@ -130,7 +130,7 @@
   .cluster-group h3 { margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--quiet); }
   .cluster-list { margin: 0; padding: 0; list-style: none; }
   .cluster-person + .cluster-person { margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); }
-  .person-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 15px; }
+  .person-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 15px; }
   .person-head .who { font-weight: 700; }
   .person-head .handle { font-size: 14px; color: var(--quiet); }
   .person-head .dates { font-size: 14px; font-weight: 700; }
@@ -140,7 +140,7 @@
   /* ---------- Trips view ---------- */
   .trip-dates { font-size: 18px; font-weight: 700; line-height: 1.2; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
   .trip-note { max-width: 66ch; margin: 8px 0 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
-  .by { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 0; font-size: 15px; }
+  .by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 6px 0 0; font-size: 15px; }
   .by .who { font-weight: 700; }
   .by .handle { font-size: 14px; color: var(--quiet); }
 
@@ -250,7 +250,7 @@
       <div id="controls" class="controls" hidden>
         <div class="search-line">
           <input id="q" type="search" autocomplete="off" spellcheck="false"
-                 placeholder="Search projects, cities, people, notes" aria-label="Search Local">
+                 placeholder="Search people or cities" aria-label="Search people, cities, projects and notes">
           <button type="button" id="meet-toggle" class="toggle-btn" aria-pressed="false">Open to meet</button>
           <button type="button" id="clear-filters" class="inline-btn" hidden>Clear filters</button>
         </div>

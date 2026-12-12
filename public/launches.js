@@ -1,4 +1,4 @@
-import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorLabel, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -44,12 +44,11 @@ function goTo(hash) {
 const dated = (day, updateDays) => day + (updateDays && updateDays.length ? ' (updated ' + updateDays.at(-1) + ')' : '');
 
 function authorName(launch) {
-  const name = launch.author || 'A member';
   const byline = document.createDocumentFragment();
-  byline.append(authorAvatar(launch), launch.profileUrl ? pageLink(name, launch.profileUrl, 'who') : element('span', 'who', name));
+  byline.append(authorLabel(launch));
   const role = flair(launch);
   if (role) byline.append(role);
-  if (launch.authorDiscord) byline.append(' ', element('span', 'handle', '@' + launch.authorDiscord));
+  if (launch.authorDiscord) byline.append(element('span', 'handle', '@' + launch.authorDiscord));
   return byline;
 }
 

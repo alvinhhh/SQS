@@ -1,4 +1,4 @@
-import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, readLaunches, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
+import { authorLabel, commentLabel, element, flair, linkedText, pageLink, readLaunches, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
 
 // The Sidequest Times, a weekly edition of what members shipped (at /times; /sunday still works):
 //   #              the latest edition
@@ -33,9 +33,7 @@ function safeWeekHash(value) {
 
 function authorByline(entry) {
   const wrap = element('span', 'byline');
-  const name = entry.author || 'A member';
-  const profileUrl = safeProfileUrl(entry.profileUrl);
-  wrap.append(authorAvatar(entry), profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  wrap.append(authorLabel({ ...entry, profileUrl: safeProfileUrl(entry.profileUrl) }));
   const role = flair(entry);
   if (role) wrap.append(role);
   if (entry.authorDiscord) wrap.append(element('span', 'handle', '@' + entry.authorDiscord));
@@ -159,9 +157,7 @@ function builderShipCounts(builder) {
 
 function builderItem(builder) {
   const item = element('li');
-  const name = builder.author || 'A member';
-  const profileUrl = safeProfileUrl(builder.profileUrl);
-  item.append(authorAvatar(builder), profileUrl ? pageLink(name, profileUrl, 'who') : element('span', 'who', name));
+  item.append(authorLabel({ ...builder, profileUrl: safeProfileUrl(builder.profileUrl) }));
   const role = flair(builder);
   if (role) item.append(role);
   item.append(element('span', 'ship-count', '(' + builderShipCounts(builder) + ')'));

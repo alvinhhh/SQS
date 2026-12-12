@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, button, confirming, element, externalLink, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorLabel, button, confirming, element, externalLink, field, flair, issueLine, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 // Networking: one page, five views chosen by the hash. Everything is entered by hand; nothing is
 // imported from any other service.
@@ -122,9 +122,7 @@ function showView(viewId, routeName) {
 // Renders a member's name (linked to their catalog profile if public) and @discord handle.
 function memberByline(person) {
   const frag = document.createDocumentFragment();
-  const name = (person && person.author) || 'A member';
-  const node = person && person.profileUrl ? pageLink(name, person.profileUrl, 'who') : element('span', 'who', name);
-  frag.append(authorAvatar(person), node);
+  frag.append(authorLabel(person));
   const role = flair(person);
   if (role) frag.append(role);
   if (person && person.authorDiscord) frag.append(element('span', 'handle', '@' + person.authorDiscord));
@@ -137,10 +135,8 @@ function renderControls(kind, counts) {
   const state = filterState[kind];
   const input = byId('q');
   if (input.value !== state.q) input.value = state.q;
-  input.placeholder = kind === 'network'
-    ? 'Search people, orgs, handles, notes'
-    : 'Search who members want to meet';
-  input.setAttribute('aria-label', kind === 'network' ? 'Search contacts' : 'Search the wishlist');
+  input.placeholder = kind === 'network' ? 'Search contacts' : 'Search the wishlist';
+  input.setAttribute('aria-label', input.placeholder);
 
   const mineBtn = byId('mine-only');
   mineBtn.hidden = !canWrite;
