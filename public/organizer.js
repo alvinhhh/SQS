@@ -124,12 +124,16 @@ function actionBar(item, actions) {
     // The same item may appear in both queues. One change refreshes both.
     const queue = byId('content');
     const done = await sending(queue, issue, () => requestJSON('/api/mod/actions', {
-      method: 'POST', body: { action, kind: item.kind, id: item.id, note: note.value },
+      method: 'POST', body: { action, kind: item.kind, id: item.id, note: note.value,
+        ...(action === 'dismiss' ? { throughReportId: item.throughReportId } : {}) },
       validate: result => result.ok === true,
     }), () => form.isConnected);
     if (done) {
       const said = { hide: 'Post hidden.', restore: 'Post shown again.', dismiss: 'Reports dismissed.' }[action];
       notice(said);
+      // Only newly rendered controls can act on the refreshed queue. If the
+      // refresh fails, Retry is the only action available on the old one.
+      for (const control of queue.querySelectorAll('form.actions button, form.actions input')) control.disabled = true;
       await afterSave(queue, issue, load, said);
     }
   };

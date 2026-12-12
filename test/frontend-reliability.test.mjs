@@ -167,6 +167,24 @@ test('bookmark and starter hide lock pending buttons and recover after malformed
   assert.ok(page.find('#starter').hidden);
 });
 
+test('a slow search cannot reverse a confirmed bookmark, and a later fresh result can supersede it', async () => {
+  const page = openPage('home');
+  await page.answer('/api/home', home);
+  page.button('Save').click();
+  page.input('sample');
+  page.tick(300);
+  await page.answer('/api/me/bookmarks', { saved: true });
+  const result = { ...search('sample'), asks: home.items, launches: [{ ...home.items[0], type: 'launch' }] };
+  await page.answer('/api/search', result);
+  assert.equal(page.button('Saved', page.find('#results')).getAttribute('aria-pressed'), 'true');
+  assert.equal(page.button('Save', page.find('#results')).getAttribute('aria-pressed'), 'false');
+  page.input('sample again');
+  page.tick(300);
+  await page.answer('/api/search', result);
+  assert.equal(page.find('#results').querySelectorAll('[aria-pressed="true"]').length, 0);
+  assert.equal(page.requests('/api/me/bookmarks').length, 1);
+});
+
 test('member 401 restores only a known route, logout recovers after 5xx and never sets a return', async () => {
   const page = openPage('network', { hash: '#requests' });
   await page.answer('/api/network/requests', {}, 401);
@@ -204,6 +222,29 @@ test('a timeout covers body reads, releases controls and does not automatically 
   assert.match(page.find('#notice').textContent, /timed out/);
   assert.equal(page.requests('/api/me/bookmarks').length, 1);
   assert.equal(page.timers.size, 0);
+});
+
+test('a title edit preserves stored project links while explicitly clearing the list removes them', async () => {
+  const page = openPage('profile', { hash: '#' + 'a'.repeat(64) });
+  const address = new URL('https://example.org/' + '星'.repeat(250)).href;
+  const project = { id: 3, title: 'Example', description: '', revision: 1, links: [{ label: 'Site', url: address }] };
+  await page.answer('/api/profile', profile('Owner', { canEdit: true, projects: [project] }));
+  const edit = () => {
+    page.button('Edit', page.find('#projects')).click();
+    const form = page.find('#projects form');
+    form.querySelector('input').value = 'New title';
+    return form;
+  };
+  const form = edit();
+  page.fire(form, 'submit');
+  const call = page.last('/api/me/projects/3');
+  assert.equal('links' in JSON.parse(call.body), false);
+  await page.answer(call, { projects: [{ ...project, title: 'New title', revision: 2 }] });
+  assert.equal(new URL(page.find('#projects .links a').getAttribute('href')).href, address);
+  const changed = edit();
+  changed.querySelectorAll('textarea')[1].value = '';
+  page.fire(changed, 'submit');
+  assert.deepEqual(JSON.parse(page.last('/api/me/projects/3').body).links, []);
 });
 
 test('a failed follow or vouch dismissal cannot change the newly selected profile', async () => {
@@ -284,6 +325,30 @@ test('launch votes survive a list redraw, roll back a refusal and accept authori
   assert.equal(page.find('#list h2 a').getAttribute('href'), '/launches#2');
 });
 
+test('a vote that finishes during a slow read survives the redraw but not a subsequent fresh read', async () => {
+  for (const name of ['launches', 'sunday']) {
+    const page = openPage(name);
+    const path = '/api/' + name;
+    const data = { issue: { week: '2026-12-07' }, canVote: true, mine: {}, launches: [launch] };
+    await page.answer(path, data);
+    page.find('.vote').click();
+    const refresh = words => {
+      if (name === 'sunday') page.go(words ? '#2026-12-07' : '');
+      else { page.input(words); page.tick(250); }
+    };
+    refresh('sample');
+    await page.answer('/api/me/launches/2/vote', { voted: true, votes: 12 });
+    await page.answer(path, data);
+    assert.equal(page.find('.vote').textContent, '12');
+    assert.equal(page.find('.vote').getAttribute('aria-pressed'), 'true');
+    refresh('');
+    await page.answer(path, data);
+    assert.equal(page.find('.vote').textContent, '9');
+    assert.equal(page.find('.vote').getAttribute('aria-pressed'), 'false');
+    assert.equal(page.requests('/api/me/launches/2/vote').length, 1);
+  }
+});
+
 test('Times cancels earlier editions, rolls back invalid vote data and keeps own launches disabled', async () => {
   const page = openPage('sunday');
   const first = page.last('/api/sunday');
@@ -302,6 +367,19 @@ test('Times cancels earlier editions, rolls back invalid vote data and keeps own
   vote.click();
   await page.answer('/api/me/launches/2/vote', { voted: true, votes: 11 });
   assert.equal(vote.textContent, '11');
+});
+
+test('a co-author can see and retry a failed Leave action', async () => {
+  const page = openPage('launches', { hash: '#2' });
+  await page.answer('/api/launch', { launch: { ...launch, coauthor: 'accepted' } });
+  const leave = page.button('Leave');
+  leave.click();
+  await page.answer('/api/me/coauthors', badGateway());
+  assert.match(page.find('#coauthor-invite').textContent, /temporarily/);
+  assert.equal(leave.disabled, false);
+  leave.click();
+  await page.answer('/api/me/coauthors', { coauthor: null });
+  assert.equal(page.requests('/api/launch').length, 2);
 });
 
 test('co-author accept and decline are exclusive, and a late accept cannot redirect another launch', async () => {
@@ -516,7 +594,7 @@ test('guest logout stays available after an offline error and cancels an outstan
 
 test('duplicate moderation controls share one write and lost permissions remove the old queue', async () => {
   const page = openPage('organizer');
-  const item = { kind: 'ask', id: 4, hidden: true, text: '<b>Sample</b>' };
+  const item = { kind: 'ask', id: 4, hidden: true, text: '<b>Sample</b>', throughReportId: 19 };
   await page.answer('/api/organizer', { reports: [item], hidden: [item], moderator: true, statsError: true, log: [] });
   const restore = page.button('Show it again', page.find('#reports'));
   const other = page.button('Show it again', page.find('#hidden-posts'));
@@ -525,8 +603,13 @@ test('duplicate moderation controls share one write and lost permissions remove 
   await page.answer('/api/mod/actions', {}, 429);
   assert.ok(!restore.disabled && !other.disabled);
   page.button('Dismiss reports').click();
+  assert.equal(JSON.parse(page.last('/api/mod/actions').body).throughReportId, 19);
   await page.answer('/api/mod/actions', { ok: true });
   await page.answer('/api/organizer', badGateway());
+  assert.ok(restore.disabled && other.disabled && page.button('Dismiss reports').disabled);
+  page.button('Dismiss reports').click();
+  other.click();
+  assert.equal(page.requests('/api/mod/actions').length, 2);
   page.button('Retry').click();
   await page.answer('/api/organizer', { moderator: false, statsError: true });
   assert.equal(page.requests('/api/mod/actions').length, 2);

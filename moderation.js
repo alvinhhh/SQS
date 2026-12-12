@@ -95,10 +95,13 @@ export async function fileReport(db, reporterId, input, now = Date.now(), member
   if (target.kind === 'guest-reachout' && target.recipient !== reporterId) return { status: 404, message: 'That post is no longer there.' };
   const open = await db.prepare("SELECT COUNT(*) AS n FROM reports WHERE reporter_id = ? AND status = 'open'").bind(reporterId).first();
   if (Number(open.n) >= MAX_OPEN_REPORTS) return { status: 429, message: 'You have many reports waiting already. A moderator will get to them soon.' };
+  // Retrying an open report keeps its ID. Reopening a settled report takes
+  // the new autoincrement ID so an old queue cannot dismiss it again.
   const stored = await db.prepare(`INSERT INTO reports (kind, target_id, reporter_id, reason, note, created, status)
     SELECT ?, ?, ?, ?, ?, ?, 'open' WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)
     AND EXISTS (SELECT 1 FROM (${targetQuery(target.kind)}) WHERE id = ? AND visible AND NOT privateExcerpt)
     ON CONFLICT(kind, target_id, reporter_id) DO UPDATE SET
+      id = CASE WHEN reports.status = 'open' THEN reports.id ELSE excluded.id END,
       reason = CASE WHEN reports.status = 'open' THEN reports.reason ELSE excluded.reason END,
       note = CASE WHEN reports.status = 'open' THEN reports.note ELSE excluded.note END,
       created = CASE WHEN reports.status = 'open' THEN reports.created ELSE excluded.created END, status = 'open'`)
@@ -116,7 +119,7 @@ const snippet = (text) => {
 // `describe(target)` returns { author, url } for a post's owner, from the server's own records.
 export async function moderationQueue(db, describe) {
   const [{ results: open }, { results: hides }, { results: log }] = await readBatch(db, [
-    db.prepare("SELECT kind, target_id, reason, note, created FROM reports WHERE status = 'open' ORDER BY created"),
+    db.prepare("SELECT id, kind, target_id, reason, note, created FROM reports WHERE status = 'open' ORDER BY created, id"),
     db.prepare('SELECT kind, target_id, reason, created FROM moderation_hides ORDER BY created DESC LIMIT 100'),
     db.prepare('SELECT id, actor_id, action, kind, target_id, note, created FROM moderation_log ORDER BY id DESC LIMIT 50'),
   ]);
@@ -126,6 +129,7 @@ export async function moderationQueue(db, describe) {
     if (!groups.has(key)) groups.set(key, { kind: row.kind, id: row.target_id, count: 0, reasons: {}, notes: [], first: row.created, last: row.created });
     const group = groups.get(key);
     group.count++;
+    group.throughReportId = Math.max(group.throughReportId || 0, row.id);
     group.reasons[row.reason] = (group.reasons[row.reason] || 0) + 1;
     if (row.note && group.notes.length < 5) group.notes.push(row.note);
     group.last = row.created;
@@ -177,11 +181,20 @@ export async function moderate(db, actorId, input, now = Date.now()) {
     }
     changed = await db.prepare('INSERT INTO moderation_hides (kind, target_id, hidden_by, reason, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, target_id) DO NOTHING')
       .bind(kind, id, actorId, note, now).run();
-    await db.prepare("UPDATE reports SET status = 'actioned' WHERE kind = ? AND target_id = ? AND status = 'open'").bind(kind, id).run();
+    if (changed.meta?.changes) {
+      await db.prepare("UPDATE reports SET status = 'actioned' WHERE kind = ? AND target_id = ? AND status = 'open'").bind(kind, id).run();
+    }
   } else if (input.action === 'restore') {
     changed = await db.prepare('DELETE FROM moderation_hides WHERE kind = ? AND target_id = ?').bind(kind, id).run();
   } else {
-    changed = await db.prepare("UPDATE reports SET status = 'dismissed' WHERE kind = ? AND target_id = ? AND status = 'open'").bind(kind, id).run();
+    // All reports open for this post at review time were grouped together.
+    // Later reports have larger IDs, even if their timestamps are identical.
+    const through = input.throughReportId;
+    if (!Number.isSafeInteger(through) || through < 1) return { status: 409, message: 'Reload the reports before dismissing them.' };
+    changed = await db.prepare(`UPDATE reports SET status = 'dismissed'
+      WHERE kind = ? AND target_id = ? AND status = 'open' AND id <= ?
+      AND EXISTS (SELECT 1 FROM reports WHERE id = ? AND kind = ? AND target_id = ? AND status = 'open')`)
+      .bind(kind, id, through, through, kind, id).run();
   }
   if (!changed.meta || !changed.meta.changes) return { status: 409, message: 'Someone already did that. Reload to see the latest.' };
   await db.prepare('INSERT INTO moderation_log (actor_id, action, kind, target_id, note, created) VALUES (?, ?, ?, ?, ?, ?)')

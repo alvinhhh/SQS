@@ -31,9 +31,12 @@ let loading;
 let hidingStarter = false;
 let starterHidden = false;
 const saving = new Map();
+const confirmedSaves = new Map();
 
 function beginRead() {
   loading?.abort();
+  // Keep saves that finish during this read, then trust the next fresh one.
+  confirmedSaves.clear();
   loading = new AbortController();
   byId('more').hidden = true;
   byId('empty').hidden = true;
@@ -52,6 +55,7 @@ function linkOr(text, url, className = '') {
 
 function saveButton(item) {
   const key = item.type + ':' + item.id;
+  if (confirmedSaves.has(key)) item.saved = confirmedSaves.get(key);
   const control = button(item.saved ? 'Saved' : 'Save', () => {
     if (saving.has(key) || !control.isConnected) return;
     notice('');
@@ -67,6 +71,7 @@ function saveButton(item) {
     try {
       const after = await request;
       item.saved = after.saved;
+      confirmedSaves.set(key, after.saved);
       control.textContent = item.saved ? 'Saved' : 'Save';
       control.setAttribute('aria-pressed', String(item.saved));
     } catch (error) {

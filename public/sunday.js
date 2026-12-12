@@ -1,4 +1,4 @@
-import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, requestJSON, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
+import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, readLaunches, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
 
 // The Sidequest Times, a weekly edition of what members shipped (at /times; /sunday still works):
 //   #              the latest edition
@@ -268,7 +268,7 @@ async function route() {
   byId('issue-content').hidden = true;
 
   try {
-    const data = await requestJSON('/api/sunday', {
+    const data = await readLaunches('/api/sunday', {
       query: week ? { week } : undefined, signal, validate: result => Boolean(result.issue),
     });
     if (shown !== current) return;

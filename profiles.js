@@ -71,15 +71,23 @@ export async function savePage(db, memberId, input) {
 
 // ---------- projects ----------
 
+const MAX_PROJECT_URL = 2048;
+// Older writes checked length before URL encoding. A single UTF-16 code
+// unit in a path can expand to three percent-encoded UTF-8 bytes.
+function projectURL(value) {
+  if (typeof value !== 'string' || value.length > MAX_PROJECT_URL * 10) return null;
+  try {
+    const url = new URL(value.trim());
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* Not a web address. */ }
+  return null;
+}
+
 export function projectLinksFrom(text) {
   try {
     const links = JSON.parse(text);
     if (!Array.isArray(links) || links.length > 6) return [];
-    return links.filter(link => {
-      if (typeof link?.url !== 'string' || typeof link.label !== 'string' || link.url.length > 2048) return false;
-      const url = new URL(link.url);
-      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
-    });
+    return links.filter(link => typeof link?.label === 'string' && projectURL(link.url));
   } catch { return []; }
 }
 
@@ -93,7 +101,7 @@ export async function projectsFor(db, memberId) {
 }
 
 // { title, description, links: [address, ...] } checked, or { problem } saying why not.
-function cleanProject(input) {
+function cleanProject(input, retained = []) {
   const title = typeof input.title === 'string' ? input.title.trim() : '';
   const description = typeof input.description === 'string' ? input.description.replace(/\r\n?/g, '\n').trim() : '';
   if (!title || title.length > 120 || description.length > 2000) {
@@ -102,12 +110,12 @@ function cleanProject(input) {
   if (!Array.isArray(input.links) || input.links.length > 6) return { problem: 'A project can have up to six links.' };
   const links = [];
   for (const value of input.links) {
-    let url = null;
-    try { url = typeof value === 'string' && value.length <= 2048 ? new URL(value.trim()) : null; } catch { /* refused below */ }
-    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-      return { problem: 'Use complete links that start with https:// or http://.' };
+    const url = projectURL(value);
+    if (!url) return { problem: 'Use complete links that start with https:// or http://.' };
+    if ((value.length > MAX_PROJECT_URL || url.length > MAX_PROJECT_URL) && !retained.some(link => link.url === url)) {
+      return { problem: 'Use links up to 2,048 characters after URL encoding.' };
     }
-    if (!links.some((link) => link.url === url.href)) links.push({ label: labelFor(url.href), url: url.href });
+    if (!links.some(link => link.url === url)) links.push({ label: labelFor(url), url });
   }
   return { title, description, links: JSON.stringify(links) };
 }
@@ -136,11 +144,17 @@ export async function changeProject(db, memberId, id, input, deleting) {
     await db.prepare('UPDATE member_launches SET project_id = NULL WHERE member_id = ? AND project_id = ?').bind(memberId, projectId).run();
     await db.prepare('UPDATE member_asks SET project_id = NULL WHERE member_id = ? AND project_id = ?').bind(memberId, projectId).run();
   } else {
-    const project = cleanProject(input);
+    // Omitted links stay untouched. When editing a link list, allow a long
+    // legacy URL only if it already belongs to this revision of this project.
+    const keepLinks = input.links === undefined;
+    const existing = Array.isArray(input.links) && input.links.some(value => typeof value === 'string' && value.length > MAX_PROJECT_URL)
+      ? await db.prepare('SELECT links FROM member_projects WHERE id = ? AND member_id = ? AND revision = ?')
+        .bind(projectId, memberId, input.revision).first() : null;
+    const project = cleanProject(keepLinks ? { ...input, links: [] } : input, existing ? projectLinksFrom(existing.links) : []);
     if (project.problem) return { status: 400, message: project.problem };
-    const saved = await db.prepare(`UPDATE member_projects SET title = ?, description = ?, links = ?, revision = revision + 1
+    const saved = await db.prepare(`UPDATE member_projects SET title = ?, description = ?, links = COALESCE(?, links), revision = revision + 1
       WHERE id = ? AND member_id = ? AND revision = ? AND ${NOT_OMITTED}`)
-      .bind(project.title, project.description, project.links, projectId, memberId, input.revision, memberId).run();
+      .bind(project.title, project.description, keepLinks ? null : project.links, projectId, memberId, input.revision, memberId).run();
     if (!changed(saved)) return conflict;
   }
   return { status: 200, projects: await projectsFor(db, memberId) };

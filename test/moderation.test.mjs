@@ -133,13 +133,31 @@ test('a hidden launch is kept from everyone but its author, and comes back as it
   assert.deepEqual(log.map((e) => [e.action, e.actor, e.note]), [['restore', 'JB', ''], ['hide', 'JB', 'Spam']]);
 });
 
-test('dismissing reports leaves the post up', async (t) => {
+test('dismissing reports leaves the post up and never settles a newer or reopened report', async (t) => {
   const f = await fixture(t);
   const posted = await f.launch();
   await f.reportIt({ kind: 'launch', id: posted.id, reason: 'other' });
-  assert.equal((await f.act({ action: 'dismiss', kind: 'launch', id: posted.id })).status, 200);
-  assert.equal((await f.act({ action: 'dismiss', kind: 'launch', id: posted.id })).status, 409);
-  assert.deepEqual((await f.request('/api/organizer', { member: JB })).body.reports, []);
+  const queue = async () => (await f.request('/api/organizer', { member: JB })).body.reports;
+  const dismiss = throughReportId => f.act({ action: 'dismiss', kind: 'launch', id: posted.id, throughReportId });
+  const [first] = await queue();
+  assert.equal((await dismiss()).status, 409);
+  assert.equal((await dismiss(Number.MAX_SAFE_INTEGER)).status, 409);
+  await f.reportIt({ kind: 'launch', id: posted.id, reason: 'spam' }, '99');
+  assert.equal((await dismiss(first.throughReportId)).status, 200);
+  assert.equal((await dismiss(first.throughReportId)).status, 409);
+  const [second] = await queue();
+  assert.deepEqual(second.reasons, { spam: 1 });
+  await f.reportIt({ kind: 'launch', id: posted.id, reason: 'other' });
+  assert.equal((await dismiss(second.throughReportId)).status, 200);
+  const [reopened] = await queue();
+  assert.deepEqual(reopened.reasons, { other: 1 });
+  assert.ok(reopened.throughReportId > second.throughReportId);
+  assert.equal((await dismiss(first.throughReportId)).status, 409);
+  await f.reportIt({ kind: 'launch', id: posted.id, reason: 'spam' }, '99');
+  const [both] = await queue();
+  assert.equal(both.count, 2);
+  assert.equal((await dismiss(both.throughReportId)).status, 200);
+  assert.deepEqual(await queue(), []);
   assert.equal((await f.request('/api/launches', { member: '42' })).body.launches.length, 1);
 });
 

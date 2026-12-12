@@ -213,10 +213,18 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
   }
 }
 
-// A launch can be redrawn while its upvote is in flight. The replacement
-// control joins the same write, including the rollback if the server refuses.
+// Launches and Times each have one active list or detail read. A vote can
+// finish before that read returns. Only the next read can supersede it.
+const confirmedVotes = new Map();
+export function readLaunches(path, options) {
+  confirmedVotes.clear();
+  return requestJSON(path, options);
+}
+
+// A replacement control also joins any write still in flight.
 const pendingVotes = new Map();
 export function voteControl(launch, canVote, notice, current, onConfirmed) {
+  Object.assign(launch, confirmedVotes.get(launch.id));
   const control = element('button', 'vote');
   control.type = 'button';
   const count = element('span', 'count');
@@ -240,6 +248,7 @@ export function voteControl(launch, canVote, notice, current, onConfirmed) {
       const result = await change.request;
       launch.votes = result.votes;
       launch.voted = result.voted;
+      confirmedVotes.set(launch.id, { votes: result.votes, voted: result.voted });
       confirmed = true;
     } catch (error) {
       Object.assign(launch, before);

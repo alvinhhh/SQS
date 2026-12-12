@@ -327,7 +327,8 @@ function projectForm(project, close) {
   description.maxLength = 2000;
   description.value = project ? project.description : '';
   const links = field(form, 'Links, one on each line', element('textarea'));
-  links.value = project ? project.links.map((link) => link.url).join('\n') : '';
+  const originalLinks = project ? project.links.map((link) => link.url).join('\n') : '';
+  links.value = originalLinks;
   links.spellcheck = false;
   const issue = issueLine();
   const actions = element('div', 'actions');
@@ -335,10 +336,8 @@ function projectForm(project, close) {
   form.append(element('p', 'note', 'Up to six links. A linked file keeps whatever sharing it already has.'), issue, actions);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const body = {
-      title: title.value, description: description.value,
-      links: links.value.split('\n').map((line) => line.trim()).filter(Boolean),
-    };
+    const body = { title: title.value, description: description.value };
+    if (!project || links.value !== originalLinks) body.links = links.value.split('\n').map((line) => line.trim()).filter(Boolean);
     const saved = await sending(form, issue, () => (project
       ? requestJSON('/api/me/projects/' + project.id, { method: 'PATCH', validate: hasProjects, body: { ...body, revision: project.revision } })
       : requestJSON('/api/me/projects', { method: 'POST', validate: hasProjects, body: { ...body, requestId } })));

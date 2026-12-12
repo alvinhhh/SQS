@@ -1,4 +1,4 @@
-import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -87,7 +87,7 @@ function paintInvitation(launch) {
     host.replaceChildren(element('span', '', (launch.author || 'Its author') + ' invited you to be named as a co-author. It would be listed on your page too.'), actions, issue);
     actions.append(button('Accept', answer(true)), button('Decline', answer(false)));
   } else {
-    host.replaceChildren(element('span', '', 'You are named as a co-author.'), actions);
+    host.replaceChildren(element('span', '', 'You are named as a co-author.'), actions, issue);
     actions.append(button('Leave', answer(false)));
   }
 }
@@ -195,7 +195,7 @@ function listItem(launch) {
 }
 
 async function showList(current, signal) {
-  const result = await requestJSON('/api/launches', {
+  const result = await readLaunches('/api/launches', {
     query: { sort, q: query }, signal, validate: result => Array.isArray(result.launches),
   });
   if (signal.aborted) return;
@@ -220,7 +220,7 @@ byId('more').addEventListener('click', async (event) => {
   control.disabled = true;
   notice('');
   try {
-    const older = await requestJSON('/api/launches', {
+    const older = await readLaunches('/api/launches', {
       query: { sort, q: query, next: feed.next }, signal, validate: result => Array.isArray(result.launches),
     });
     if (signal.aborted || shown !== current) return;
@@ -341,7 +341,7 @@ function paintOne(launch, projects, onlyYou, canVote) {
 }
 
 async function showOne(id, current, signal) {
-  const result = await requestJSON('/api/launch', { query: { id }, signal, validate: result => Array.isArray(result.launch?.tree) });
+  const result = await readLaunches('/api/launch', { query: { id }, signal, validate: result => Array.isArray(result.launch?.tree) });
   if (shown !== current) return;
   paintOne(result.launch, result.projects || [], Boolean(result.onlyYou), Boolean(result.canVote));
 }

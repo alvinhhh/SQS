@@ -228,6 +228,36 @@ test('projects are listed by their owner only, checked, and limited', async (t) 
   assert.equal((await f.project({ title: 'One too many' })).status, 400);
 });
 
+test('project URLs are checked after encoding and existing long links survive unrelated edits', async t => {
+  const f = await fixture(t);
+  const unicode = 'https://example.org/' + '星'.repeat(250);
+  const encoded = new URL(unicode).href;
+  assert.ok(unicode.length < 2048 && encoded.length > 2048);
+  for (const address of [unicode, encoded]) {
+    const refused = await f.project({ links: [address] });
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.message, /2,048/);
+  }
+  const bounded = 'https://example.org/' + 'a'.repeat(2028);
+  const project = (await f.project({ links: [bounded] })).body.projects[0];
+  assert.equal(project.links[0].url, bounded);
+  const stored = JSON.stringify([{ label: 'Original', url: encoded }, { label: 'Malformed', url: 'no URL' }]);
+  f.sqlite.prepare('UPDATE member_projects SET links = ? WHERE id = ?').run(stored, project.id);
+  assert.deepEqual((await f.profile()).body.projects[0].links.map(link => link.url), [encoded]);
+  const patch = body => f.request('/api/me/projects/' + project.id, {
+    method: 'PATCH', body: { title: 'Renamed', description: '', revision: 1, ...body },
+  });
+  const titleOnly = await patch({});
+  assert.equal(titleOnly.status, 200);
+  assert.equal(titleOnly.body.projects[0].links[0].url, encoded);
+  assert.equal(f.sqlite.prepare('SELECT links FROM member_projects WHERE id = ?').get(project.id).links, stored);
+  assert.equal((await patch({ revision: 2, links: [encoded + 'x'] })).status, 400);
+  const edit = await patch({ revision: 2, links: [encoded, bounded] });
+  assert.equal(edit.status, 200);
+  assert.deepEqual(edit.body.projects[0].links.map(link => link.url), [encoded, bounded]);
+  assert.deepEqual((await patch({ revision: 3, links: [] })).body.projects[0].links, []);
+});
+
 test('updates sit with the introduction oldest first, and deleting one closes the gap', async (t) => {
   const f = await fixture(t);
   assert.equal((await f.post({ text: ' ' })).status, 400);

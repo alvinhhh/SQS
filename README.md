@@ -269,7 +269,9 @@ includes a GitHub-style profile README, projects, launches, and the introduction
   visibility on every request, so previously issued image URLs stop working immediately when hidden
   or revoked. Cloudflare's edge keeps
   a copy for a day. `IMAGE_LIMITER` rations how many a member can have fetched per minute.
-- **Projects.** Up to twelve, each with a title, a description and up to six links.
+- **Projects.** Up to twelve, each with a title, a description and up to six links. New links
+  can be up to 2,048 characters after URL encoding. Editing only a title or description
+  preserves existing links, including longer ones saved before that check.
 - **Updates.** Short notes that belong to the introduction, shown the same way on the page and in
   the member's directory entry: an italic `updates: 10/1/26, 11/1/26` line above the introduction,
   then `update #1 (10/1/26) - text` below it, oldest first. Plain text with links, numbered and
