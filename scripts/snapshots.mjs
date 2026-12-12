@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { compact, expand, sha256 } from './compact.mjs';
 import { decodeScores, encodeScores } from './score-storage.mjs';
-import { unpackRanking } from '../match-matrix.js';
+import { originalRanking, overlayKey, unpackRanking } from '../match-matrix.js';
 import { maintenanceQuery } from './maintenance-lock.mjs';
 import { atomicWrite, withPrivateFile } from './atomic-write.mjs';
 import { validMemberId as id } from '../omissions.js';
@@ -54,13 +54,21 @@ export function writeScores(file, scores) {
 function applyPublished(doc, text, where) {
   const exists = maintenanceQuery(where, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='member_matches'");
   if (!exists.length) return doc;
-  const members = new Map(doc.students.map(student => [student.id, student]));
-  const rows = maintenanceQuery(where, `SELECT member_id, items FROM member_matches WHERE directory='${sha256(text)}'`);
+  const key = sha256(text);
+  const rows = maintenanceQuery(where, `SELECT member_id, items, directory='${overlayKey(key)}' AS relative
+    FROM member_matches WHERE directory IN ('${key}', '${overlayKey(key)}')`);
+  return mergePublished(doc, rows);
+}
+
+// A missing row inherits the bulk ranking, including for people who were
+// added through Discord. An explicit empty row replaces it.
+export function mergePublished(doc, rows) {
   if (!rows.length) return doc;
-  const messages = {}, reasons = {};
+  const members = new Map(doc.students.map(student => [student.id, student]));
+  const messages = { ...doc.messageMatches }, reasons = { ...doc.messageMatchReasons };
   for (const row of rows) {
     if (!id(row.member_id)) throw new Error('Invalid published ranking owner.');
-    const result = unpackRanking(row.items);
+    const result = unpackRanking(row.items, row.relative && originalRanking(doc, row.member_id, members));
     const person = members.get(row.member_id);
     if (person) Object.assign(person, result);
     else {

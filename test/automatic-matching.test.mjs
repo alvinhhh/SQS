@@ -5,9 +5,10 @@ import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
 import { ensureCatalog } from '../catalog-storage.js';
 import { JEV_URL, dimensions, jevAnswers, subjectAnswers } from '../jev.js';
 import { subjectNames } from '../introduction-fields.js';
-import { digest, matchMatrix, packRanking, unpackRanking } from '../match-matrix.js';
+import { digest, matchMatrix, overlayKey, packRanking, rankingOverlay, unpackRanking } from '../match-matrix.js';
 import { enqueueMatches, refreshMatches, wakeMatches, MatchRefresher } from '../match-refresh.js';
 import { rankMatches } from '../scripts/match-score.mjs';
+import { mergePublished } from '../scripts/snapshots.mjs';
 import { workload } from '../test-support/catalog-workload.mjs';
 
 const answers = { topic: .918, firstWants: .771, secondWants: .258, firstHelped: .625, secondHelped: .86, ground: .33 };
@@ -102,7 +103,7 @@ test('one durable request refreshes the entire roster and only changed inputs ca
   assert.equal(pending(), undefined);
   assert.equal(count('member_matches'), 4);
   assert.equal(unpackRanking(saved('1').items).matches.length, 3);
-  assert.equal(saved('1').directory, await digest(JSON.stringify(doc)));
+  assert.equal(saved('1').directory, overlayKey(await digest(JSON.stringify(doc))));
   sqlite.exec(`CREATE TEMP TABLE edits(id TEXT);
     CREATE TEMP TRIGGER changed AFTER UPDATE ON member_matches BEGIN INSERT INTO edits VALUES(new.member_id); END;
     CREATE TEMP TRIGGER added AFTER INSERT ON member_matches BEGIN INSERT INTO edits VALUES(new.member_id); END;`);
@@ -123,6 +124,51 @@ test('one durable request refreshes the entire roster and only changed inputs ca
   sqlite.exec("INSERT INTO catalog_omissions VALUES ('3')");
   assert.equal(count('match_scores'), 0);
   assert.equal(count('member_matches'), 0);
+});
+
+test('re-sorting keeps only different lists and leaves unchanged page versions usable', async t => {
+  const { env, doc, queue, count, sqlite, saved } = await fixture(t);
+  const run = async () => {
+    queue();
+    assert.deepEqual(await refreshMatches(env), { done: true });
+    return sqlite.prepare("SELECT value FROM catalog_meta WHERE key = 'match_generation'").get().value;
+  };
+  const api = t.mock.method(globalThis, 'fetch', reply);
+  const initial = await run();
+  assert.equal(count('member_matches'), 4);
+  assert.equal(await run(), initial);
+  const original = doc.students.map(person => unpackRanking(saved(person.id).items));
+  for (const [index, person] of doc.students.entries()) Object.assign(person, structuredClone(original[index]));
+  const unchanged = await run();
+  assert.notEqual(unchanged, initial);
+  assert.equal(count('member_matches'), 0);
+  assert.equal(await run(), unchanged);
+  doc.students[0].matches.reverse();
+  doc.students[1].matchReasons = {};
+  const changed = await run();
+  assert.equal(count('member_matches'), 2);
+  assert.deepEqual(JSON.parse(saved('1').items), [2, 1, 0]);
+  for (const i of [0, 1]) assert.deepEqual(unpackRanking(saved(doc.students[i].id).items, doc.students[i]), original[i]);
+  assert.equal(await run(), changed);
+  for (const i of [0, 1]) Object.assign(doc.students[i], original[i]);
+  assert.equal(await run(), unchanged);
+  assert.equal(count('member_matches'), 0);
+  assert.equal(api.mock.callCount(), 6);
+});
+
+test('sparse publications preserve saved-only owners and distinguish an empty ranking from a missing one', () => {
+  const first = unpackRanking('[["3",1]]');
+  const doc = {
+    students: [{ id: '1', ...first }],
+    messageMatches: { 2: first.matches, 3: ['2'] }, messageMatchReasons: { 2: first.matchReasons, 3: {} },
+  };
+  const same = [{ id: '3', reason: first.matchReasons[3] }];
+  const rows = rankingOverlay(doc, new Map([['1', same], ['2', same], ['3', []], ['4', []]]));
+  assert.deepEqual(rows, [['3', []], ['4', []]]);
+  const merged = mergePublished(doc, rows.map(([member_id, items]) => ({ member_id, items: JSON.stringify(items) })));
+  assert.deepEqual(merged.students[0], { id: '1', ...first });
+  assert.deepEqual(merged.messageMatches, { 2: ['3'], 3: [], 4: [] });
+  assert.deepEqual(merged.messageMatchReasons, { 2: first.matchReasons, 3: {}, 4: {} });
 });
 
 test('a new introduction gets at most four initial subjects and member choices always prevail', async t => {
@@ -284,8 +330,28 @@ test('loaded directory uses only its viewer’s live list and exact bulk snapsho
   assert.equal(next.entries[1].discord, peer.discord);
   assert.equal(next.entries[1].matchReason, 'Same narrow focus');
   assert.ok(!JSON.stringify(next).includes(own));
+  const position = bulk.students[0].matches.findIndex(id => bulk.students.some(item => item.id === id && item !== peer));
+  const id = bulk.students[0].matches[position];
+  sample.sqlite.prepare('UPDATE member_matches SET directory=?,items=?')
+    .run(overlayKey(await digest(sample.raw.toString())), JSON.stringify([position, [peer.id, 1]]));
+  const mixed = await (await sample.api('/api/directory')).json();
+  assert.equal(mixed.entries[1].discord, bulk.students.find(item => item.id === id).discord);
+  assert.equal(mixed.entries[1].matchReason, bulk.students[0].matchReasons[id]);
+  assert.equal(mixed.entries[2].discord, peer.discord);
+  assert.equal(mixed.entries[2].matchReason, 'Same narrow focus');
   sample.sqlite.exec("UPDATE member_matches SET directory='other'");
   assert.deepEqual(await (await sample.api('/api/directory')).json(), first);
+});
+
+test('published positions require a valid base and cannot silently lose reasons', () => {
+  const original = { matches: ['2', '3'], matchReasons: { 2: 'Same narrow focus' } };
+  assert.deepEqual(unpackRanking('[1,["4",0],0]', original),
+    { matches: ['3', '4', '2'], matchReasons: original.matchReasons });
+  assert.throws(() => unpackRanking('[0]'), /Invalid/);
+  assert.throws(() => unpackRanking('[0]', { ...original, matchReasons: { 2: 'unknown' } }), /Invalid/);
+  for (const row of ['[2]', '[-1]', '[1.5]', '[0,0]', '[0,["2",0]]', '[["3",99]]', '[{}]', '[null]']) {
+    assert.throws(() => unpackRanking(row, original), /Invalid/);
+  }
 });
 
 test('invalid model responses cannot be turned into scores or labels', () => {

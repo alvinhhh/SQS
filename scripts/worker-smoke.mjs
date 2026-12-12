@@ -13,7 +13,8 @@ import { JEV_URL, dimensions, jevAnswers } from '../jev.js';
 import { subjectNames } from '../introduction-fields.js';
 import { sha256 } from './compact.mjs';
 import { buildAssets } from './build-assets.mjs';
-import { matchMatrix } from '../match-matrix.js';
+import { matchMatrix, overlayKey, packRanking } from '../match-matrix.js';
+import { mergePublished } from './snapshots.mjs';
 
 const scale = process.argv.includes('--scale');
 const count = scale ? 169 : 9;
@@ -109,14 +110,17 @@ try {
   const kv = await mf.getKVNamespace('DIRECTORY');
   const students = Array.from({ length: count }, (_, i) => ({ id: String(i + 1), name: 'Test', discord: 'fixture' + i,
     intro: 'A fictional introduction.'.repeat(scale ? 32 : 1), subjects: ['Art'] }));
-  const text = JSON.stringify({ source: { channelUrl: 'https://discord.com/channels/' + guild + '/' + channel }, students });
+  const doc = { source: { channelUrl: 'https://discord.com/channels/' + guild + '/' + channel }, students };
+  const values = jevAnswers({ answers });
+  const complete = rankings => [...rankings].map(([member_id, row]) => ({ member_id, items: JSON.stringify(packRanking(row)) }));
   if (scale) {
     const matrix = await matchMatrix(students);
-    const values = jevAnswers({ answers });
     for (const entry of matrix.gaps()) entry.fill(values);
     await db.batch(matrix.changes().map(row => db.prepare('INSERT INTO match_scores VALUES (?,?,?)')
       .bind(row.slot, row.marker, row.data)));
+    mergePublished(doc, complete(matrix.rankings()));
   }
+  const text = JSON.stringify(doc);
   await kv.put('directory', text, { metadata: { sha256: sha256(text) } });
   redirect = true;
   assert.match((await login()).headers.get('Location'), /denied=failed/);
@@ -166,7 +170,17 @@ try {
     }
   }
   await settle();
-  assert.equal((await db.prepare('SELECT count(*) AS n FROM member_matches').first()).n, count + 1);
+  const published = (await db.prepare('SELECT member_id, items, directory FROM member_matches').all()).results;
+  assert.ok(published.every(row => row.directory === overlayKey(sha256(text))));
+  const expected = await matchMatrix([...students, { id: author }]);
+  for (const entry of expected.gaps()) entry.fill(values);
+  const lists = complete(expected.rankings());
+  const restored = mergePublished(structuredClone(doc), published.map(row => ({ ...row, relative: true })));
+  assert.deepEqual(restored, mergePublished(structuredClone(doc), lists));
+  if (scale) {
+    assert.ok(published.some(row => JSON.parse(row.items).some(Number.isInteger)));
+    assert.ok(published.reduce((n, row) => n + row.items.length, 0) < lists.reduce((n, row) => n + row.items.length, 0) / 2);
+  }
   const view = await directory();
   assert.equal(view.total, count + 1);
   assert.equal(view.sort, 'you');
@@ -174,6 +188,7 @@ try {
   assert.deepEqual(painter.entries.find(entry => entry.discord === 'painter').subjects, ['Art']);
   await save();
   await settle();
+  assert.deepEqual(await directory(), view, 'repeated save changed a directory that was already up to date');
   assert.equal(confirmations[1], 'Already in the catalog. Jev matching queued.');
   assert.equal(pairs, scale ? count : 45);
   assert.equal(labels, 1);

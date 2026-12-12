@@ -255,15 +255,20 @@ reports the save and the queue separately. Rapid saves can share one refresh.
 Jev suggests up to four initial subjects on pending introductions. Member choices
 (including an empty set) and previous reviews take precedence. The job scores changed
 pairs in groups of at most 24, saves completed work across retries, and recalculates
-all members’ lists using the same ranking function as `data:mesh`. It writes only changed rankings and publishes the
-lists in one transaction after checking the roster revision and maintenance lock.
-The reader only uses the requesting member's row for the exact bulk snapshot.
+all members’ lists using the same ranking function as `data:mesh`. A single transaction
+publishes the results after checking the roster revision and maintenance lock.
+Unchanged lists stay in the bulk snapshot. A changed list can refer to a position
+in the same member’s original list when both the member ID and reason agree.
+The reader only loads the requesting member’s changes for the exact bulk snapshot.
+Repeating a save with the same results leaves open directory pages usable.
 Pulls and coverage checks include published matches. Manual pushes still use the
 working copy. Pull before editing it.
 
 If an alarm fails, it backs off and hourly upkeep recovers a missed wake. Check
 `SELECT EXISTS(SELECT 1 FROM catalog_meta WHERE key='match_pending') AS pending,
-(SELECT COUNT(*) FROM member_matches) AS published` for progress. A full erasure
+(SELECT COUNT(*) FROM member_matches) AS changed_lists` for progress. Zero changed
+lists can mean every result already matches. Use `npm run data:check` for
+coverage across all members. A full erasure
 clears the derived cache and published overlay. The manual rankings stay available
 until the next refresh. Large score files and new backups are compressed with a
 checksum. The maintenance commands also read older plain JSON.
@@ -464,7 +469,7 @@ Run each command with `-- --json` for machine-readable results.
 | --- | --- |
 | `npm run bench` | API p50/p95, CPU, memory, database calls, bytes consumed from the KV fixture and compressed JSON sizes |
 | `npm run bench:startup` | Initialization of a minified Worker bundle in fresh Node processes |
-| `npm run bench:matches` | Ranking time, score cache size, exact agreement and comparisons needed for one new member |
+| `npm run bench:matches` | Ranking time, score cache size, exact agreement, comparisons and stored list bytes for one new member |
 | `npm run bench:pictures` | Cached image response latency, bytes consumed before headers and memory while streaming |
 | `npm run bench:browser` | Time to first results, paint, layout shift, browser work, heap, requests and compressed body bytes for six navigations |
 

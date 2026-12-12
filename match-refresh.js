@@ -4,7 +4,7 @@ import { readBatch } from './d1-reads.js';
 import { subjectNames, MAX_SUBJECTS } from './introduction-fields.js';
 import { matchProfile } from './scripts/match-score.mjs';
 import { JEV_URL, jevAnswers, jevBody, subjectAnswers, subjectBody } from './jev.js';
-import { matchMatrix, packRanking } from './match-matrix.js';
+import { digest, matchMatrix, overlayKey, rankingOverlay } from './match-matrix.js';
 import { validMemberId, withoutOmissions } from './omissions.js';
 import { introWithout, storedHide } from './public-view.js';
 import { rolesFor } from './roles.js';
@@ -184,16 +184,20 @@ export async function refreshMatches(env, state = {}) {
     // The overlay only applies to this exact bulk directory. It can never
     // overwrite a manual directory push, an edit, or a durable erasure.
     if ((await baseDirectory(null, env)).fingerprint !== base.fingerprint) return { wait: 1 };
-    const rows = [...matrix.rankings(rolesFor(env))].map(([id, ranking]) => [id, packRanking(ranking)]);
-    // A repeated save still sorts the whole roster. Touch only rows that
-    // actually changed and prune any member who left this snapshot.
+    const rows = rankingOverlay(base.doc, matrix.rankings(rolesFor(env)));
+    const pages = chunks(rows);
+    // The request ticket changes on every save. The reader's version must
+    // stay stable across a re-sort that has exactly the same results.
+    const generation = await digest(pages.join('\n'));
+    // Also prune lists that now match the bulk snapshot again.
     writes.push(db.prepare(`DELETE FROM member_matches WHERE ${current}
       AND member_id NOT IN (SELECT value FROM json_each(?))`).bind(...guard, JSON.stringify(rows.map(([id]) => id))));
-    for (const data of chunks(rows)) writes.push(db.prepare(`INSERT INTO member_matches (member_id, directory, items)
+    for (const data of pages) writes.push(db.prepare(`INSERT INTO member_matches (member_id, directory, items)
       SELECT value->>0, ?, value->1 FROM json_each(?) WHERE ${current}
       ON CONFLICT(member_id) DO UPDATE SET directory=excluded.directory, items=excluded.items
-      WHERE directory IS NOT excluded.directory OR items IS NOT excluded.items`).bind(base.fingerprint, data, ...guard));
-    writes.push(db.prepare(`INSERT OR REPLACE INTO catalog_meta SELECT 'match_generation', ? WHERE ${current}`).bind(job.value, ...guard),
+      WHERE directory IS NOT excluded.directory OR items IS NOT excluded.items`).bind(overlayKey(base.fingerprint), data, ...guard));
+    writes.push(db.prepare(`INSERT INTO catalog_meta SELECT 'match_generation', ? WHERE ${current}
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value`).bind(generation, ...guard),
       db.prepare(`DELETE FROM catalog_meta WHERE key = 'match_pending' AND ${current}`).bind(...guard));
   }
   const written = await db.batch(writes);

@@ -184,12 +184,56 @@ export function packRanking(row) {
   return row.map(entry => [entry.id, label(entry.reason)]);
 }
 
-export function unpackRanking(text) {
-  const items = JSON.parse(text);
-  if (!Array.isArray(items) || items.length > 25 || items.some(pair => !Array.isArray(pair) ||
-    pair.length !== 2 || !validMemberId(pair[0]) || !Number.isInteger(pair[1]) || pair[1] < 0 || pair[1] > MATCH_REASONS.length)) {
-    throw new Error('Invalid published matches.');
+// Separate the two formats by snapshot key. An older reader can still use
+// the bulk rankings on rollback without mistaking positions for member IDs.
+export const overlayKey = fingerprint => 'v2:' + fingerprint;
+
+export function originalRanking(doc, id, members) {
+  return members.get(id) || { matches: doc.messageMatches?.[id], matchReasons: doc.messageMatchReasons?.[id] };
+}
+
+// Copy a position from this owner's original list only when both the ID and
+// reason match. All new pairs remain literal. A new owner with an empty list
+// still needs a row for coverage checks.
+export function rankingOverlay(doc, rankings) {
+  const people = new Map(doc.students.map(person => [person.id, person]));
+  const rows = [];
+  for (const [id, row] of rankings) {
+    const { matches, matchReasons } = originalRanking(doc, id, people);
+    if (!Array.isArray(matches)) {
+      rows.push([id, packRanking(row)]);
+      continue;
+    }
+    const sameReason = peer => (matchReasons?.[peer.id] ?? null) === peer.reason;
+    if (matches.length === row.length && row.every((peer, i) => matches[i] === peer.id && sameReason(peer))) continue;
+    rows.push([id, row.map(peer => {
+      const index = matches.indexOf(peer.id);
+      return index >= 0 && sameReason(peer) ? index : [peer.id, label(peer.reason)];
+    })]);
   }
-  return { matches: items.map(([id]) => id),
-    matchReasons: Object.fromEntries(items.filter(([, code]) => code).map(([id, code]) => [id, reason(code)])) };
+  return rows;
+}
+
+export function unpackRanking(text, original) {
+  const items = JSON.parse(text);
+  const invalid = () => { throw new Error('Invalid published matches.'); };
+  if (!Array.isArray(items) || items.length > 25) invalid();
+  const matches = [], matchReasons = {};
+  for (const item of items) {
+    let id, explanation;
+    if (Number.isInteger(item) && Array.isArray(original?.matches) && item >= 0 && item < original.matches.length) {
+      id = original.matches[item];
+      explanation = original.matchReasons?.[id];
+      if (explanation != null && !MATCH_REASONS.includes(explanation)) invalid();
+    } else {
+      if (!Array.isArray(item) || item.length !== 2 || !Number.isInteger(item[1]) ||
+          item[1] < 0 || item[1] > MATCH_REASONS.length) invalid();
+      id = item[0];
+      explanation = reason(item[1]);
+    }
+    if (!validMemberId(id) || matches.includes(id)) invalid();
+    matches.push(id);
+    if (explanation) matchReasons[id] = explanation;
+  }
+  return { matches, matchReasons };
 }

@@ -11,7 +11,7 @@ import { InvalidDirectory, chosenSubjects, ensureCatalog, includeMessages, saveC
 import { subjectNames, subjectVersion } from './introduction-fields.js';
 export { MatchRefresher } from './match-refresh.js';
 import { wakeMatches } from './match-refresh.js';
-import { unpackRanking } from './match-matrix.js';
+import { originalRanking, overlayKey, unpackRanking } from './match-matrix.js';
 import { baseDirectory } from './directory-store.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
@@ -480,10 +480,10 @@ async function currentRoster(request, env, choices, viewerId = null) {
 
 async function readRoster(base, db, choices, viewerId, full) {
   return readBatch(db, [
-    viewerId ? db.prepare(`SELECT value AS stamp,
-      (SELECT items FROM member_matches WHERE member_id = ? AND directory = ?) AS ranking,
+    viewerId ? db.prepare(`SELECT value AS stamp, items AS ranking, directory = ? AS relative,
       (SELECT value FROM catalog_meta WHERE key = 'match_generation') AS generation
-      FROM catalog_meta WHERE key = 'roster_revision'`).bind(viewerId, base.fingerprint)
+      FROM catalog_meta LEFT JOIN member_matches ON member_id = ? AND directory IN (?, ?)
+      WHERE key = 'roster_revision'`).bind(overlayKey(base.fingerprint), viewerId, base.fingerprint, overlayKey(base.fingerprint))
       : db.prepare(`SELECT value AS stamp, (SELECT value FROM catalog_meta WHERE key = 'match_generation') AS generation
         FROM catalog_meta WHERE key = 'roster_revision'`),
     ...(choices ? [db.prepare(removalsQuery)] : []),
@@ -518,7 +518,10 @@ async function rosterSnapshot(base, db, choices = false, viewerId = null, previo
   const row = batch[0].results[0];
   const hidden = choices && batch[1];
   const version = row.generation ? value.version + '-' + row.generation.slice(0, 12) : value.version;
-  return [{ ...value, version, ranking: row.ranking ? unpackRanking(row.ranking) : null }, hidden && choicesFrom(hidden)];
+  // A position refers to the immutable bulk list, before any roster edits.
+  if (row.relative) base.rankingOwners ??= new Map(base.doc.students.map(person => [person.id, person]));
+  const original = row.relative && originalRanking(base.doc, viewerId, base.rankingOwners);
+  return [{ ...value, version, ranking: row.ranking ? unpackRanking(row.ranking, original) : null }, hidden && choicesFrom(hidden)];
 }
 
 function mergeRoster(base, messages, omissions, chosen) {

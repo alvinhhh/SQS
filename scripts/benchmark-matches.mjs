@@ -45,7 +45,7 @@ const reference = await bench('manual', () => rankMatches(people, answers, roles
 const result = { members: n, rounds, pairs: n * (n - 1) / 2,
   checksum: createHash('sha256').update(JSON.stringify([...reference])).digest('hex'), stats };
 if (existsSync(new URL('../match-matrix.js', import.meta.url))) {
-  const { matchMatrix } = await import('../match-matrix.js');
+  const { matchMatrix, packRanking, rankingOverlay } = await import('../match-matrix.js');
   const first = await matchMatrix(people);
   for (const pair of first.gaps()) pair.fill(answers(pair.a, pair.b));
   const saved = first.changes();
@@ -59,6 +59,23 @@ if (existsSync(new URL('../match-matrix.js', import.meta.url))) {
   const changed = await matchMatrix([...people, newcomer], saved);
   result.newPairs = [...changed.gaps()].length;
   assert.equal(result.newPairs, n);
+  if (rankingOverlay) {
+    const { mergePublished } = await import('./snapshots.mjs');
+    const encode = (rows, relative) => rows.map(([member_id, list]) => ({ member_id, items: JSON.stringify(list), relative }));
+    const full = rankings => encode([...rankings].map(([id, list]) => [id, packRanking(list)]), false);
+    const bytes = rows => rows.reduce((sum, row) => sum + Buffer.byteLength(row.items), 0);
+    mergePublished(doc, full(automatic));
+    assert.deepEqual(rankingOverlay(doc, automatic), []);
+    for (const pair of changed.gaps()) pair.fill(answers(pair.a, pair.b));
+    const refreshed = changed.rankings(roles);
+    const rows = full(refreshed), overlay = encode(rankingOverlay(doc, refreshed), true);
+    result.publication = { completeBytes: bytes(rows), changedBytes: bytes(overlay), changedLists: overlay.length };
+    assert.deepEqual(mergePublished(structuredClone(doc), overlay), mergePublished(structuredClone(doc), rows));
+    if (n >= 100) assert.ok(bytes(overlay) < bytes(rows) / 4, 'one new member duplicated too many existing rankings');
+  }
 }
 if (process.argv.includes('--json')) console.log(JSON.stringify(result, null, 2));
-else console.table(stats);
+else {
+  console.table(stats);
+  if (result.publication) console.table(result.publication);
+}
