@@ -1,4 +1,4 @@
-import { avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { afterSave, avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, showRetry, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const MAX_PROJECTS = 12;
@@ -7,7 +7,8 @@ let key = '';         // whose page: the part of the address after the #
 let loading = null;
 
 const notice = (message) => showMessage(byId('notice'), message);
-const ask = (path, query = {}, signal) => requestJSON(path, { query: { key, ...query }, signal });
+const hasPage = result => Array.isArray(result.page?.tree) && Array.isArray(result.page?.layout);
+const hasProjects = result => Array.isArray(result.projects);
 
 // A save or a delete counts only while the page still shows what it was started from.
 function sending(form, issue, work) {
@@ -88,12 +89,14 @@ function followControl() {
     return counts;
   }
   if (typeof profile.following !== 'boolean') return null;
+  const current = profile;
+  const targetKey = key;
   const control = button(profile.following ? 'Following' : 'Follow', async () => {
-    const current = profile;
-    const targetKey = key;
+    if (profile !== current) return;
+    notice('');
     control.disabled = true;
     try {
-      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key: targetKey, follow: !current.following } });
+      const after = await requestJSON('/api/me/follows', { method: 'POST', body: { key: targetKey, follow: !current.following }, validate: result => typeof result.following === 'boolean' });
       if (profile !== current) return;
       current.following = after.following;
       control.textContent = after.following ? 'Following' : 'Follow';
@@ -179,7 +182,7 @@ function paintSeen() {
       seen.querySelectorAll('button').forEach((each) => { each.disabled = true; });
       try {
         const { page } = await requestJSON('/api/me/page', {
-          method: 'POST', body: { readme: current.page.readme, visibility: value, layout: current.page.layout, revision: current.page.revision },
+          method: 'POST', validate: hasPage, body: { readme: current.page.readme, visibility: value, layout: current.page.layout, revision: current.page.revision },
         });
         if (profile !== current) return;
         current.page = page;
@@ -230,7 +233,7 @@ async function move(name, by) {
   document.querySelectorAll('.move button').forEach((control) => { control.disabled = true; });
   try {
     const saved = await requestJSON('/api/me/page', {
-      method: 'POST', body: { readme: page.readme, visibility: page.visibility, layout, revision: page.revision },
+      method: 'POST', validate: hasPage, body: { readme: page.readme, visibility: page.visibility, layout, revision: page.revision },
     });
     if (profile !== current) return;
     current.page = saved.page;
@@ -268,7 +271,7 @@ function editReadme() {
   preview.hidden = true;
   const actions = element('div', 'actions');
   actions.append(submitButton('Save README'), button('Preview', async () => {
-    const shown = await sending(form, issue, () => requestJSON('/api/me/readme-preview', { method: 'POST', body: { readme: source.value } }));
+    const shown = await sending(form, issue, () => requestJSON('/api/me/readme-preview', { method: 'POST', validate: result => Array.isArray(result.tree), body: { readme: source.value } }));
     if (!shown) return;
     setBusy(form, false);
     preview.replaceChildren(renderTree(shown.tree));
@@ -281,7 +284,7 @@ function editReadme() {
     event.preventDefault();
     const page = profile.page;
     const saved = await sending(form, issue, () => requestJSON('/api/me/page', {
-      method: 'POST', body: { readme: source.value, visibility: page.visibility, layout: page.layout, revision: page.revision },
+      method: 'POST', validate: hasPage, body: { readme: source.value, visibility: page.visibility, layout: page.layout, revision: page.revision },
     }));
     if (!saved) return;
     profile.page = saved.page;
@@ -337,8 +340,8 @@ function projectForm(project, close) {
       links: links.value.split('\n').map((line) => line.trim()).filter(Boolean),
     };
     const saved = await sending(form, issue, () => (project
-      ? requestJSON('/api/me/projects/' + project.id, { method: 'PATCH', body: { ...body, revision: project.revision } })
-      : requestJSON('/api/me/projects', { method: 'POST', body: { ...body, requestId } })));
+      ? requestJSON('/api/me/projects/' + project.id, { method: 'PATCH', validate: hasProjects, body: { ...body, revision: project.revision } })
+      : requestJSON('/api/me/projects', { method: 'POST', validate: hasProjects, body: { ...body, requestId } })));
     if (!saved) return;
     profile.projects = saved.projects;
     paintProjects();
@@ -376,7 +379,9 @@ function projectItem(project) {
       pageLink('Post an ask', '/asks#new-' + project.id),
       button('Edit', () => { item.replaceChildren(projectForm(project, show)); item.querySelector('input').focus(); }),
       button('Delete', () => confirming(actions, 'Delete this project? Launches about it stay on your page.', 'Delete project', async () => {
-        const saved = await requestJSON('/api/me/projects/' + project.id, { method: 'DELETE', body: { revision: project.revision } });
+        const current = profile;
+        const saved = await requestJSON('/api/me/projects/' + project.id, { method: 'DELETE', validate: hasProjects, body: { revision: project.revision } });
+        if (profile !== current) return;
         profile.projects = saved.projects;
         for (const launch of profile.launches) if (launch.projectId === project.id) { delete launch.projectId; delete launch.project; }
         paintProjects();
@@ -438,13 +443,18 @@ function paintVouches() {
     body.append(element('p', 'text', vouch.text));
     const actions = element('div', 'actions');
     if (profile.canDismiss) {
+      const current = profile;
+      const issue = issueLine();
       actions.append(button('Take off my page', async () => {
-        try {
-          await requestJSON('/api/me/vouches', { method: 'POST', body: { id: vouch.id, dismiss: true } });
-          profile.vouches = profile.vouches.filter((each) => each.id !== vouch.id);
-          paintVouches();
-        } catch (error) { notice(error.message || 'Could not save that. Try again.'); }
-      }));
+        const result = await sendingWhile(actions, issue, () => requestJSON('/api/me/vouches', {
+          method: 'POST', body: { id: vouch.id, dismiss: true }, validate: result => result.dismissed === true,
+        }), () => current === profile);
+        if (!result) return;
+        current.vouches = current.vouches.filter(each => each.id !== vouch.id);
+        item.remove();
+        section.hidden = !current.vouches.length && !current.canVouch;
+        byId('vouches-empty').hidden = current.vouches.length > 0;
+      }), issue);
     }
     if (!vouch.you) actions.append(reportControl('vouch', vouch.id));
     if (actions.childNodes.length) body.append(actions);
@@ -458,12 +468,13 @@ function paintVouches() {
 function paintVouchForm() {
   const host = byId('vouch-form');
   if (!profile.canVouch) return host.replaceChildren();
+  const issue = issueLine();
   const mine = (profile.vouches || []).find((vouch) => vouch.you);
   if (mine && !host.dataset.editing) {
     const actions = element('div', 'actions');
     actions.append(
       button('Change my vouch', () => { host.dataset.editing = '1'; paintVouchForm(); }),
-      button('Delete my vouch', () => saveVouch({ remove: true })));
+      button('Delete my vouch', () => saveVouch(actions, issue, { remove: true })), issue);
     return host.replaceChildren(actions);
   }
   const form = element('form');
@@ -478,22 +489,33 @@ function paintVouchForm() {
   save.type = 'submit';
   actions.append(save);
   if (mine) actions.append(button('Cancel', () => { delete host.dataset.editing; paintVouchForm(); }));
-  form.append(text, element('p', 'quiet small', 'Up to 400 characters. It shows on their page with your name; they can take it off.'), actions);
-  form.addEventListener('submit', (event) => { event.preventDefault(); saveVouch({ text: text.value }); });
+  form.append(text, element('p', 'quiet small', 'Up to 400 characters. It shows on their page with your name; they can take it off.'), issue, actions);
+  form.addEventListener('submit', (event) => { event.preventDefault(); saveVouch(form, issue, { text: text.value }); });
   host.replaceChildren(form);
 }
 
-async function saveVouch(body) {
-  try {
-    await requestJSON('/api/me/vouches', { method: 'POST', body: { key, ...body } });
+async function saveVouch(form, issue, body) {
+  const current = profile;
+  const targetKey = key;
+  const { signal } = loading;
+  const result = await sending(form, issue, () => requestJSON('/api/me/vouches', {
+    method: 'POST', body: { key: targetKey, ...body }, validate: result => result.saved === !body.remove,
+  }));
+  if (!result) return;
+  const message = body.remove ? 'Your vouch is deleted.' : 'Your vouch is saved.';
+  // Once saved, only the read may be retried, even if this tab is offline.
+  form.replaceChildren(issue);
+  await afterSave(form, issue, async () => {
+    if (profile !== current) return;
+    const fresh = await requestJSON('/api/profile', {
+      query: { key: targetKey }, signal, validate: result => Array.isArray(result.vouches),
+    });
+    if (profile !== current) return;
     delete byId('vouch-form').dataset.editing;
-    const fresh = await requestJSON('/api/profile', { query: { key } });
-    profile.vouches = fresh.vouches;
+    current.vouches = fresh.vouches;
     paintVouches();
-    notice(body.remove ? 'Your vouch is deleted.' : 'Your vouch is saved.');
-  } catch (error) {
-    notice(error.message || 'Could not save that. Try again.');
-  }
+    notice(message);
+  }, message);
 }
 
 // ---------- the introduction they posted in Discord, and the updates added to it since ----------
@@ -547,6 +569,8 @@ async function load() {
   const { signal } = loading;
   key = location.hash.slice(1);
   profile = null;
+  delete byId('vouch-form').dataset.editing;
+  byId('vouch-form').replaceChildren();
   byId('profile').hidden = true;
   byId('vouches-section').hidden = true;
   byId('who').hidden = true;
@@ -558,7 +582,10 @@ async function load() {
     return;
   }
   try {
-    const result = await ask('/api/profile', {}, signal);
+    const result = await requestJSON('/api/profile', {
+      query: { key }, signal,
+      validate: result => result.person && hasPage(result) && hasProjects(result) && Array.isArray(result.launches) && Array.isArray(result.updates),
+    });
     if (signal.aborted) return;
     profile = result;
     paintWho();
@@ -571,7 +598,10 @@ async function load() {
     byId('profile').hidden = false;
     byId('loading').hidden = true;
   } catch (error) {
-    if (!signal.aborted) byId('loading').textContent = error.message;
+    if (signal.aborted) return;
+    profile = null;
+    byId('who').hidden = byId('profile').hidden = byId('vouches-section').hidden = true;
+    showRetry(byId('loading'), error.message, load);
   }
 }
 

@@ -1,4 +1,4 @@
-import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, requestJSON, showMessage, wireChrome } from './catalog-client.js';
+import { authorAvatar, commentLabel, element, flair, linkedText, pageLink, requestJSON, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
 
 // The Sidequest Times, a weekly edition of what members shipped (at /times; /sunday still works):
 //   #              the latest edition
@@ -43,46 +43,6 @@ function authorByline(entry) {
   return wrap;
 }
 
-// Interactive upvote control linked directly to POST /api/me/launches/:id/vote (same store as /launches).
-function voteControl(launch, canVote, onConfirmed) {
-  const control = element('button', 'vote');
-  control.type = 'button';
-  control.disabled = !canVote || Boolean(launch.you);
-  const count = element('span', 'count');
-  control.append(element('span', 'caret'), count);
-  function paint() {
-    const votes = Number(launch.votes || 0);
-    count.textContent = String(votes);
-    control.setAttribute('aria-pressed', String(Boolean(launch.voted)));
-    control.title = launch.you ? 'Your own launch' : !canVote ? 'Upvoting needs an entry of your own' : launch.voted ? 'Take your upvote back' : 'Upvote';
-    control.setAttribute('aria-label', plural(votes, 'upvote', 'upvotes') + '. ' + control.title);
-  }
-  let away = false;
-  control.addEventListener('click', async () => {
-    if (away) return;
-    away = true;
-    const current = shown;
-    const before = { votes: Number(launch.votes || 0), voted: Boolean(launch.voted) };
-    launch.voted = !before.voted;
-    launch.votes = Math.max(0, before.votes + (launch.voted ? 1 : -1));
-    paint();
-    try {
-      const now = await requestJSON('/api/me/launches/' + launch.id + '/vote', { method: 'POST', body: { up: launch.voted } });
-      launch.votes = now.votes;
-      launch.voted = now.voted;
-      paint();
-      if (shown === current && onConfirmed) onConfirmed(control);
-    } catch (error) {
-      Object.assign(launch, before);
-      paint();
-      if (shown === current) notice(error.message || 'Could not update your upvote.');
-    }
-    away = false;
-  });
-  paint();
-  return control;
-}
-
 function renderNav(issue, issues) {
   const nav = byId('issue-nav');
   const prev = byId('prev-issue');
@@ -121,9 +81,10 @@ function renderNav(issue, issues) {
 }
 
 function launchCard(launch, canVote, onConfirmed) {
+  const current = shown;
   const item = element('li', 'launch-card');
   item.dataset.launchId = String(launch.id);
-  item.append(voteControl(launch, canVote, onConfirmed));
+  item.append(voteControl(launch, canVote, notice, () => current === shown, onConfirmed));
 
   const body = element('div');
   const heading = element('h3');
@@ -307,12 +268,14 @@ async function route() {
   byId('issue-content').hidden = true;
 
   try {
-    const data = await requestJSON('/api/sunday', { query: week ? { week } : undefined, signal });
+    const data = await requestJSON('/api/sunday', {
+      query: week ? { week } : undefined, signal, validate: result => Boolean(result.issue),
+    });
     if (shown !== current) return;
     renderIssue(data);
   } catch (error) {
     if (error.name === 'AbortError' || shown !== current) return;
-    byId('loading-text').textContent = error.message || 'Could not load this edition. Try again.';
+    showRetry(byId('loading-text'), error.message, route);
     byId('error-back').hidden = !week;
   }
 }

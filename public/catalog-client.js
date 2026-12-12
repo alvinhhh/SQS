@@ -10,7 +10,7 @@ export function element(tag, className = '', text) {
 export function button(text, action, className = '') {
   const control = element('button', className, text);
   control.type = 'button';
-  control.addEventListener('click', action);
+  control.addEventListener('click', event => { if (!control.disabled) return action(event); });
   return control;
 }
 
@@ -93,7 +93,7 @@ export function reportControl(kind, id) {
   form.hidden = true;
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const done = await sending(form, issue, () => requestJSON('/api/me/reports', { method: 'POST', body: { kind, id, reason: reason.value, note: note.value } }),
+    const done = await sending(form, issue, () => requestJSON('/api/me/reports', { method: 'POST', validate: result => result.ok === true, body: { kind, id, reason: reason.value, note: note.value } }),
       () => wrap.isConnected);
     if (done) wrap.replaceChildren(element('span', 'report-done', 'Reported. A moderator will look at it. Who sent it is not shown to them.'));
   });
@@ -120,8 +120,29 @@ export function showMessage(node, message = '') {
   node.hidden = !message;
 }
 
+export function showRetry(node, message, retry) {
+  showMessage(node, message + ' ');
+  const again = button('Retry', async () => {
+    again.disabled = true;
+    try { await retry(); }
+    catch (error) { if (again.isConnected) showRetry(node, error.message, retry); }
+    finally { again.disabled = false; }
+  }, 'retry');
+  node.append(again);
+}
+
+// Restore only controls we disabled. A read-only option must stay unavailable.
+const busyForms = new WeakMap();
 export function setBusy(form, busy) {
-  form.querySelectorAll('input, textarea, select, button').forEach(control => { control.disabled = busy; });
+  if (busy) {
+    if (busyForms.has(form)) return;
+    const controls = [...form.querySelectorAll('input, textarea, select, button')].filter(control => !control.disabled);
+    busyForms.set(form, controls);
+    for (const control of controls) control.disabled = true;
+  } else {
+    for (const control of busyForms.get(form) || []) control.disabled = false;
+    busyForms.delete(form);
+  }
   form.setAttribute('aria-busy', String(busy));
 }
 
@@ -130,32 +151,121 @@ export function setBusy(form, busy) {
 // directory check the same list; test/nav.test.mjs keeps the three in step.
 export const RETURNABLE = /^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|guests(?:#(?:board|requests|waiting|new|\d{1,16}))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/;
 
-export async function requestJSON(path, { method = 'GET', query, body, signal } = {}) {
+class RequestError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function requestJSON(path, { method = 'GET', query, body, signal, validate } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
   if (query) headers['X-Catalog-Query'] = new URLSearchParams(query).toString();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path, {
-    method,
-    headers,
-    signal,
-    credentials: 'same-origin',
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (response.status === 401) {
-    const returnTo = location.pathname + location.hash;
-    if (RETURNABLE.test(returnTo)) {
-      try { sessionStorage.setItem('sqs-return', returnTo); } catch { /* Storage is optional. */ }
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
+  // Cover both the connection and reading the body. A timed-out write may
+  // already have been saved, so never replay it automatically.
+  const timer = setTimeout(cancel, 20000);
+  try {
+    const response = await fetch(path, {
+      method, headers, signal: request.signal, credentials: 'same-origin', redirect: 'error',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    request.signal.throwIfAborted();
+    const status = response.status;
+    if (status === 401) {
+      const returnTo = location.pathname + location.hash;
+      if (path !== '/auth/logout' && RETURNABLE.test(returnTo)) {
+        try { sessionStorage.setItem('sqs-return', returnTo); } catch { /* Storage is optional. */ }
+      }
+      if (path === '/auth/logout') location.assign('/');
+      else location.reload();
+      throw new RequestError('Sign in again to continue.', status);
     }
-    location.reload();
-    throw new Error('Sign in again to continue.');
+    if (status === 204 && path === '/auth/logout') return {};
+    if (status === 429 || status >= 500) {
+      response.body?.cancel().catch(() => {});
+      throw new RequestError(status === 429 ? 'Wait a minute and try again.' : 'The service is temporarily unavailable. Try again.', status);
+    }
+    let result;
+    try { result = await response.json(); } catch { /* Proxies can return HTML or an empty body. */ }
+    request.signal.throwIfAborted();
+    if (!response.ok) {
+      const message = typeof result?.message === 'string' && result.message.trim() ? result.message
+        : 'The request could not be completed. Try again.';
+      throw new RequestError(message, status);
+    }
+    if (!result || typeof result !== 'object' || Array.isArray(result) || (validate && !validate(result))) {
+      throw new RequestError('The server sent an unreadable response. Try again.', status);
+    }
+    return result;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (request.signal.aborted) throw new Error('The request timed out. Try again.');
+    if (error instanceof RequestError) throw error;
+    throw new Error('Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(response.status === 429
-      ? 'Wait a minute and try again.'
-      : result.message || 'The request could not be completed. Try again.');
+}
+
+// A launch can be redrawn while its upvote is in flight. The replacement
+// control joins the same write, including the rollback if the server refuses.
+const pendingVotes = new Map();
+export function voteControl(launch, canVote, notice, current, onConfirmed) {
+  const control = element('button', 'vote');
+  control.type = 'button';
+  const count = element('span', 'count');
+  control.append(element('span', 'caret'), count);
+  const allowed = canVote && !launch.you;
+  function paint() {
+    const votes = Number(launch.votes || 0);
+    count.textContent = String(votes);
+    control.disabled = !allowed || pendingVotes.has(launch.id);
+    control.setAttribute('aria-pressed', String(Boolean(launch.voted)));
+    control.title = launch.you ? 'Your own launch' : !canVote ? 'Upvoting needs an entry of your own' : launch.voted ? 'Take your upvote back' : 'Upvote';
+    control.setAttribute('aria-label', (votes === 1 ? '1 upvote' : votes + ' upvotes') + '. ' + control.title);
   }
-  return result;
+  async function reflect(change) {
+    const before = { votes: Number(launch.votes || 0), voted: Boolean(launch.voted) };
+    launch.voted = change.up;
+    launch.votes = Math.max(0, before.votes + Number(change.up) - Number(before.voted));
+    paint();
+    let confirmed = false;
+    try {
+      const result = await change.request;
+      launch.votes = result.votes;
+      launch.voted = result.voted;
+      confirmed = true;
+    } catch (error) {
+      Object.assign(launch, before);
+      if (current() && control.isConnected) notice(error.message);
+    } finally {
+      if (pendingVotes.get(launch.id) === change) pendingVotes.delete(launch.id);
+      paint();
+    }
+    if (confirmed && current() && control.isConnected) onConfirmed?.(control);
+  }
+  control.addEventListener('click', () => {
+    if (!allowed || control.disabled || pendingVotes.has(launch.id) || !current()) return;
+    notice('');
+    const up = !launch.voted;
+    const request = requestJSON('/api/me/launches/' + launch.id + '/vote', {
+      method: 'POST', body: { up },
+      validate: result => typeof result.voted === 'boolean' && Number.isSafeInteger(result.votes) && result.votes >= 0,
+    });
+    const change = { up, request };
+    pendingVotes.set(launch.id, change);
+    reflect(change);
+  });
+  const pending = pendingVotes.get(launch.id);
+  if (allowed && pending) reflect(pending);
+  else paint();
+  return control;
 }
 
 // ---------- the pieces every form on these pages uses ----------
@@ -184,30 +294,29 @@ export function submitButton(text) {
 // Runs a save, with the form locked while it is away and the reason shown if it is refused.
 // `current` says whether the page still shows what the save was started from.
 export async function sending(form, issue, work, current = () => true) {
+  if (busyForms.has(form) || !current()) return null;
   setBusy(form, true);
   showMessage(issue);
   try {
     const result = await work();
     return current() ? result : null;
   } catch (error) {
-    if (current()) { showMessage(issue, error.message); setBusy(form, false); }
+    if (current()) showMessage(issue, error?.message || 'Could not save. Try again.');
     return null;
+  } finally {
+    setBusy(form, false);
   }
 }
 
-// After a save has gone through, redraw from the server. `refresh` resolves false when it could
-// not. The save still stands, so the form is never left locked: it is released, the success is
-// still said, and a Retry runs the refresh again.
+// Retry only the refresh after a successful write.
 export async function afterSave(form, issue, refresh, saved = 'Saved.') {
-  const fresh = await refresh();
+  setBusy(form, true);
+  let fresh;
+  try { fresh = await refresh(); }
+  catch { fresh = false; }
+  finally { setBusy(form, false); }
   if (fresh !== false || !form.isConnected) return true;
-  setBusy(form, false);
-  showMessage(issue, saved + ' The page could not refresh, so this may be out of date. ');
-  const retry = button('Retry', async () => {
-    retry.disabled = true;
-    await afterSave(form, issue, refresh, saved);
-  }, 'retry');
-  issue.append(retry);
+  showRetry(issue, saved + ' The page could not refresh.', () => afterSave(form, issue, refresh, saved));
   return false;
 }
 
@@ -230,6 +339,8 @@ export function confirming(actions, question, label, work, restore, current) {
 //   { canEdit, path: '/api/me/updates', changed(updates, message), current() }
 // Every change answers with the whole list, so the numbers are always right.
 
+const hasUpdates = result => Array.isArray(result.updates) && result.updates.every(update => typeof update?.body === 'string');
+
 export function updateItem(update, place, at) {
   const item = element('li');
   const number = place + 1;
@@ -244,8 +355,8 @@ export function updateItem(update, place, at) {
     if (!at.canEdit) return;
     const actions = element('div', 'actions');
     actions.append(button('Edit', edit), button('Delete', () => confirming(actions, 'Delete this update? Later updates are renumbered.', 'Delete update', async () => {
-      const saved = await requestJSON(at.path + '/' + update.id, { method: 'DELETE', body: { revision: update.revision } });
-      at.changed(saved.updates, 'Update deleted.');
+      const saved = await requestJSON(at.path + '/' + update.id, { method: 'DELETE', validate: hasUpdates, body: { revision: update.revision } });
+      if (at.current()) at.changed(saved.updates, 'Update deleted.');
     }, show, at.current)));
     item.append(actions);
   }
@@ -263,7 +374,7 @@ export function updateItem(update, place, at) {
       event.preventDefault();
       if (!input.value.trim()) return;
       const saved = await sending(form, issue, () => requestJSON(at.path + '/' + update.id, {
-        method: 'PATCH', body: { text: input.value, revision: update.revision },
+        method: 'PATCH', validate: hasUpdates, body: { text: input.value, revision: update.revision },
       }), at.current);
       if (saved) at.changed(saved.updates, 'Update saved.');
     });
@@ -290,7 +401,7 @@ export function updateComposer(number, to, note, cancel, at) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!input.value.trim()) return;
-    const saved = await sending(form, issue, () => requestJSON(to, { method: 'POST', body: { text: input.value, requestId } }), at.current);
+    const saved = await sending(form, issue, () => requestJSON(to, { method: 'POST', validate: hasUpdates, body: { text: input.value, requestId } }), at.current);
     if (saved) at.changed(saved.updates, 'Update posted.');
   });
   return form;
@@ -311,15 +422,23 @@ export function wireChrome(theme, logout, notice) {
   labelTheme();
   mountNav(theme);
 
-  logout.addEventListener('click', async () => {
-    logout.disabled = true;
+  wireLogout(logout, notice);
+}
+
+export function wireLogout(control, notice) {
+  control.addEventListener('click', async () => {
+    if (control.disabled) return;
+    const label = control.textContent;
+    control.disabled = true;
+    control.textContent = 'Signing out…';
     try {
-      const response = await fetch('/auth/logout', { method: 'POST', headers: { 'X-Catalog-Page': '1' }, credentials: 'same-origin' });
-      if (!response.ok) throw new Error('not signed out');
-      location.href = '/';
-    } catch {
-      notice('Could not sign out. Try again.');
-      logout.disabled = false;
+      await requestJSON('/auth/logout', { method: 'POST' });
+      location.assign('/');
+    } catch (error) {
+      if (error.status !== 401) notice('Could not sign out. ' + error.message);
+    } finally {
+      control.disabled = false;
+      control.textContent = label;
     }
   });
 }
@@ -470,9 +589,7 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   else nav.prepend(topnav);
 
   try {
-    const response = await fetch('/api/me/nav', { headers: { 'X-Catalog-Page': '1' }, credentials: 'same-origin' });
-    if (!response.ok) return;
-    const view = await response.json();
+    const view = await requestJSON('/api/me/nav');
     if (mine && typeof view.myPage === 'string' && MY_PAGE.test(view.myPage)) {
       // The real address first, then the link: it is never shown pointing anywhere else.
       mine.href = view.myPage;
@@ -505,12 +622,9 @@ function showChangelog(changelog) {
     if (ok) ok.disabled = true;
     showMessage(issue, '');
     try {
-      const response = await fetch('/api/me/changelog', {
-        method: 'POST', credentials: 'same-origin',
-        headers: { 'X-Catalog-Page': '1', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: changelog.version }),
+      await requestJSON('/api/me/changelog', {
+        method: 'POST', body: { version: changelog.version }, validate: result => result.dismissed === true,
       });
-      if (!response.ok) throw new Error(response.status === 429 ? 'Wait a minute and try again.' : 'Could not save dismissal. Try again.');
       if (typeof dialog.close === 'function' && dialog.open) dialog.close();
       dialog.remove();
       if (navigateTo) location.assign(navigateTo);
@@ -720,6 +834,8 @@ export function commentThread(kind, parent, expanded = false) {
   let prefix = '';
   let requestId;
   const target = { kind, id: parent.id };
+  const validThread = result => Number.isSafeInteger(result.count) && Array.isArray(result.comments)
+    && result.comments.every(comment => Number.isFinite(new Date(comment?.created).getTime()));
 
   function closeEditor(focus) {
     input.value = '';
@@ -755,7 +871,7 @@ export function commentThread(kind, parent, expanded = false) {
         if (busy) return;
         busy = true;
         try {
-          const result = await requestJSON('/api/me/comments', { method: 'DELETE', body: { ...target, commentId: comment.id } });
+          const result = await requestJSON('/api/me/comments', { method: 'DELETE', validate: validThread, body: { ...target, commentId: comment.id } });
           accept(result, false);
           summary.focus();
         } finally { busy = false; }
@@ -784,7 +900,7 @@ export function commentThread(kind, parent, expanded = false) {
     if (!loaded) summary.textContent = 'Loading comments…';
     try {
       const query = older ? { ...target, before } : target;
-      accept(await requestJSON('/api/comments', { query }), older);
+      accept(await requestJSON('/api/comments', { query, validate: validThread }), older);
     } catch (error) {
       summary.textContent = commentLabel(parent.commentCount);
       showMessage(issue, error.message);
@@ -801,7 +917,7 @@ export function commentThread(kind, parent, expanded = false) {
     if (busy || !text || text === prefix) return;
     busy = true;
     const result = await sending(form, issue, () => requestJSON('/api/me/comments', {
-      method: 'POST', body: { ...target, text, requestId },
+      method: 'POST', validate: validThread, body: { ...target, text, requestId },
     }));
     busy = false;
     if (result) {

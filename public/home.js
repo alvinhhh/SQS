@@ -1,4 +1,4 @@
-import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, pageLink, requestJSON, showMessage, wireChrome } from './catalog-client.js';
+import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, pageLink, requestJSON, showMessage, showRetry, wireChrome } from './catalog-client.js';
 
 // Feed: the posts (everyone, following, saved) and one search box for the whole catalog. A search
 // from the nav box on any other page arrives via tab-scoped sessionStorage.
@@ -26,8 +26,22 @@ const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}|pr
 let scope = SCOPES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
 let following = 0;
 let next = null;
-let canFollow = false;
-let generation = 0;     // a newer request makes the answer to an older one go unused
+let canFollow;
+let loading;
+let hidingStarter = false;
+let starterHidden = false;
+const saving = new Map();
+
+function beginRead() {
+  loading?.abort();
+  loading = new AbortController();
+  byId('more').hidden = true;
+  byId('empty').hidden = true;
+  byId('loading').textContent = 'Loading…';
+  byId('loading').hidden = false;
+  notice('');
+  return loading.signal;
+}
 
 function linkOr(text, url, className = '') {
   const safe = safeUrl(url);
@@ -37,20 +51,33 @@ function linkOr(text, url, className = '') {
 }
 
 function saveButton(item) {
-  const control = button(item.saved ? 'Saved' : 'Save', async () => {
+  const key = item.type + ':' + item.id;
+  const control = button(item.saved ? 'Saved' : 'Save', () => {
+    if (saving.has(key) || !control.isConnected) return;
+    notice('');
+    const request = requestJSON('/api/me/bookmarks', {
+      method: 'POST', body: { kind: item.type, id: item.id, saved: !item.saved },
+      validate: result => typeof result.saved === 'boolean',
+    });
+    saving.set(key, request);
+    reflect(request);
+  });
+  async function reflect(request) {
     control.disabled = true;
     try {
-      const after = await requestJSON('/api/me/bookmarks', { method: 'POST', body: { kind: item.type, id: item.id, saved: !item.saved } });
+      const after = await request;
       item.saved = after.saved;
       control.textContent = item.saved ? 'Saved' : 'Save';
       control.setAttribute('aria-pressed', String(item.saved));
     } catch (error) {
-      notice(error.message || 'Could not save that. Try again.');
+      if (control.isConnected && !control.closest('[hidden]')) notice(error.message);
     } finally {
+      if (saving.get(key) === request) saving.delete(key);
       control.disabled = false;
     }
-  });
+  }
   control.setAttribute('aria-pressed', String(Boolean(item.saved)));
+  if (saving.has(key)) reflect(saving.get(key));
   return control;
 }
 
@@ -71,7 +98,12 @@ function postRow(item) {
   if (item.type === 'launch') meta.append(element('span', '', '▲ ' + (item.votes || 0)));
   if (item.type !== 'project') meta.append(element('span', '', item.comments === 1 ? '1 comment' : (item.comments || 0) + ' comments'));
   if (!item.title && safeUrl(item.url)) meta.append(linkOr(item.type === 'update' ? 'On their page' : 'Open', item.url));
-  if (canFollow && item.type !== 'project') meta.append(saveButton(item));
+  if (canFollow !== false && item.type !== 'project') {
+    const save = saveButton(item);
+    save.classList.add('bookmark');
+    save.hidden = !canFollow;
+    meta.append(save);
+  }
   body.append(meta);
   li.append(face, body);
   return li;
@@ -106,7 +138,9 @@ function paintScopeButtons() {
 
 function showStarter(starter) {
   const card = byId('starter');
-  card.hidden = !starter || starter.hidden || starter.done >= starter.total || scope !== 'all' || byId('q').value.trim().length >= 2;
+  const next = Array.isArray(starter?.steps) && starter.steps.find(step => step && !step.done);
+  card.hidden = starterHidden || !next || starter.hidden || starter.done >= starter.total
+    || scope !== 'all' || byId('q').value.trim().length >= 2;
   if (card.hidden) return;
   const details = element('details');
   const list = element('ol');
@@ -116,23 +150,36 @@ function showStarter(starter) {
     list.append(item);
   }
   details.append(element('summary', '', 'All steps'), list);
-  const next = starter.steps.find(step => !step.done);
   const hide = button('Hide', async () => {
-    hide.disabled = true;
+    if (hidingStarter) return;
+    hidingStarter = hide.disabled = true;
+    notice('');
     try {
-      await requestJSON('/api/me/starter', { method: 'POST', body: { hide: true } });
-      card.hidden = true;
-    } catch (error) { notice(error.message); hide.disabled = false; }
+      await requestJSON('/api/me/starter', {
+        method: 'POST', body: { hide: true }, validate: result => result.starter === null,
+      });
+      starterHidden = card.hidden = true;
+    } catch (error) {
+      if (!card.hidden) notice(error.message);
+    } finally {
+      hidingStarter = false;
+      const current = card.querySelector('button');
+      if (current) current.disabled = false;
+    }
   });
+  hide.disabled = hidingStarter;
   card.replaceChildren(element('strong', '', 'Starter · ' + starter.done + ' of ' + starter.total), pageLink(next.label, next.url), details, hide);
 }
 
 async function loadFeed(more = false) {
-  const mine = ++generation;
+  if (more && (next === null || byId('more').disabled || byId('more').hidden)) return;
+  const signal = beginRead();
   byId('results').hidden = true;
   byId('feed').hidden = false;
   if (!more) showStarter(null);
   if (more) {
+    byId('loading').hidden = true;
+    byId('more').hidden = false;
     byId('more').disabled = true;
     byId('more').textContent = 'Loading…';
   } else {
@@ -140,10 +187,12 @@ async function loadFeed(more = false) {
     next = null;
     byId('feed').replaceChildren();
   }
-  notice('');
   try {
-    const view = await requestJSON('/api/home', { query: { scope, ...(more && next !== null ? { next: String(next) } : {}) } });
-    if (mine !== generation) return;
+    const view = await requestJSON('/api/home', {
+      signal, query: { scope, ...(more ? { next: String(next) } : {}) },
+      validate: result => Array.isArray(result.items) && typeof result.canFollow === 'boolean' && 'next' in result,
+    });
+    if (signal.aborted) return;
     canFollow = view.canFollow;
     following = Math.max(0, Number(view.following) || 0);
     if (!canFollow && scope !== 'all') { scope = 'all'; return loadFeed(); }
@@ -158,16 +207,15 @@ async function loadFeed(more = false) {
     byId('empty').textContent = EMPTY[scope];
     byId('empty').hidden = byId('feed').children.length > 0;
   } catch (error) {
-    if (mine !== generation) return;
+    if (signal.aborted) return;
     const message = error.message || 'Could not load the feed. Try again.';
-    notice(message);
     if (more) {
+      notice(message);
       byId('more').disabled = false;
       byId('more').textContent = 'Try loading more again';
       byId('more').hidden = false;
     } else {
-      byId('loading').hidden = false;
-      byId('loading').textContent = message;
+      showRetry(byId('loading'), message, () => loadFeed());
       byId('empty').hidden = true;
     }
   }
@@ -175,10 +223,16 @@ async function loadFeed(more = false) {
 
 async function runSearch(words) {
   showStarter(null);
-  const mine = ++generation;
+  const signal = beginRead();
+  byId('feed').hidden = byId('results').hidden = true;
   try {
-    const view = await requestJSON('/api/search', { query: { q: words } });
-    if (mine !== generation) return;
+    // The optional following count must not hold up search results.
+    if (canFollow === undefined) loadFeedQuietly(signal);
+    const view = await requestJSON('/api/search', {
+      signal, query: { q: words },
+      validate: result => ['members', 'launches', 'asks', 'updates', 'projects'].every(key => Array.isArray(result[key])),
+    });
+    if (signal.aborted) return;
     byId('loading').hidden = true;
     byId('feed').hidden = true;
     byId('more').hidden = true;
@@ -201,13 +255,15 @@ async function runSearch(words) {
     byId('empty').textContent = 'Nothing matched “' + view.query + '”.';
     byId('empty').hidden = host.children.length > 0;
   } catch (error) {
-    if (mine === generation) notice(error.message || 'Could not search. Try again.');
+    if (!signal.aborted) showRetry(byId('loading'), error.message, () => runSearch(words));
   }
 }
 
 let typing = 0;
 byId('q').addEventListener('input', () => {
   clearTimeout(typing);
+  loading?.abort();
+  byId('loading').hidden = byId('more').hidden = true;
   const words = byId('q').value.trim();
   if (words.length >= 2) showStarter(null);
   typing = setTimeout(() => (words.length >= 2 ? runSearch(words) : loadFeed()), words ? 300 : 0);
@@ -215,7 +271,7 @@ byId('q').addEventListener('input', () => {
 
 byId('scopes').addEventListener('click', (event) => {
   const control = event.target.closest('button[data-scope]');
-  if (!control || control.dataset.scope === scope) return;
+  if (!control || (control.dataset.scope === scope && !byId('q').value)) return;
   clearTimeout(typing);
   scope = control.dataset.scope;
   history.replaceState(null, '', scope === 'all' ? '/feed' : '/feed#' + scope);
@@ -233,17 +289,23 @@ function takeSearchHandoff() {
     words = (sessionStorage.getItem(SEARCH_HANDOFF_KEY) || '').trim().slice(0, 80);
     if (words) sessionStorage.removeItem(SEARCH_HANDOFF_KEY);
   } catch { /* Storage unavailable. */ }
-  if (!words && location.hash.startsWith('#q=')) {
-    try { words = decodeURIComponent(location.hash.slice(3).replace(/\+/g, ' ')).trim().slice(0, 80); } catch { words = ''; }
+  if (location.hash.startsWith('#q=')) {
+    try { words ||= decodeURIComponent(location.hash.slice(3).replace(/\+/g, ' ')).trim().slice(0, 80); } catch { words = ''; }
     history.replaceState(null, '', location.pathname === '/home' ? '/feed' : location.pathname);
   }
   if (words.length < 2) return false;
   scope = 'all';
   byId('q').value = words;
-  loadFeedQuietly().then(() => { if (byId('q').value.trim() === words) runSearch(words); });
+  runSearch(words);
   return true;
 }
-window.addEventListener('hashchange', () => { if (takeSearchHandoff()) clearTimeout(typing); });
+window.addEventListener('hashchange', () => {
+  clearTimeout(typing);
+  if (takeSearchHandoff()) return;
+  scope = SCOPES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
+  byId('q').value = '';
+  loadFeed();
+});
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -267,11 +329,13 @@ if (!takeSearchHandoff()) loadFeed();
 paintTimesLine();
 
 // After a search from the address, the scopes still need to know who can follow.
-async function loadFeedQuietly() {
+async function loadFeedQuietly(signal) {
   try {
-    const view = await requestJSON('/api/home', { query: { scope: 'all' } });
+    const view = await requestJSON('/api/home', { signal, query: { scope: 'all' } });
+    if (signal.aborted) return;
     canFollow = view.canFollow;
     following = Math.max(0, Number(view.following) || 0);
     paintScopeButtons();
+    for (const save of byId('results').querySelectorAll('.bookmark')) save.hidden = !canFollow;
   } catch { /* The search results stand on their own. */ }
 }

@@ -1,4 +1,4 @@
-const signInToken = location.hash.startsWith('#t=') ? location.hash.slice(3) : null;
+let signInToken = location.hash.startsWith('#t=') ? location.hash.slice(3) : null;
 if (signInToken !== null) history.replaceState(null, '', '/guest');
 
 const byId = (id) => document.getElementById(id);
@@ -9,6 +9,7 @@ const STATUS_LABELS = { open: 'Waiting for an answer', accepted: 'Accepted', dec
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 let ui = null;          // catalog-client.js, loaded once the guest is signed in
+let loading;
 let shown = null;       // replaced on every route so late answers are dropped
 
 function notice(message = '') {
@@ -34,46 +35,83 @@ labelTheme();
 
 class SignedOut extends Error {}
 
-async function guestJSON(path, query) {
+// This page has to exchange its single-use token before the shared client is
+// available. An expired guest session must never start the member sign-in flow.
+async function request(path, { query, body, signal } = {}) {
   const headers = { 'X-Catalog-Page': '1' };
   if (query) headers['X-Catalog-Query'] = new URLSearchParams(query).toString();
-  const response = await fetch(path, { headers, credentials: 'same-origin' });
-  if (response.status === 401) throw new SignedOut();
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(response.status === 429 ? 'Wait a minute and try again.' : result.message || 'This could not be loaded. Try again.');
+  if (body) headers['Content-Type'] = 'application/json';
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(cancel, 20000);
+  let response, result;
+  try {
+    response = await fetch(path, {
+      headers, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+      credentials: 'same-origin', redirect: 'error', signal: controller.signal,
+    });
+    controller.signal.throwIfAborted();
+    if (![204, 401, 429].includes(response.status) && response.status < 500) {
+      try { result = await response.json(); } catch { /* Empty or non-JSON body. */ }
+    } else response.body?.cancel().catch(() => {});
+    controller.signal.throwIfAborted();
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error(controller.signal.aborted ? 'The request timed out. Try again.' : 'Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+  if (response.status === 401) throw new SignedOut('This guest session has ended.');
+  if (response.status === 204 && (path === '/api/guest/enter' || path === '/api/guest/logout')) return {};
+  if (path === '/api/guest/enter' && response.status === 404) {
+    throw new SignedOut(result?.message || 'This sign-in link has expired. Ask for a new one.');
+  }
+  if (response.status === 429) throw new Error('Wait a minute and try again.');
+  if (response.status >= 500) throw new Error('The service is temporarily unavailable. Try again.');
+  if (!response.ok) throw new Error(typeof result?.message === 'string' ? result.message : 'That did not work. Try again.');
+  if (!result || typeof result !== 'object' || Array.isArray(result) || !Object.keys(result).length
+      || (path === '/api/guest/act' && !confirmed(body, result))) {
+    throw new Error('The server sent an unreadable response. Try again.');
+  }
   return result;
 }
 
-async function post(path, body) {
-  const response = await fetch(path, {
-    method: 'POST', credentials: 'same-origin',
-    headers: { 'X-Catalog-Page': '1', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  });
-  if (response.status === 401) throw new SignedOut();
-  if (!response.ok) {
-    const result = await response.json().catch(() => ({}));
-    throw new Error(response.status === 429 ? 'Wait a minute and try again.' : result.message || 'That did not work. Try again.');
+function confirmed(body, result) {
+  switch (body.action) {
+    case 'open': return Number.isSafeInteger(result.opening?.id);
+    case 'reach': return Number.isSafeInteger(result.reachout?.id);
+    case 'close': return result.closed === true;
+    case 'delete': return result.closed === true || result.removed === true;
+    case 'withdraw': return result.removed === true;
+    default: return false;
   }
-  return response.status === 204 ? {} : response.json().catch(() => ({}));
 }
 
-// One of the guest's own actions (see guestAct in worker.js); a form shows why it was refused.
+const guestJSON = (path, query) => request(path, { query, signal: loading?.signal });
+const post = (path, body = {}) => request(path, { body });
+
 async function act(form, issue, body) {
-  ui.setBusy(form, true);
-  ui.showMessage(issue);
-  try {
-    return await post('/api/guest/act', body);
-  } catch (error) {
-    if (error instanceof SignedOut) { signedOut(); return null; }
-    ui.showMessage(issue, error.message);
-    ui.setBusy(form, false);
-    return null;
-  }
+  const current = shown;
+  return ui.sending(form, issue, async () => {
+    try {
+      return await post('/api/guest/act', body);
+    } catch (error) {
+      if (error instanceof SignedOut) signedOut();
+      throw error;
+    }
+  }, () => current === shown && form.isConnected);
 }
 
 function signedOut() {
-  shown = {};
+  loading?.abort();
+  shown = null;
+  window.removeEventListener('hashchange', route);
+  document.title = 'SQS for guests';
+  notice();
+  byId('who').textContent = '';
   byId('view').replaceChildren();
   for (const id of ['view', 'loading', 'tabs', 'who', 'logout']) byId(id).hidden = true;
   byId('signed-out').hidden = false;
@@ -158,8 +196,11 @@ async function people(current) {
 async function paged(current, tab, row) {
   const rows = list([]);
   const more = ui.button('Show more', async () => {
+    if (current !== shown || more.hidden) return;
     more.disabled = true;
+    notice();
     try { await load(); } catch (error) {
+      if (current !== shown) return;
       if (error instanceof SignedOut) { signedOut(); return; }
       notice(error.message);
     }
@@ -388,6 +429,8 @@ async function mine(current) {
 const TABS = { '': people, launches, asks, mine };
 
 async function route() {
+  loading?.abort();
+  loading = new AbortController();
   const current = shown = {};
   const hash = location.hash.slice(1);
   byId('view').hidden = true;
@@ -411,7 +454,7 @@ async function route() {
   } catch (error) {
     if (shown !== current) return;
     if (error instanceof SignedOut) { signedOut(); return; }
-    byId('loading-text').textContent = error.message;
+    ui.showRetry(byId('loading-text'), error.message, route);
   }
 }
 
@@ -425,51 +468,69 @@ for (const control of byId('tabs').querySelectorAll('button')) {
 }
 
 byId('logout').addEventListener('click', async () => {
-  byId('logout').disabled = true;
+  const control = byId('logout');
+  if (control.disabled || control.hidden) return;
+  control.disabled = true;
   try {
     await post('/api/guest/logout');
     signedOut();
   } catch (error) {
-    notice(error.message);
-    byId('logout').disabled = false;
+    if (error instanceof SignedOut) signedOut();
+    else if (!control.hidden) notice(error.message);
+  } finally {
+    control.disabled = false;
   }
 });
 
 async function start() {
-  // A sign-in link: trade it for a cookie, then take it out of the address bar and the history.
-  // If re-clicking an already-used link while signed in, keep the live session via /api/guest/me.
-  let enterError = null;
-  if (signInToken !== null) {
-    try {
-      await post('/api/guest/enter', { token: signInToken });
-    } catch (error) {
-      enterError = error;
-    }
-  }
-  let me;
+  const line = byId('loading-text');
+  line.textContent = 'Loading';
+  byId('signed-out').hidden = true;
+  byId('loading').hidden = false;
   try {
-    me = (await guestJSON('/api/guest/me')).guest;
-  } catch (error) {
-    if (error instanceof SignedOut) {
+    // An already-used link can still arrive in a tab with a live session.
+    let enterError;
+    if (signInToken !== null) {
+      try {
+        await post('/api/guest/enter', { token: signInToken });
+        signInToken = null;
+      } catch (error) { enterError = error; }
+    }
+    let me;
+    try {
+      me = (await guestJSON('/api/guest/me')).guest;
+    } catch (error) {
+      if (!(error instanceof SignedOut)) throw error;
+      if (enterError && !(enterError instanceof SignedOut)) throw enterError;
+      signInToken = null;
       signedOut();
       if (enterError) notice(enterError.message);
-    } else byId('loading-text').textContent = error.message;
-    return;
+      return;
+    }
+    if (!me || typeof me.name !== 'string' || !Array.isArray(me.cosigners)) {
+      throw new Error('Could not load the guest account. Try again.');
+    }
+    signInToken = null;
+    try {
+      ui = await import('/catalog-client.js');
+    } catch {
+      throw new Error('Could not load the page. Reload and try again.');
+    }
+    const who = byId('who');
+    who.textContent = 'Signed in as ' + [me.name, GUEST_KIND_LABELS[me.kind] || me.kind, me.firm].filter(Boolean).join(' · ')
+      + (me.cosigners.length ? '. Let in by ' + me.cosigners.join(', ') + '.' : '.');
+    who.hidden = false;
+    byId('tabs').hidden = false;
+    byId('logout').hidden = false;
+    window.addEventListener('hashchange', route);
+    await route();
+  } catch (error) {
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', start, { once: true });
+    line.replaceChildren(error.message + ' ', retry);
   }
-  try {
-    ui = await import('/catalog-client.js');
-  } catch {
-    byId('loading-text').textContent = 'Could not load the page. Reload and try again.';
-    return;
-  }
-  const who = byId('who');
-  who.textContent = 'Signed in as ' + [me.name, GUEST_KIND_LABELS[me.kind] || me.kind, me.firm].filter(Boolean).join(' · ')
-    + (me.cosigners.length ? '. Let in by ' + me.cosigners.join(', ') + '.' : '.');
-  who.hidden = false;
-  byId('tabs').hidden = false;
-  byId('logout').hidden = false;
-  window.addEventListener('hashchange', route);
-  route();
 }
 
 start();

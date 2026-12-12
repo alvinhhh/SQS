@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorAvatar, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const PROFILE_URL = /^\/profile#[0-9a-f]{64}$/;
@@ -566,8 +566,6 @@ function buildStatusSection(current) {
   meetRow.append(meetInput, meetLabel);
   // Open to meet stands on its own: no home city needed. With a city, it also marks you on that city.
   const meetHint = element('p', 'note', 'Works with or without a city. Members see it on Local and on your page.');
-  // A failed save leaves the choice as the member made it.
-  const syncMeet = () => {};
   form.append(meetRow, meetHint);
 
   const issue = issueLine();
@@ -576,12 +574,12 @@ function buildStatusSection(current) {
   if (status) {
     actions.append(button('Clear status', async () => {
       const saved = await sending(form, issue, () => requestJSON('/api/me/status', {
-        method: 'POST',
+        method: 'POST', validate: result => result.memberStatus === null,
         body: { building: '', lookingFor: '', city: '', openToMeet: false, revision: status.revision },
       }), () => shown === current);
-      if (!saved) { syncMeet(); return; }
+      if (!saved) return;
       notice('Status cleared.');
-      await afterSave(form, issue, refresh, 'Status cleared.');
+      await afterSave(form, issue, () => refresh(false), 'Status cleared.');
     }));
   }
   form.append(issue, actions);
@@ -599,13 +597,13 @@ function buildStatusSection(current) {
       revision: status ? status.revision : 0,
     };
     const saved = await sending(form, issue, () => requestJSON('/api/me/status', {
-      method: 'POST',
+      method: 'POST', validate: result => 'memberStatus' in result,
       body: payload,
     }), () => shown === current);
-    if (!saved) { syncMeet(); return; }
+    if (!saved) return;
     const said = saved.memberStatus ? 'Status saved.' : 'Status cleared.';
     notice(said);
-    await afterSave(form, issue, refresh, said);
+    await afterSave(form, issue, () => refresh(false), said);
   });
 
   main.append(form);
@@ -656,7 +654,7 @@ function buildTripEditorForm(trip, current, onCancel) {
     event.preventDefault();
     if (!city.value.trim() || !startDay.value || !endDay.value) return;
     const saved = await sending(form, issue, () => requestJSON('/api/me/trips/' + trip.id, {
-      method: 'PATCH',
+      method: 'PATCH', validate: result => result.trip?.id === trip.id,
       body: {
         city: city.value.trim(),
         startDay: startDay.value,
@@ -667,7 +665,7 @@ function buildTripEditorForm(trip, current, onCancel) {
     }), () => shown === current);
     if (!saved) return;
     notice('Trip saved.');
-    await afterSave(form, issue, refresh, 'Trip saved.');
+    await afterSave(form, issue, () => refresh(false), 'Trip saved.');
   });
 
   return form;
@@ -693,10 +691,11 @@ function myTripItem(trip, current) {
         editForm.querySelector('input').focus();
       }),
       button('Delete', () => confirming(actions, `Delete your ${trip.city} trip?`, 'Delete trip', async () => {
-        await requestJSON('/api/me/trips/' + trip.id, { method: 'DELETE', body: { revision: trip.revision } });
+        await requestJSON('/api/me/trips/' + trip.id, { method: 'DELETE', validate: result => result.ok === true, body: { revision: trip.revision } });
+        if (shown !== current) return;
+        item.remove();
         notice('Trip deleted.');
-        // Gone either way: if the page cannot redraw, the trip still leaves it.
-        if (await refresh() === false) item.remove();
+        await refresh();
       }, show, () => shown === current)),
     );
     nodes.push(actions);
@@ -716,9 +715,11 @@ function pastTripItem(trip, current) {
     if (trip.note) nodes.push(element('p', 'trip-note', trip.note));
     const actions = element('div', 'actions');
     actions.append(button('Delete', () => confirming(actions, `Delete your past ${trip.city} trip?`, 'Delete trip', async () => {
-      await requestJSON('/api/me/trips/' + trip.id, { method: 'DELETE', body: { revision: trip.revision } });
+      await requestJSON('/api/me/trips/' + trip.id, { method: 'DELETE', validate: result => result.ok === true, body: { revision: trip.revision } });
+      if (shown !== current) return;
+      item.remove();
       notice('Trip deleted.');
-      if (await refresh() === false) item.remove();
+      await refresh();
     }, show, () => shown === current)));
     nodes.push(actions);
     item.replaceChildren(...nodes);
@@ -763,7 +764,7 @@ function buildTripsSection(current) {
     addBox.append(element('p', 'quiet', `You can list up to ${MAX_TRIPS} upcoming trips at once. Delete one first to add another.`));
   } else {
     const form = element('form');
-    // Preserved across retries on network error; regenerated only on form edit or after success.
+    // A failed refresh can leave this same form in place. Retry with the same ID until edited.
     let requestId = crypto.randomUUID();
     const bumpRequestId = () => { requestId = crypto.randomUUID(); };
 
@@ -812,7 +813,7 @@ function buildTripsSection(current) {
       event.preventDefault();
       if (!city.value.trim() || !startDay.value || !endDay.value) return;
       const saved = await sending(form, issue, () => requestJSON('/api/me/trips', {
-        method: 'POST',
+        method: 'POST', validate: result => Number.isSafeInteger(result.trip?.id),
         body: {
           city: city.value.trim(),
           startDay: startDay.value,
@@ -822,9 +823,8 @@ function buildTripsSection(current) {
         },
       }), () => shown === current);
       if (!saved) return;
-      requestId = crypto.randomUUID();
       notice('Trip added.');
-      await afterSave(form, issue, refresh, 'Trip added.');
+      await afterSave(form, issue, () => refresh(false), 'Trip added.');
     });
 
     addBox.append(form);
@@ -840,7 +840,7 @@ function paintMe(current) {
   if (!data || !data.mine) {
     const empty = element('p', 'empty-box row');
     const main = element('span', 'main quiet');
-    main.append('You need a catalog entry of your own to post a Now status or trips. ', pageLink('Back to Local', '#'));
+    main.append('You need a catalog entry of your own to post a Now status or trips. ', pageLink('Back to Local', '/local'));
     empty.append(element('span', 'side'), main);
     host.replaceChildren(empty);
     return;
@@ -859,14 +859,15 @@ function paintView(current) {
   host.hidden = !city || Boolean(status?.city) || view === 'me' || citySuggestionDismissed;
   host.replaceChildren();
   if (!host.hidden) {
+    const actions = element('div');
     const issue = issueLine();
     const useBtn = button('Use ' + city + ' on Local', async () => {
-      const saved = await sending(host, issue, () => requestJSON('/api/me/status', {
-        method: 'POST', body: { cityOnly: true, city, revision: status ? status.revision : 0 },
+      const saved = await sending(actions, issue, () => requestJSON('/api/me/status', {
+        method: 'POST', validate: result => Boolean(result.memberStatus), body: { cityOnly: true, city, revision: status ? status.revision : 0 },
       }), () => shown === current);
       if (!saved) return;
       notice('City saved.');
-      await afterSave(host, issue, refresh, 'City saved.');
+      await afterSave(actions, issue, () => refresh(false), 'City saved.');
     }, 'primary');
     const editBtn = button('Edit city', () => {
       prefillIntroCity = true;
@@ -878,7 +879,8 @@ function paintView(current) {
       host.hidden = true;
       host.replaceChildren();
     });
-    host.append(element('p', '', 'Share your intro city (' + city + ') on Local?'), useBtn, editBtn, dismissBtn, issue);
+    actions.append(useBtn, editBtn, dismissBtn, issue);
+    host.append(element('p', '', 'Share your intro city (' + city + ') on Local?'), actions);
   }
   paintOverlaps();
   for (const name of VIEWS) byId(name + '-view').hidden = name !== view;
@@ -888,21 +890,24 @@ function paintView(current) {
   else if (view === 'me') paintMe(current);
 }
 
+// A filter response for the public list must never rebuild a newly opened editor.
+let needsRefresh = false;
 function applyView(nextView) {
+  clearTimeout(typing);
+  loading?.abort();
+  shown = {};
   view = nextView;
-  if (!data) {
-    refresh();
-    return;
-  }
-  paintView(shown);
+  notice('');
+  if (data) paintView(shown);
+  if (!data || (needsRefresh && view !== 'me')) refresh();
 }
 
-async function refresh() {
+async function refresh(reportError = true) {
+  clearTimeout(typing);
+  needsRefresh = true;
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
-  const current = shown = {};
-
   if (!data) {
     for (const name of VIEWS) byId(name + '-view').hidden = true;
     byId('loading').hidden = false;
@@ -915,19 +920,19 @@ async function refresh() {
   if (filterMeet) query.meet = '1';
 
   try {
-    const result = await requestJSON('/api/radar', { query, signal });
-    if (shown !== current) return true;
+    const result = await requestJSON('/api/radar', {
+      query, signal, validate: result => ['nowItems', 'cities', 'trips'].every(key => Array.isArray(result[key])),
+    });
+    if (signal.aborted) return true;
     data = result;
-    paintView(current);
+    shown = {};
+    needsRefresh = false;
+    if (byId('notice').querySelector('.retry')) notice('');
+    paintView(shown);
     return true;
   } catch (error) {
-    if (shown !== current || signal.aborted) return true;
-    if (data) {
-      notice(error.message);
-    } else {
-      byId('loading').hidden = false;
-      byId('loading-text').textContent = error.message;
-    }
+    if (signal.aborted) return true;
+    if (reportError) showRetry(byId(data ? 'notice' : 'loading-text'), error.message, refresh);
     return false;
   }
 }
@@ -950,13 +955,13 @@ byId('clear-filters').addEventListener('click', clearAllFilters);
 
 let typing = null;
 byId('q').addEventListener('input', (event) => {
+  const words = event.target.value.trim();
+  if (words === filterQuery) return;
+  filterQuery = words;
+  needsRefresh = true;
   clearTimeout(typing);
-  typing = setTimeout(() => {
-    const words = event.target.value.trim();
-    if (words === filterQuery) return;
-    filterQuery = words;
-    refresh();
-  }, 250);
+  loading?.abort();
+  typing = setTimeout(refresh, 250);
 });
 
 document.addEventListener('keydown', (event) => {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { runPage } from '../test-support/dom.mjs';
 import { parseHTML } from 'linkedom';
 
 // Execute the actual catalog page with its network boundary replaced by a small fixture.
@@ -23,7 +23,7 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
       removeItem(k) { storage.delete(k); },
     },
     setTimeout() {}, clearTimeout() {},
-    // The page's imports from catalog-client.js, which this harness strips.
+    // Keep unrelated navigation and discussion requests out of this fixture.
     avatar: () => document.createElement('span'), flair: () => null, commentThread: () => document.createElement('details'), reportControl: () => document.createElement('span'), mountNav: () => {},
     fetch: async (path, options = {}) => {
       requests.push({ path, ...options });
@@ -41,9 +41,8 @@ async function catalog(subjects = ['Robotics', 'Physics']) {
         subjectChoices: ['AI', 'Art', 'Music', 'Physics', 'Robotics'] });
     },
   };
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
-    .replace(/^import .*;\s*$/m, '');
-  runInNewContext(script, context);
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+  runPage(script, context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   await settle();
   const rows = () => [...document.querySelectorAll('#list > li')];
@@ -180,8 +179,8 @@ test('directory Follow preserves pending and updated state across subject-filter
         subjectChoices: ['Music', 'Robotics'] });
     },
   };
-  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1].replace(/^import .*;\s*$/m, '');
-  runInNewContext(script, context);
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1];
+  runPage(script, context);
   const settle = () => new Promise(resolve => setImmediate(resolve));
   await settle();
   document.querySelectorAll('#list > li')[1].querySelector('.directory-follow').click();

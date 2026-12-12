@@ -1,4 +1,4 @@
-import { afterSave, button, element, issueLine, pageLink, requestJSON, sending, showMessage, wireChrome } from './catalog-client.js';
+import { afterSave, button, element, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const notice = (message) => showMessage(byId('notice'), message);
@@ -17,7 +17,7 @@ const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric'
 const safeUrl = (url) => (typeof url === 'string' && /^\/(?:launches#\d{1,16}(?:-comments)?|profile#[0-9a-f]{64}|asks|guests(?:#[A-Za-z0-9_-]+)?)$/.test(url) ? url : null);
 const title = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-let loaded = 0;
+let loading;
 
 function figures(host, pairs) {
   host.replaceChildren(...pairs.map(([label, value]) => {
@@ -121,11 +121,16 @@ function actionBar(item, actions) {
   note.setAttribute('aria-label', 'Note for the moderation log');
   const issue = issueLine();
   const run = (action) => async () => {
-    const done = await sending(form, issue, () => requestJSON('/api/mod/actions', { method: 'POST', body: { action, kind: item.kind, id: item.id, note: note.value } }));
+    // The same item may appear in both queues. One change refreshes both.
+    const queue = byId('content');
+    const done = await sending(queue, issue, () => requestJSON('/api/mod/actions', {
+      method: 'POST', body: { action, kind: item.kind, id: item.id, note: note.value },
+      validate: result => result.ok === true,
+    }), () => form.isConnected);
     if (done) {
       const said = { hide: 'Post hidden.', restore: 'Post shown again.', dismiss: 'Reports dismissed.' }[action];
       notice(said);
-      await afterSave(form, issue, load, said);
+      await afterSave(queue, issue, load, said);
     }
   };
   form.append(note, ...actions.map(([label, action]) => button(label, run(action))), issue);
@@ -158,10 +163,15 @@ function paintModeration(result) {
 // Resolves false when the page could not be fetched. When only the totals failed (statsError),
 // the moderation queue still works.
 async function load() {
-  const current = ++loaded;
+  loading?.abort();
+  loading = new AbortController();
+  const { signal } = loading;
   try {
-    const result = await requestJSON('/api/organizer');
-    if (current !== loaded) return true;
+    const result = await requestJSON('/api/organizer', {
+      signal, validate: result => typeof result.moderator === 'boolean' &&
+        (!result.reports || ['reports', 'hidden', 'log'].every(key => Array.isArray(result[key]))),
+    });
+    if (signal.aborted) return true;
     let statsOk = Boolean(result.stats) && !result.statsError;
     if (statsOk) {
       try { paintStats(result.stats); } catch { statsOk = false; }
@@ -169,13 +179,17 @@ async function load() {
     for (const part of document.querySelectorAll('.stats-part')) part.hidden = !statsOk;
     byId('stats-error').hidden = statsOk;
     if (result.moderator && result.reports) paintModeration(result);
+    else {
+      for (const id of ['moderation', 'hidden-section', 'log-section']) byId(id).hidden = true;
+      for (const id of ['reports', 'hidden-posts', 'log']) byId(id).replaceChildren();
+    }
     byId('loading').hidden = true;
     byId('content').hidden = false;
     return true;
   } catch (error) {
-    if (current !== loaded) return true;
-    byId('loading').textContent = error.message;
-    byId('loading').hidden = false;
+    if (signal.aborted) return true;
+    if (error.status === 401 || error.status === 403) byId('content').hidden = true;
+    if (byId('content').hidden) showRetry(byId('loading'), error.message, load);
     return false;
   }
 }

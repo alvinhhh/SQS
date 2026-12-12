@@ -1,8 +1,16 @@
-import { button, element, externalLink, field, issueLine, reportControl, requestJSON, sending, setBusy, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, button, element, externalLink, field, issueLine, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const notice = (message) => showMessage(byId('notice'), message);
-const post = (body) => requestJSON('/api/me/guests', { method: 'POST', body });
+const post = (body) => requestJSON('/api/me/guests', {
+  method: 'POST', body,
+  validate: result => {
+    if (body.action === 'link') return /^\/guest#t=[A-Za-z0-9_-]{43}$/.test(result.url);
+    if (body.action === 'interest') return result.interested === body.interested;
+    if (body.action === 'answer' || body.action === 'retract-reply') return result.reachout?.id === body.id;
+    return result.removed === true || Boolean(result.guest);
+  },
+});
 const GUEST_KIND_LABELS = { investor: 'Investor', angel: 'Angel', hiring: 'Hiring', mentor: 'Mentor' };
 const OPENING_KIND_LABELS = { role: 'Role', investing: 'Investing', mentoring: 'Mentoring', other: 'Other' };
 const REQUEST_STATUS_LABELS = { accepted: 'Accepted', declined: 'Declined', blocked: 'Blocked' };
@@ -10,14 +18,28 @@ const SHARE_LABELS = { page: 'Page & projects', launches: 'Launches', asks: 'Ask
 const byline = (guest) => [guest.name, GUEST_KIND_LABELS[guest.kind] || guest.kind, guest.firm].filter(Boolean).join(' · ');
 
 let view;
-let generation = 0;
+let loading;
+
+// A refresh replaces the whole board. Finish this decision before accepting
+// another one, including a competing reply or block on the same card.
+async function saveAndReload(control, issue, work) {
+  const card = control.closest('article') || control;
+  const board = byId('content');
+  const done = await sending(board, issue, work, () => control.isConnected);
+  if (!done) return;
+  card.replaceChildren(issue);
+  await afterSave(board, issue, load);
+}
 
 function action(label, payload, confirmMessage) {
   const control = button(label, async () => {
     if (confirmMessage && !window.confirm(confirmMessage)) return;
-    control.disabled = true;
-    try { await post(payload); await load(); }
-    catch (error) { notice(error.message); control.disabled = false; }
+    const card = control.closest('article');
+    if (!card) return;
+    const issue = card.querySelector('.action-issue') || issueLine();
+    issue.classList.add('action-issue');
+    card.append(issue);
+    await saveAndReload(control, issue, () => post(payload));
   });
   return control;
 }
@@ -31,8 +53,7 @@ function formFor(label, build, save, onCancel) {
   form.append(...controls);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const result = await sending(form, issue, () => save(values));
-    if (result && !(await load())) setBusy(form, false);
+    await saveAndReload(form, issue, () => save(values));
   });
   return form;
 }
@@ -150,21 +171,20 @@ function guestCard(guest) {
   if (active && !suspended && ((guest.nominated && cosigned) || view.moderator)) {
     const box = element('div', 'link-box');
     const make = button('Make single-use link', async () => {
-      make.disabled = true;
       box.replaceChildren();
-      try {
-        const res = await post({ action: 'link', id });
-        const url = location.origin + res.url;
-        const address = element('input');
-        address.value = url;
-        address.readOnly = true;
-        address.setAttribute('aria-label', 'Single-use sign-in link');
-        box.append(address, button('Copy link', async () => {
-          try { await navigator.clipboard.writeText(url); notice('Link copied.'); }
-          catch { address.select(); }
-        }));
-      } catch (error) { notice(error.message); }
-      finally { make.disabled = false; }
+      const issue = issueLine();
+      box.append(issue);
+      const res = await sending(byId('content'), issue, () => post({ action: 'link', id }), () => card.isConnected);
+      if (!res) return;
+      const url = location.origin + res.url;
+      const address = element('input');
+      address.value = url;
+      address.readOnly = true;
+      address.setAttribute('aria-label', 'Single-use sign-in link');
+      box.replaceChildren(address, button('Copy link', async () => {
+        try { await navigator.clipboard.writeText(url); notice('Link copied.'); }
+        catch { address.focus(); address.select?.(); notice('Select and copy the link.'); }
+      }));
     });
     const days = view.linkDays || 7;
     card.append(make, element('p', 'note', `Single-use link, expires in ${days} days. Making a new link signs out any older session for this guest.`), box);
@@ -238,7 +258,7 @@ function sharingControl(sharing) {
       boxes.reach.addEventListener('change', () => { if (boxes.reach.checked) boxes.page.checked = true; });
       boxes.page.addEventListener('change', () => { if (!boxes.page.checked) boxes.reach.checked = false; });
       return boxes;
-    }, (boxes) => requestJSON('/api/me/guest-sharing', { method: 'POST', body: {
+    }, (boxes) => requestJSON('/api/me/guest-sharing', { method: 'POST', validate: result => Array.isArray(result.sharing?.shares), body: {
       shares: Object.keys(boxes).filter((key) => key !== 'age' && boxes[key].checked), age: boxes.age.checked,
     } }), showSummary);
     host.replaceChildren(form);
@@ -259,15 +279,20 @@ function section(id, title, children, empty) {
 }
 
 function scrollToSection() {
-  byId(location.hash.slice(1))?.scrollIntoView();
+  byId(location.hash.slice(1))?.scrollIntoView?.();
 }
 
 async function load() {
-  const current = ++generation;
+  loading?.abort();
+  loading = new AbortController();
+  const { signal } = loading;
   notice('');
   try {
-    const data = await requestJSON('/api/guests');
-    if (current !== generation) return false;
+    const data = await requestJSON('/api/guests', {
+      signal, validate: result => ['reachouts', 'board', 'guests'].every(key => Array.isArray(result[key]))
+        && result.guests.every(guest => Array.isArray(guest?.cosigners)),
+    });
+    if (signal.aborted) return true;
     view = data;
     const guestTab = byId('tab-guests');
     if (guestTab) guestTab.textContent = view.pendingGuestCount ? `Guests (${view.pendingGuestCount})` : 'Guests';
@@ -287,7 +312,11 @@ async function load() {
     byId('content').replaceChildren(...sections);
     scrollToSection();
     return true;
-  } catch (error) { notice(error.message); return false; }
+  } catch (error) {
+    if (signal.aborted) return true;
+    if (!byId('content').childElementCount) showRetry(byId('notice'), error.message, load);
+    return false;
+  }
 }
 
 wireChrome(byId('theme'), byId('logout'), notice);

@@ -1,4 +1,4 @@
-import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorAvatar, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -8,6 +8,7 @@ const byId = (id) => document.getElementById(id);
 const VIEWS = ['list-view', 'post-view', 'editor-view'];
 let shown = null;     // replaced on every change of address, so late answers to old questions are dropped
 let loading = null;
+let cancelLookup = () => {};
 let feed = null;      // what the list last got: { launches, next, mine }
 let sort = 'new';     // the order of the list: 'new' or 'top'
 let query = '';       // what the list is narrowed to
@@ -36,49 +37,6 @@ function goTo(hash) {
   if (location.hash === hash || (!hash && !location.hash)) { route(); return; }
   if (hash) location.hash = hash;
   else { history.pushState(null, '', location.pathname); route(); }
-}
-
-// ---------- upvotes ----------
-
-// As on Launch YC: one small control, an up-caret over the count, leading the row. Pressing it
-// upvotes; pressing it again takes the upvote back. The count moves at once, and the server's
-// answer then settles it. On your own launch, or without an entry of your own, it shows the count
-// and cannot be pressed.
-function voteControl(launch, canVote) {
-  const control = element('button', 'vote');
-  control.type = 'button';
-  control.disabled = !canVote || Boolean(launch.you);
-  // The caret is its own piece, so that an upvote given can mark the caret alone.
-  const count = element('span', 'count');
-  control.append(element('span', 'caret'), count);
-  function paint() {
-    count.textContent = String(launch.votes);
-    control.setAttribute('aria-pressed', String(Boolean(launch.voted)));
-    control.title = launch.you ? 'Your own launch' : !canVote ? 'Upvoting needs an entry of your own' : launch.voted ? 'Take your upvote back' : 'Upvote';
-    control.setAttribute('aria-label', (launch.votes === 1 ? '1 upvote' : launch.votes + ' upvotes') + '. ' + control.title);
-  }
-  let away = false;
-  control.addEventListener('click', async () => {
-    if (away) return;
-    away = true;
-    const current = shown;
-    const before = { votes: launch.votes, voted: launch.voted };
-    launch.voted = !before.voted;
-    launch.votes = Math.max(0, before.votes + (launch.voted ? 1 : -1));
-    paint();
-    try {
-      const now = await requestJSON('/api/me/launches/' + launch.id + '/vote', { method: 'POST', body: { up: launch.voted } });
-      launch.votes = now.votes;
-      launch.voted = now.voted;
-    } catch (error) {
-      Object.assign(launch, before);
-      if (shown === current) notice(error.message);
-    }
-    away = false;
-    paint();
-  });
-  paint();
-  return control;
 }
 
 // When a launch was posted and, if its author has added updates since, when the last one was:
@@ -113,18 +71,20 @@ function paintInvitation(launch) {
   const host = byId('coauthor-invite');
   host.hidden = !launch.coauthor;
   if (!launch.coauthor) return host.replaceChildren();
-  const answer = (accept) => async () => {
-    try {
-      const after = await requestJSON('/api/me/coauthors', { method: 'POST', body: { launchId: launch.id, accept } });
-      flash = after.coauthor === 'accepted' ? 'You are named on this launch, and it is listed on your page.' : 'You are no longer named on this launch.';
-      route();
-    } catch (error) {
-      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
-    }
-  };
+  const current = shown;
   const actions = element('div', 'actions');
+  const issue = issueLine();
+  const answer = (accept) => async () => {
+    const after = await sending(actions, issue, () => requestJSON('/api/me/coauthors', {
+      method: 'POST', body: { launchId: launch.id, accept },
+      validate: result => result.coauthor === (accept ? 'accepted' : null),
+    }), () => shown === current && actions.isConnected);
+    if (!after) return;
+    flash = after.coauthor === 'accepted' ? 'You are named on this launch, and it is listed on your page.' : 'You are no longer named on this launch.';
+    route();
+  };
   if (launch.coauthor === 'invited') {
-    host.replaceChildren(element('span', '', (launch.author || 'Its author') + ' invited you to be named as a co-author. It would be listed on your page too.'), actions);
+    host.replaceChildren(element('span', '', (launch.author || 'Its author') + ' invited you to be named as a co-author. It would be listed on your page too.'), actions, issue);
     actions.append(button('Accept', answer(true)), button('Decline', answer(false)));
   } else {
     host.replaceChildren(element('span', '', 'You are named as a co-author.'), actions);
@@ -134,23 +94,30 @@ function paintInvitation(launch) {
 
 // For the author: who is named or invited, and a box to invite someone by name.
 function paintCoauthorTools(launch) {
+  cancelLookup();
+  const current = shown;
+  const tools = element('div');
+  const issue = issueLine();
+  const isCurrent = () => shown === current && tools.isConnected;
   const host = byId('coauthor-tools');
   host.hidden = !launch.you;
   if (!launch.you) return host.replaceChildren();
   const list = element('ul');
   const people = [...(launch.coauthors || []).map((person) => ({ ...person, state: '' })), ...(launch.invited || []).map((person) => ({ ...person, state: 'invited' }))];
   const change = async (key, invite) => {
-    try {
-      const after = await requestJSON('/api/me/launches/' + launch.id + '/coauthors', { method: 'POST', body: { key, invite } });
-      launch.coauthors = after.coauthors;
-      launch.invited = after.invited;
-      paintCoauthorTools(launch);
-      const names = withNames(launch);
-      byId('coauthors').replaceChildren(...(names ? [names] : []));
-      byId('coauthors').hidden = !names;
-    } catch (error) {
-      showMessage(byId('notice'), error.message || 'Could not save that. Try again.');
-    }
+    if (!isCurrent()) return;
+    cancelLookup();
+    const after = await sending(tools, issue, () => requestJSON('/api/me/launches/' + launch.id + '/coauthors', {
+      method: 'POST', body: { key, invite },
+      validate: result => Array.isArray(result.coauthors) && Array.isArray(result.invited),
+    }), isCurrent);
+    if (!after) return;
+    launch.coauthors = after.coauthors;
+    launch.invited = after.invited;
+    paintCoauthorTools(launch);
+    const names = withNames(launch);
+    byId('coauthors').replaceChildren(...(names ? [names] : []));
+    byId('coauthors').hidden = !names;
   };
   for (const person of people) {
     const item = element('li');
@@ -164,34 +131,49 @@ function paintCoauthorTools(launch) {
   box.placeholder = 'Name or @username';
   box.setAttribute('aria-label', 'Invite a co-author by name');
   const picks = element('div', 'picks');
-  let typing = 0;
+  let timer, lookup;
+  cancelLookup = () => {
+    clearTimeout(timer);
+    lookup?.abort();
+  };
+  async function search(words) {
+    if (!isCurrent() || box.value.trim() !== words) return;
+    lookup = new AbortController();
+    const { signal } = lookup;
+    try {
+      const found = await requestJSON('/api/search', {
+        query: { q: words }, signal, validate: result => Array.isArray(result.members),
+      });
+      if (signal.aborted || !isCurrent()) return;
+      const choices = found.members.filter(person => person.key && !person.you);
+      picks.replaceChildren(...(choices.length ? choices.map(person => button('Invite ' + person.name, () => change(person.key, true)))
+        : [element('span', 'state', 'No member with a visible page matches.')]));
+    } catch (error) {
+      if (!signal.aborted && isCurrent()) showRetry(picks, error.message, () => search(words));
+    }
+  }
   box.addEventListener('input', () => {
-    clearTimeout(typing);
+    cancelLookup();
+    picks.replaceChildren();
     const words = box.value.trim();
-    if (words.length < 2) return picks.replaceChildren();
-    typing = setTimeout(async () => {
-      try {
-        const found = await requestJSON('/api/search', { query: { q: words } });
-        const choices = found.members.filter((person) => person.key && !person.you);
-        picks.replaceChildren(...(choices.length ? choices.map((person) => button('Invite ' + person.name, () => { box.value = ''; picks.replaceChildren(); change(person.key, true); }))
-          : [element('span', 'state', 'No member with a page members can see matches.')]));
-      } catch { picks.replaceChildren(); }
-    }, 300);
+    if (words.length >= 2) timer = setTimeout(() => search(words), 300);
   });
-  host.replaceChildren(element('h3', '', 'Co-authors'), ...(people.length ? [list] : []),
-    element('p', 'state', 'Up to 5. Each one is named after they accept.'), box, picks);
+  tools.append(element('h3', '', 'Co-authors'), ...(people.length ? [list] : []),
+    element('p', 'state', 'Up to 5. Each one is named after they accept.'), box, picks, issue);
+  host.replaceChildren(tools);
 }
 
 // ---------- everyone's launches ----------
 
 function listItem(launch) {
+  const current = shown;
   const item = element('li', 'entry row');
   // The upvote leads the row, in the narrow column.
   const side = element('div', 'side');
-  side.append(voteControl(launch, Boolean(feed.mine)));
+  side.append(voteControl(launch, Boolean(feed.mine), notice, () => shown === current));
   const main = element('div', 'main');
   const title = element('h2');
-  title.append(pageLink(launch.title, '#' + launch.id));
+  title.append(pageLink(launch.title, '/launches#' + launch.id));
   main.append(title);
   // The project it is about belongs with the title, not among the tags.
   if (launch.project) main.append(element('p', 'about', 'Project: ' + launch.project));
@@ -205,7 +187,7 @@ function listItem(launch) {
   const names = withNames(launch);
   if (names) { const span = element('span', 'with'); span.append(names); by.append(span); }
   if (launch.you) by.append(element('span', 'you', 'You'));
-  meta.append(pageLink(commentLabel(launch.commentCount), '#' + launch.id + '-comments'));
+  meta.append(pageLink(commentLabel(launch.commentCount), '/launches#' + launch.id + '-comments'));
   main.append(meta, by);
   if (launch.hidden) main.append(hiddenNotice());
   item.append(side, main);
@@ -213,8 +195,11 @@ function listItem(launch) {
 }
 
 async function showList(current, signal) {
-  const result = await requestJSON('/api/launches', { query: { sort, q: query }, signal });
-  if (shown !== current) return;
+  const result = await requestJSON('/api/launches', {
+    query: { sort, q: query }, signal, validate: result => Array.isArray(result.launches),
+  });
+  if (signal.aborted) return;
+  shown = current;
   feed = result;
   canWrite = Boolean(feed.mine);
   heading('Launches', 'What SQS members have made and want you to see.');
@@ -222,6 +207,7 @@ async function showList(current, signal) {
   byId('sort').querySelectorAll('button').forEach((control) => control.setAttribute('aria-pressed', String(control.dataset.sort === sort)));
   byId('list').replaceChildren(...feed.launches.map(listItem));
   byId('empty').hidden = feed.launches.length > 0;
+  byId('more').disabled = false;
   byId('more').hidden = !feed.next;
   show('list-view');
 }
@@ -229,10 +215,15 @@ async function showList(current, signal) {
 byId('more').addEventListener('click', async (event) => {
   const control = event.currentTarget;
   const current = shown;
+  const { signal } = loading;
+  if (control.disabled || control.hidden || !feed?.next || signal.aborted) return;
   control.disabled = true;
+  notice('');
   try {
-    const older = await requestJSON('/api/launches', { query: { sort, q: query, next: feed.next } });
-    if (shown !== current) return;
+    const older = await requestJSON('/api/launches', {
+      query: { sort, q: query, next: feed.next }, signal, validate: result => Array.isArray(result.launches),
+    });
+    if (signal.aborted || shown !== current) return;
     const known = new Set(feed.launches.map((launch) => launch.id));
     const fresh = older.launches.filter((launch) => !known.has(launch.id));
     feed.launches.push(...fresh);
@@ -240,22 +231,24 @@ byId('more').addEventListener('click', async (event) => {
     byId('list').append(...fresh.map(listItem));
     control.hidden = !feed.next;
   } catch (error) {
-    if (shown === current) notice(error.message);
+    if (!signal.aborted && shown === current) notice(error.message);
   } finally {
-    control.disabled = false;
+    if (!signal.aborted) control.disabled = false;
   }
 });
 
 // A new order or a new search redraws the list where it stands, without the page going blank.
 async function refresh() {
+  clearTimeout(typing);
+  byId('more').hidden = true;
+  notice('');
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
-  const current = shown = {};
   try {
-    await showList(current, signal);
+    await showList({}, signal);
   } catch (error) {
-    if (shown === current && !signal.aborted) notice(error.message);
+    if (!signal.aborted) showRetry(byId('notice'), error.message, refresh);
   }
 }
 
@@ -267,13 +260,13 @@ byId('sort').querySelectorAll('button').forEach((control) => control.addEventLis
 
 let typing = null;
 byId('q').addEventListener('input', (event) => {
+  const words = event.target.value.trim();
+  if (words === query) return;
+  query = words;
   clearTimeout(typing);
-  typing = setTimeout(() => {
-    const words = event.target.value.trim();
-    if (words === query) return;
-    query = words;
-    refresh();
-  }, 250);
+  loading?.abort();
+  byId('more').hidden = true;
+  typing = setTimeout(refresh, 250);
 });
 
 // ---------- one launch ----------
@@ -316,7 +309,7 @@ function paintOne(launch, projects, onlyYou, canVote) {
   const links = byId('post-links');
   links.replaceChildren(...(launch.links || []).map((link) => externalLink(link.label, link.url)));
   links.hidden = !links.childNodes.length;
-  byId('post-votes').replaceChildren(voteControl(launch, canVote));
+  byId('post-votes').replaceChildren(voteControl(launch, canVote, notice, () => shown === current));
   byId('only-you').hidden = !onlyYou;
   byId('post').replaceChildren(...(launch.hidden ? [hiddenNotice()] : []), renderTree(launch.tree),
     ...(launch.you ? [] : [reportControl('launch', launch.id)]));
@@ -337,7 +330,8 @@ function paintOne(launch, projects, onlyYou, canVote) {
       }),
       button('Edit', () => edit(launch, projects, null, restore)),
       button('Delete', () => confirming(actions, 'Delete this launch? It is removed for everyone.', 'Delete launch', async () => {
-        await requestJSON('/api/me/launches/' + launch.id, { method: 'DELETE', body: { revision: launch.revision } });
+        await requestJSON('/api/me/launches/' + launch.id, { method: 'DELETE', validate: result => result.ok === true, body: { revision: launch.revision } });
+        if (shown !== current) return;
         flash = 'Launch deleted.';
         goTo('');
       }, restore, () => shown === current)));
@@ -347,7 +341,7 @@ function paintOne(launch, projects, onlyYou, canVote) {
 }
 
 async function showOne(id, current, signal) {
-  const result = await requestJSON('/api/launch', { query: { id }, signal });
+  const result = await requestJSON('/api/launch', { query: { id }, signal, validate: result => Array.isArray(result.launch?.tree) });
   if (shown !== current) return;
   paintOne(result.launch, result.projects || [], Boolean(result.onlyYou), Boolean(result.canVote));
 }
@@ -389,7 +383,7 @@ function edit(launch, projects, projectId, cancel) {
   preview.hidden = true;
   const actions = element('div', 'actions');
   actions.append(submitButton(launch ? 'Save launch' : 'Post launch'), button('Preview', async () => {
-    const seen = await sending(form, issue, () => requestJSON('/api/me/readme-preview', { method: 'POST', body: { readme: body.value, videos: true } }), () => shown === current);
+    const seen = await sending(form, issue, () => requestJSON('/api/me/readme-preview', { method: 'POST', validate: result => Array.isArray(result.tree), body: { readme: body.value, videos: true } }), () => shown === current);
     if (!seen) return;
     setBusy(form, false);
     preview.replaceChildren(renderTree(seen.tree));
@@ -402,9 +396,10 @@ function edit(launch, projects, projectId, cancel) {
     event.preventDefault();
     if (!title.value.trim() || !body.value.trim()) return;
     const content = { title: title.value, tagline: tagline.value, body: body.value, projectId: about && about.value ? Number(about.value) : null };
+    const validate = result => Number.isSafeInteger(result.launch?.id);
     const saved = await sending(form, issue, () => (launch
-      ? requestJSON('/api/me/launches/' + launch.id, { method: 'PATCH', body: { ...content, revision: launch.revision } })
-      : requestJSON('/api/me/launches', { method: 'POST', body: { ...content, requestId } })), () => shown === current);
+      ? requestJSON('/api/me/launches/' + launch.id, { method: 'PATCH', validate, body: { ...content, revision: launch.revision } })
+      : requestJSON('/api/me/launches', { method: 'POST', validate, body: { ...content, requestId } })), () => shown === current);
     if (!saved) return;
     flash = launch ? 'Launch saved.' : 'Launch posted.';
     goTo('#' + saved.launch.id);
@@ -424,13 +419,15 @@ async function showNew(projectId, current, signal) {
 // ---------- which of the three ----------
 
 async function route() {
+  clearTimeout(typing);
+  cancelLookup();
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
   const current = shown = {};
   const hash = location.hash.slice(1);
   for (const id of VIEWS) byId(id).hidden = true;
-  byId('sort').hidden = true;
+  byId('q').hidden = byId('sort').hidden = true;
   byId('loading').hidden = false;
   byId('loading-text').textContent = 'Loading';
   notice(flash);
@@ -446,7 +443,7 @@ async function route() {
   } catch (error) {
     if (shown !== current || signal.aborted) return;
     heading('Launches');
-    byId('loading-text').textContent = error.message;
+    showRetry(byId('loading-text'), error.message, route);
   }
 }
 

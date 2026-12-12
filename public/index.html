@@ -262,7 +262,7 @@
 </div>
 
 <script type="module">
-import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-client.js';
+import { avatar, commentThread, externalLink, flair, mountNav, reportControl, requestJSON, showRetry, wireLogout } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
@@ -280,14 +280,16 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
                listed: true, demo: false, sort: 'new', subjects: [] };
   var details = new Map();   // full intro and contact details, fetched one person at a time
   var open = new Set();      // intros currently shown in full
-  var latest = 0;            // only the newest request is allowed to draw
+  var listRequest = null;
+  var pendingDetails = new Map();
+  var savingEntry = false;
   var draftUpdate = null;
   var contactDraft = null;   // the directory may refresh while the links form is open
   var addMode = '';          // closed, choosing an action, writing an update or editing links
   var savingTags = false;
   var tagNotice = '';        // explains a rejected change of tags after the latest entry is reloaded
   var editNotice = '';       // explains a rejected edit after the latest entry is reloaded
-  var loadingMore = false;   // a further page of the list is on its way
+  var pageFailed = false;    // a failed page waits for an explicit retry
   var followPending = new Set();
   var followState = new Map();
   var followErrors = new Map();
@@ -319,102 +321,121 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
 
   // ---------- talking to the server ----------
 
-  // Every request carries the page's own header; the server answers nothing else. What is being
-  // asked for goes in a second header instead of the address, so searches are never part of a URL.
-  function ask(path, params) {
-    var headers = { 'X-Catalog-Page': '1', 'X-Catalog-Query': params.toString() };
-    return fetch(path, { credentials: 'same-origin', headers: headers }).then(function (response) {
-      if (response.status === 401) {
-        // The session ran out. Reloading lands on the sign-in page.
-        location.reload();
-        return new Promise(function () {});
-      }
-      if (response.status === 429) throw new Error('slow down');
-      if (response.status === 409) throw new Error('stale');
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      return response.json();
-    });
+  function cancelList() {
+    listRequest?.abort();
+    listRequest = null;
   }
 
-  // Fetches the first page of the current search, or the next page of it.
-  function load(fromTheTop) {
-    var mine = ++latest;
+  function discardDetail(key) {
+    pendingDetails.get(key)?.controller.abort();
+    pendingDetails.delete(key);
+    details.delete(key);
+  }
+
+  function cancelDetails() {
+    for (var pending of pendingDetails.values()) pending.controller.abort();
+    pendingDetails.clear();
+  }
+
+  // Fetch page one or append to the exact catalog version already on screen.
+  async function load(fromTheTop) {
+    clearTimeout(typing);
+    typing = null;
+    cancelList();
+    if (fromTheTop) {
+      cancelDetails();
+      $('pager').hidden = true;
+    }
+    pageFailed = false;
+    var controller = listRequest = new AbortController();
     var params = new URLSearchParams();
     if (state.q.trim()) params.set('q', state.q.trim());
     if (state.subject) params.set('s', state.subject);
     if (state.sort) params.set('sort', state.sort);
     if (!fromTheTop) params.set('page', view.page + 1);
-    return ask('/api/directory', params).then(function (data) {
-      if (mine !== latest) return false;
-      if (!fromTheTop && view.version && data.version !== view.version) {
-        // Never append positions from two catalog versions. Start again at page one instead.
-        details.clear(); open.clear();
-        return load(true);
+    try {
+      var data = await requestJSON('/api/directory', {
+        query: params, signal: controller.signal,
+        validate: value => Array.isArray(value.entries) && Array.isArray(value.subjects) && typeof value.version === 'string',
+      });
+      if (controller !== listRequest) return false;
+      if (data.version !== view.version) {
+        cancelDetails();
+        details.clear();
+        open.clear();
+        if (!fromTheTop) return load(true);
       }
-      if (data.version !== view.version) { details.clear(); open.clear(); }
       data.entries.forEach(function (person) { person._version = data.version; });
-      data.entries = fromTheTop ? data.entries : view.entries.concat(data.entries);
+      // Keep existing cards, drafts and detail callbacks attached while paging.
+      var appended = fromTheTop ? null : data.entries;
+      if (appended) data.entries = view.entries.concat(appended);
       view = data;
-      render();
+      render(appended);
       return true;
-    }).catch(function (error) {
-      if (mine !== latest) return false;
-      var slow = error.message === 'slow down';
-      if (fromTheTop) {
-        $('count').textContent = slow ? 'Too many requests in a short time. Wait a minute, then try again.'
-          : 'Couldn’t load the catalog. Refresh to try again.';
-      } else {
-        $('pager-text').textContent = slow ? 'Too many requests in a short time. Scroll again in a minute for more.'
-          : 'Couldn’t load more. Scroll to try again.';
-      }
+    } catch (error) {
+      if (controller !== listRequest) return false;
+      pageFailed = true;
+      showRetry($(fromTheTop ? 'count' : 'pager-text'), error.message, () => load(fromTheTop));
       return false;
-    });
+    } finally {
+      if (controller === listRequest) listRequest = null;
+    }
   }
 
-  // More of the list arrives by itself as the reader nears the end of what is loaded.
+  // The old pager must never supersede a new search, including during the debounce.
   function loadMoreIfNear() {
-    if (loadingMore || !view.more || $('pager').hidden) return;
+    if (listRequest || typing != null || pageFailed || !view.more || $('pager').hidden) return;
     if ($('pager').getBoundingClientRect().top > window.innerHeight + 800) return;
-    loadingMore = true;
     $('pager-text').textContent = 'Loading more';
-    load(false).then(function (drew) {
-      loadingMore = false;
-      // After a failure, wait for the reader to scroll again instead of retrying in a loop.
-      if (drew) loadMoreIfNear();
-    });
+    load(false);
   }
 
-  // Saves the reader's own additions. The server decides whose entry that is from the sign-in.
-  function send(path, body) {
-    return fetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'X-Catalog-Page': '1', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+  function send(path, body, validate) {
+    return requestJSON(path, { method: 'POST', body, validate });
   }
 
   function detailKey(person) { return String(person._version || view.version) + ':' + person.key; }
 
-  // Makes sure one person's full intro and contact details are here, then carries on.
-  function need(person, button, then) {
+  // Read more, Contact and the update editor share a single versioned request.
+  async function need(person, button, then) {
+    if (button.disabled) return;
     var version = person._version || view.version;
     var cacheKey = detailKey(person);
     if (details.has(cacheKey)) { then(); return; }
     var label = button.textContent;
     button.disabled = true;
     button.textContent = 'Loading';
-    ask('/api/entry', new URLSearchParams({ key: person.key, v: version })).then(function (detail) {
-      // A response for an older list must not refill the cache after that list was replaced.
-      if (view.version !== version) return;
+    var pending = pendingDetails.get(cacheKey);
+    if (!pending) {
+      var controller = new AbortController();
+      pending = { controller, request: requestJSON('/api/entry', {
+        query: { key: person.key, v: version }, signal: controller.signal,
+        validate: value => typeof value.intro === 'string' && Array.isArray(value.contact),
+      }) };
+      pendingDetails.set(cacheKey, pending);
+    }
+    try {
+      var detail = await pending.request;
+      if (pending.controller.signal.aborted || view.version !== version || !view.entries.includes(person)) return;
       details.set(cacheKey, detail);
       then();
-    }).catch(function (error) {
-      // The catalog was updated since this list was fetched, so positions have moved. Start again.
-      if (error.message === 'stale') { load(true); return; }
+    } catch (error) {
+      if (pending.controller.signal.aborted || view.version !== version) return;
+      if (error.status === 409) { load(true); return; }
+      if (button.isConnected) {
+        var issue = button.parentElement.querySelector('.detail-issue');
+        if (!issue) {
+          issue = el('span', 'detail-issue');
+          issue.setAttribute('role', 'alert');
+          button.after(issue);
+        }
+        issue.textContent = ' ' + error.message;
+      }
+    } finally {
+      if (pendingDetails.get(cacheKey) === pending) pendingDetails.delete(cacheKey);
       button.disabled = false;
-      button.textContent = error.message === 'slow down' ? 'Too many at once. Try again in a minute' : label;
-    });
+      button.textContent = label;
+    }
   }
 
   // ---------- drawing ----------
@@ -483,18 +504,13 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       savingTags = row.disabled = true;
       tagNotice = '';
       try {
-        var response = await send('/api/me/subjects', { subjects: next, revision: person.subjectRevision || 0 });
-        if (response.status === 401) { location.reload(); return; }
-        if (!response.ok) {
-          var reply = await response.json().catch(function () { return {}; });
-          tagNotice = response.status === 429 ? 'Too many changes. Try again in a minute.'
-            : reply.message || (response.status === 409 ? 'Your tags changed in another tab.' : 'Couldn’t save your tags. Try again.');
-          if (response.status !== 409) return;
-        }
-        // A change can also affect which entries match the active filter and its count.
+        await send('/api/me/subjects', { subjects: next, revision: person.subjectRevision || 0 },
+          result => Array.isArray(result.subjects) && Number.isInteger(result.revision));
+        // A change can also affect the active filter and its count.
         await load(true);
       } catch (error) {
-        tagNotice = 'Couldn’t save your tags. Check your connection and try again.';
+        tagNotice = error.message;
+        if (error.status === 409) await load(true);
       } finally {
         savingTags = false;
         var current = $('member-tags');
@@ -504,19 +520,11 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
           notice.textContent = tagNotice;
           notice.hidden = !tagNotice;
           if (document.activeElement === document.body) {
-            (current.querySelector('select:not(:disabled)') || current.querySelector('.tag-remove')).focus({ preventScroll: true });
+            (current.querySelector('select:not(:disabled)') || current.querySelector('.tag-remove'))?.focus({ preventScroll: true });
           }
         }
       }
     }
-  }
-
-  function outsideLink(label, url) {
-    var a = el('a', '', label);
-    a.href = url;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    return a;
   }
 
   function updateText(update) {
@@ -524,7 +532,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     var text = document.createDocumentFragment();
     var cursor = 0;
     update.links.forEach(function (link) {
-      text.append(update.body.slice(cursor, link.start), outsideLink(update.body.slice(link.start, link.end), link.href));
+      text.append(update.body.slice(cursor, link.start), externalLink(update.body.slice(link.start, link.end), link.href));
       cursor = link.end;
     });
     text.append(update.body.slice(cursor));
@@ -541,7 +549,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     if (person.badge) side.append(el('span', 'badge', person.badge));
     var name = el('h2');
     var nameText = highlight(person.name, terms);
-    if (person.catalogProfileUrl) {
+    if (/^\/profile#[0-9a-f]{64}$/.test(person.catalogProfileUrl || '')) {
       var link = el('a');
       link.href = person.catalogProfileUrl;
       link.append(nameText);
@@ -589,11 +597,9 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
         followErrors.delete(profileKey);
         syncFollowUI(profileKey);
         try {
-          var response = await send('/api/me/follows', { key: profileKey, follow: !currentFollow });
-          if (response.status === 401) { location.reload(); return; }
-          var result = await response.json().catch(function () { return {}; });
-          if (!response.ok) throw new Error(response.status === 429 ? 'Wait a minute and try again.' : result.message || 'Couldn’t update follow status.');
-          followState.set(profileKey, Boolean(result.following));
+          var result = await send('/api/me/follows', { key: profileKey, follow: !currentFollow },
+            value => typeof value.following === 'boolean');
+          followState.set(profileKey, result.following);
         } catch (error) {
           followErrors.set(profileKey, error.message || 'Couldn’t update follow status.');
         } finally {
@@ -618,33 +624,37 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     // a fact under the name, or opens from the words themselves where they stand in the intro.
     var removable = (person.you && view.canEdit && person.canHide) || [];
     var nameOf = { age: 'age', grade: 'school year', location: 'location' };
-    function remove(kind, controls) {
+    async function remove(kind, controls) {
+      if (savingEntry) return;
+      savingEntry = true;
       var added = person.added || { links: [], contact: [] };
       controls.forEach(function (control) { control.disabled = true; });
-      send('/api/me', {
-        links: added.links.map(function (link) { return link.url; }), contact: added.contact,
-        hide: (person.hide || []).concat([kind]), revision: person.editRevision,
-      }).then(function (response) {
-        if (response.status === 401) { location.reload(); return; }
-        if (response.ok) {
-          // The full intro fetched earlier still has the words; it is fetched again when asked for.
-          details.delete(detailKey(person));
-          open.delete(detailKey(person));
-          editNotice = '';
-          load(true);
-          return;
+      try {
+        await send('/api/me', {
+          links: added.links.map(function (link) { return link.url; }), contact: added.contact,
+          hide: (person.hide || []).concat([kind]), revision: person.editRevision,
+        }, result => Array.isArray(result.hide) && result.hide.includes(kind));
+        editNotice = '';
+        // A failed refresh must not leave removed words on screen or in an older response.
+        for (var own of view.entries.filter(item => item.you)) {
+          discardDetail(detailKey(own));
+          open.delete(detailKey(own));
         }
-        return response.json().catch(function () { return {}; }).then(function (reply) {
-          editNotice = response.status === 429 ? 'Too many changes in a short time. Try again in a minute.'
-            : reply.message || 'That could not be saved. Try again.';
-          addMode = 'links';   // show the notice with the fields it refers to
-          load(true);
-        });
-      }).catch(function () {
-        editNotice = 'That could not be saved. Check your connection and try again.';
-        addMode = 'links';
-        load(true);
-      });
+        view.entries = view.entries.filter(item => !item.you);
+        $('list').querySelector('.you')?.closest('li')?.remove();
+        await load(true);
+      } catch (error) {
+        editNotice = error.message;
+        if (error.status === 409) await load(true);
+        else if (li.isConnected) {
+          var pop = controls[0].parentElement;
+          pop.querySelector('.mine-error')?.remove();
+          pop.append(el('span', 'line mine-error', editNotice));
+        }
+      } finally {
+        savingEntry = false;
+        controls.forEach(function (control) { control.disabled = false; });
+      }
     }
     // Keeps a box on the screen: one that would run off the right edge is moved left.
     function place(pop) {
@@ -849,42 +859,40 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
         + 'Links from your introduction stay as they are. An entry can have up to 6 links: '
         + (room ? 'yours has room for ' + room + ' more.' : 'yours is full, so only contact details can be added.')));
 
-      function save(next) {
-        addButton.disabled = true;
-        mine.querySelectorAll('button, input, select').forEach(function (control) { control.disabled = true; });
+      async function save(next) {
+        if (savingEntry) return;
+        savingEntry = addButton.disabled = true;
+        var draft = contactDraft;
+        var controls = mine.querySelectorAll('button, input, select');
+        controls.forEach(function (control) { control.disabled = true; });
         next.revision = person.editRevision;
-        send('/api/me', next).then(function (response) {
-          if (response.status === 401) { location.reload(); return null; }
-          return response.json().catch(function () { return {}; }).then(function (reply) {
-            if (!response.ok) {
-              if (response.status === 409) {
-                editNotice = reply.message || 'Your entry changed in another tab. The latest version has been reloaded.';
-                load(true);
-                return;
-              }
-              paintMine(response.status === 429 ? 'Too many changes in a short time. Try again in a minute.'
-                : reply.message || 'That could not be saved. Try again.');
-              return;
-            }
-            editNotice = '';
-            contactDraft = null;
-            person.added = reply.added;
-            person.hide = reply.hide || person.hide;
-            person.editRevision = reply.editRevision;
-            person.links = reply.links;
-            person.linkRoom = reply.linkRoom;
-            person.hasContact = reply.hasContact;
-            // Contact details shown for this entry may be out of date now; fetch them again if they were showing.
-            var cacheKey = detailKey(person);
-            var wasShowing = details.has(cacheKey);
-            details.delete(cacheKey);
-            if (wasShowing) need(person, el('button'), function () { paint(); });
-            else paint();
-            var field = mine.querySelector('input');
-            if (field) field.focus({ preventScroll: true });
-          });
-        }).catch(function () { paintMine('That could not be saved. Check your connection and try again.'); })
-          .finally(function () { addButton.disabled = false; });
+        try {
+          var reply = await send('/api/me', next, value => Array.isArray(value.links)
+            && Array.isArray(value.added?.links) && Array.isArray(value.added?.contact) && Number.isInteger(value.editRevision));
+          editNotice = '';
+          if (contactDraft === draft) contactDraft = null;
+          var cacheKey = detailKey(person);
+          var wasOpen = open.has(cacheKey);
+          discardDetail(cacheKey);
+          if (!li.isConnected || listRequest) { await load(true); return; }
+          person.added = reply.added;
+          person.hide = reply.hide || person.hide;
+          person.editRevision = reply.editRevision;
+          person.links = reply.links;
+          person.linkRoom = reply.linkRoom;
+          person.hasContact = reply.hasContact;
+          paint();
+          var toggle = intro.querySelector('.more');
+          if (wasOpen && toggle) need(person, toggle, function () { paint(); });
+          mine.querySelector('input')?.focus({ preventScroll: true });
+        } catch (error) {
+          editNotice = error.message;
+          if (error.status === 409) await load(true);
+          if (li.isConnected) paintMine(editNotice);
+        } finally {
+          savingEntry = addButton.disabled = false;
+          controls.forEach(function (control) { control.disabled = false; });
+        }
       }
 
       var list = el('ul');
@@ -1007,11 +1015,9 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
         draft.error = '';
         paintComposer();
         try {
-          var response = await send('/api/me/updates', { text: draft.text, requestId: draft.requestId });
-          if (response.status === 401) throw new Error('Sign in again to post your update.');
-          if (response.status === 429) throw new Error('Wait a minute and try again.');
-          var result = await response.json();
-          if (!response.ok) throw new Error(result.message || 'Could not post the update.');
+          var result = await send('/api/me/updates', { text: draft.text, requestId: draft.requestId },
+            value => Array.isArray(value.updates));
+          if (draftUpdate !== draft) return;
           draftUpdate = null;
           addMode = '';
           var current = view.entries.find(function (p) { return p.you; });
@@ -1068,14 +1074,14 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
       }
 
       links.textContent = '';
-      person.links.forEach(function (link) { links.append(outsideLink(link.label, link.url)); });
+      person.links.forEach(function (link) { links.append(externalLink(link.label, link.url)); });
       if (/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(person.introUrl || '')) {
-        var jump = outsideLink('Introduction', person.introUrl);
+        var jump = externalLink('Introduction', person.introUrl);
         jump.title = 'Open their intro message in Discord';
         links.append(jump);
       }
       if (/^https:\/\/discord\.com\/users\/\d+$/.test(person.profileUrl || '')) {
-        var friend = outsideLink('Add friend on Discord', person.profileUrl);
+        var friend = externalLink('Add friend on Discord', person.profileUrl);
         friend.title = 'Open their Discord profile, where you can add them as a friend';
         links.append(friend);
       }
@@ -1124,7 +1130,7 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     return li;
   }
 
-  function render() {
+  function render(appended) {
     var terms = termsOf(state.q);
     var filtered = Boolean(terms.length || state.subject);
 
@@ -1134,9 +1140,11 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     view.subjects.forEach(function (pair) { index.append(subjectButton(pair[0], pair[1])); });
 
     var list = $('list');
-    list.textContent = '';
-    if (!filtered && !view.listed && view.total) list.append(notListedRow());
-    view.entries.forEach(function (person) { list.append(entry(person, terms)); });
+    if (!appended) {
+      list.textContent = '';
+      if (!filtered && !view.listed && view.total) list.append(notListedRow());
+    }
+    (appended || view.entries).forEach(function (person) { list.append(entry(person, terms)); });
 
     $('pager').hidden = !view.more;
     $('pager-text').textContent = 'Loading more';
@@ -1183,12 +1191,15 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
     } catch (e) { /* some embeds forbid it; the page works without it */ }
   }
   function update() { writeHash(); load(true); }
-  function clearFilters() { state.q = ''; state.subject = ''; update(); }
+  function clearFilters() { $('q').value = state.q = ''; state.subject = ''; update(); }
 
   // Searching happens on the server, so wait for a pause in typing before asking.
   var typing;
   $('q').addEventListener('input', function (e) {
     state.q = e.target.value;
+    cancelList();
+    cancelDetails();
+    $('pager').hidden = true;
     clearTimeout(typing);
     typing = setTimeout(update, 250);
   });
@@ -1229,19 +1240,15 @@ import { avatar, commentThread, flair, mountNav, reportControl } from '/catalog-
 
   // Sign-out is an intentional same-page POST. The server revokes this exact session before
   // clearing the cookie, so a copied older cookie cannot keep using it.
-  $('logout').addEventListener('click', function () {
-    var button = $('logout');
-    button.disabled = true;
-    button.textContent = 'Signing out';
-    fetch('/auth/logout', { method: 'POST', credentials: 'same-origin', headers: { 'X-Catalog-Page': '1' } })
-      .then(function (response) {
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        location.assign('/');
-      })
-      .catch(function () {
-        button.disabled = false;
-        button.textContent = 'Sign out failed. Try again';
-      });
+  wireLogout($('logout'), function (message) {
+    var issue = $('logout-issue');
+    if (!issue) {
+      issue = el('span');
+      issue.id = 'logout-issue';
+      issue.setAttribute('role', 'alert');
+      $('logout').after(issue);
+    }
+    issue.textContent = message;
   });
 
   // ---------- "Top 5 peers": a picture of the first five people of your own ranking ----------

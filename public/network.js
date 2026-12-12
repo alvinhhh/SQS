@@ -1,4 +1,4 @@
-import { authorAvatar, button, confirming, element, externalLink, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorAvatar, button, confirming, element, externalLink, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 // Networking: one page, five views chosen by the hash. Everything is entered by hand; nothing is
 // imported from any other service.
@@ -169,31 +169,33 @@ function renderControls(kind, counts) {
   }
 }
 
-function refreshActive() {
+async function refreshActive(reportError = true) {
+  clearTimeout(searchTimer);
   if (activeTab !== 'network' && activeTab !== 'wishlist') return;
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
-  const current = shown = {};
-  const task = activeTab === 'network' ? loadNetwork(current, signal) : loadWishlist(current, signal);
-  task.catch((error) => {
-    if (shown === current && !signal.aborted) notice(error.message);
-  });
+  try {
+    if (activeTab === 'network') await loadNetwork({}, signal);
+    else await loadWishlist({}, signal);
+    if (!signal.aborted && byId('notice').querySelector('.retry')) notice('');
+  } catch (error) {
+    if (signal.aborted) return;
+    if (reportError) showRetry(byId('notice'), error.message, refreshActive);
+    return false;
+  }
 }
 
 let searchTimer = null;
 byId('q').addEventListener('input', (event) => {
-  if (activeTab !== 'network' && activeTab !== 'wishlist') return;
+  const state = filterState[activeTab];
+  const trimmed = event.target.value.trim();
+  if (!state || state.q === trimmed) return;
   clearTimeout(searchTimer);
-  const value = event.target.value;
-  searchTimer = setTimeout(() => {
-    const state = filterState[activeTab];
-    const trimmed = value.trim();
-    if (trimmed === state.q) return;
-    state.q = trimmed;
-    if (activeTab === 'network') { state.paths = null; state.connector = null; }
-    refreshActive();
-  }, 250);
+  loading?.abort();
+  state.q = trimmed;
+  if (activeTab === 'network') { state.paths = null; state.connector = null; }
+  searchTimer = setTimeout(refreshActive, 250);
 });
 
 byId('mine-only').addEventListener('click', () => {
@@ -248,7 +250,7 @@ function introComposer({ mode, contactId, wishlistId, targetName, recipientName,
       ? { wishlistId, blurb: blurb.value, requestId }
       : { contactId, blurb: blurb.value, requestId };
     const saved = await sending(form, issue, () => requestJSON('/api/me/network/requests', {
-      method: 'POST',
+      method: 'POST', validate: result => Number.isSafeInteger(result.request?.id),
       body: payload,
     }), isCurrent);
     if (!saved) return;
@@ -350,10 +352,13 @@ function buildContactForm(existing, { onCancel, onSaved, isCurrent }) {
       note: note.value,
     };
     const saved = await sending(form, issue, () => (existing && existing.id
-      ? requestJSON('/api/me/network/contacts/' + existing.id, { method: 'PATCH', body: { ...payload, revision: existing.revision } })
-      : requestJSON('/api/me/network/contacts', { method: 'POST', body: { ...payload, requestId } })), isCurrent);
+      ? requestJSON('/api/me/network/contacts/' + existing.id, { method: 'PATCH', validate: result => result.contact?.id === existing.id, body: { ...payload, revision: existing.revision } })
+      : requestJSON('/api/me/network/contacts', { method: 'POST', validate: result => Number.isSafeInteger(result.contact?.id), body: { ...payload, requestId } })), isCurrent);
     if (!saved) return;
-    onSaved(saved);
+    if (existing?.id) {
+      notice('Contact saved.');
+      await afterSave(form, issue, () => refreshActive(false), 'Contact saved.');
+    } else onSaved(saved);
   });
 
   return { form, focus: () => name.focus() };
@@ -415,12 +420,15 @@ function buildWishForm(existing, { onCancel, onSaved, isCurrent }) {
     };
     const saved = await sending(form, issue, () => (existing && existing.id
       ? requestJSON('/api/me/network/wishlist/' + existing.id, {
-        method: 'PATCH',
+        method: 'PATCH', validate: result => result.wish?.id === existing.id,
         body: { ...payload, fulfilled: Boolean(existing.fulfilled), revision: existing.revision },
       })
-      : requestJSON('/api/me/network/wishlist', { method: 'POST', body: { ...payload, requestId } })), isCurrent);
+      : requestJSON('/api/me/network/wishlist', { method: 'POST', validate: result => Number.isSafeInteger(result.wish?.id), body: { ...payload, requestId } })), isCurrent);
     if (!saved) return;
-    onSaved(saved);
+    if (existing?.id) {
+      notice('Wishlist entry saved.');
+      await afterSave(form, issue, () => refreshActive(false), 'Wishlist entry saved.');
+    } else onSaved(saved);
   });
 
   return { form, focus: () => target.focus() };
@@ -461,6 +469,7 @@ function renderWishlistMatches(matches, current) {
       if (canWrite) {
         let open = false;
         const reqBtn = button('Request intro', () => {
+          if (slot.querySelector('[aria-busy="true"]')) return;
           open = !open;
           if (!open) { slot.replaceChildren(); return; }
           const composer = introComposer({
@@ -518,10 +527,6 @@ function connectorItem(group, connector, current) {
           const { form, focus } = buildContactForm(connector, {
             isCurrent,
             onCancel: renderRead,
-            onSaved: () => {
-              notice('Contact saved.');
-              refreshActive();
-            },
           });
           editBox.append(form);
           item.replaceChildren(editBox);
@@ -529,11 +534,13 @@ function connectorItem(group, connector, current) {
         }),
         button('Delete', () => confirming(actions, 'Remove this contact from your network?', 'Delete contact', async () => {
           await requestJSON('/api/me/network/contacts/' + connector.id, {
-            method: 'DELETE',
+            method: 'DELETE', validate: result => result.ok === true,
             body: { revision: connector.revision },
           });
+          if (!isCurrent()) return;
+          item.remove();
           notice('Contact removed.');
-          refreshActive();
+          await refreshActive();
         }, renderRead, isCurrent)),
       );
       nodes.push(actions);
@@ -541,6 +548,7 @@ function connectorItem(group, connector, current) {
       const actions = element('div', 'actions');
       let open = false;
       const reqBtn = button('Request intro', () => {
+        if (slot.querySelector('[aria-busy="true"]')) return;
         open = !open;
         if (!open) { slot.replaceChildren(); return; }
         const composer = introComposer({
@@ -622,8 +630,9 @@ async function loadNetwork(current, signal) {
   if (state.paths) query.contactIds = state.paths.ids.join(',');
   if (state.connector) query.connector = state.connector.key;
 
-  const data = await requestJSON('/api/network', { query, signal });
-  if (shown !== current) return;
+  const data = await requestJSON('/api/network', { query, signal, validate: result => Array.isArray(result.contacts) });
+  if (signal.aborted) return;
+  shown = current;
   if (state.connector) state.connector.name = (data.connector && data.connector.name) || state.connector.name || '';
   const contacts = onPaths(data.contacts || [], state.paths);
 
@@ -746,32 +755,21 @@ function wishItem(wish, current) {
     const actions = element('div', 'actions');
 
     if (wish.you) {
-      let toggling = false;
+      const issue = issueLine();
       const toggleBtn = button(wish.fulfilled ? 'Reopen' : 'Mark met', async () => {
-        if (toggling) return;
-        toggling = true;
-        toggleBtn.disabled = true;
-        try {
-          await requestJSON('/api/me/network/wishlist/' + wish.id, {
-            method: 'PATCH',
-            body: {
-              target: wish.target,
-              handle: wish.handle,
-              org: wish.org,
-              category: wish.category,
-              why: wish.why,
-              fulfilled: !wish.fulfilled,
-              revision: wish.revision,
-            },
-          });
-          if (!isCurrent()) return;
-          notice(wish.fulfilled ? 'Wishlist entry reopened.' : 'Marked as met.');
-          refreshActive();
-        } catch (error) {
-          if (isCurrent()) notice(error.message);
-          toggling = false;
-          toggleBtn.disabled = false;
-        }
+        const saved = await sending(actions, issue, () => requestJSON('/api/me/network/wishlist/' + wish.id, {
+          method: 'PATCH',
+          body: {
+            target: wish.target, handle: wish.handle, org: wish.org, category: wish.category,
+            why: wish.why, fulfilled: !wish.fulfilled, revision: wish.revision,
+          },
+          validate: result => result.wish?.fulfilled === !wish.fulfilled,
+        }), isCurrent);
+        if (!saved) return;
+        const message = wish.fulfilled ? 'Wishlist entry reopened.' : 'Marked as met.';
+        notice(message);
+        actions.replaceChildren();
+        await afterSave(actions, issue, () => refreshActive(false), message);
       });
 
       actions.append(
@@ -781,10 +779,6 @@ function wishItem(wish, current) {
           const { form, focus } = buildWishForm(wish, {
             isCurrent,
             onCancel: renderRead,
-            onSaved: () => {
-              notice('Wishlist entry saved.');
-              refreshActive();
-            },
           });
           editBox.append(form);
           main.replaceChildren(editBox);
@@ -792,17 +786,20 @@ function wishItem(wish, current) {
         }),
         button('Delete', () => confirming(actions, 'Delete this wishlist entry?', 'Delete', async () => {
           await requestJSON('/api/me/network/wishlist/' + wish.id, {
-            method: 'DELETE',
+            method: 'DELETE', validate: result => result.ok === true,
             body: { revision: wish.revision },
           });
+          if (!isCurrent()) return;
+          li.remove();
           notice('Wishlist entry deleted.');
-          refreshActive();
+          await refreshActive();
         }, renderRead, isCurrent)),
       );
-      main.append(actions);
+      main.append(actions, issue);
     } else if (!wish.fulfilled && canWrite) {
       let open = false;
       const offerBtn = button('Offer intro', () => {
+        if (slot.querySelector('[aria-busy="true"]')) return;
         open = !open;
         if (!open) { slot.replaceChildren(); return; }
         const composer = introComposer({
@@ -852,8 +849,9 @@ async function loadWishlist(current, signal) {
   if (state.category) query.category = state.category;
   if (state.mine) query.mine = '1';
 
-  const data = await requestJSON('/api/network/wishlist', { query, signal });
-  if (shown !== current) return;
+  const data = await requestJSON('/api/network/wishlist', { query, signal, validate: result => Array.isArray(result.wishlist) });
+  if (signal.aborted) return;
+  shown = current;
 
   canWrite = Boolean(data.mine);
   updateSectionCounts(data);
@@ -943,6 +941,7 @@ function requestItem(item, isIncoming, current) {
       async function respond(nextStatus) {
         const saved = await sending(form, issue, () => requestJSON('/api/me/network/requests/' + item.id, {
           method: 'PATCH',
+          validate: result => result.request?.status === nextStatus,
           body: { status: nextStatus, responseNote: reply.value, revision: item.revision },
         }), isCurrent);
         if (!saved) return;
@@ -963,8 +962,10 @@ function requestItem(item, isIncoming, current) {
       actions.append(button('Withdraw', () => confirming(actions, 'Withdraw this intro?', 'Withdraw', async () => {
         await requestJSON('/api/me/network/requests/' + item.id, {
           method: 'PATCH',
+          validate: result => result.request?.status === 'withdrawn',
           body: { status: 'withdrawn', revision: item.revision },
         });
+        if (!isCurrent()) return;
         flash = 'Intro withdrawn.';
         route();
       }, renderRead, isCurrent)));
@@ -995,7 +996,9 @@ function introSection(headingText, items, isIncoming, emptyMessage, current) {
 
 async function loadRequests(current, signal) {
   activeTab = 'requests';
-  const data = await requestJSON('/api/network/requests', { signal });
+  const data = await requestJSON('/api/network/requests', {
+    signal, validate: result => Array.isArray(result.incoming) && Array.isArray(result.outgoing),
+  });
   if (shown !== current) return;
 
   canWrite = Boolean(data.canWrite);
@@ -1075,6 +1078,7 @@ async function showAddWish(current, signal) {
 // ---------- routing ----------
 
 async function route() {
+  clearTimeout(searchTimer);
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
@@ -1099,7 +1103,7 @@ async function route() {
     if (shown !== current || signal.aborted) return;
     setHeading('Networking');
     updateNav('');
-    byId('loading-text').textContent = error.message;
+    showRetry(byId('loading-text'), error.message, route);
   }
 }
 

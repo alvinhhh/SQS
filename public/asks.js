@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorAvatar, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, pageLink, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
 
 // One page, three hashes:
 //   nothing / #     open asks & offers
@@ -210,24 +210,13 @@ function askCard(ask) {
       const isArchived = Boolean(ask.resolved || ask.expired);
 
       async function quickPatch(patch, doneMessage) {
-        const controls = [...actions.querySelectorAll('button')];
-        for (const control of controls) control.disabled = true;
-        showMessage(cardIssue);
-        try {
-          await requestJSON('/api/me/asks/' + ask.id, { method: 'PATCH', body: { ...patch, revision: ask.revision } });
-          if (shown !== current) return;
-          notice(doneMessage);
-          if (await refresh() === false && item.isConnected) {
-            // Saved, but the board did not redraw: never leave these buttons locked.
-            showMessage(cardIssue, doneMessage + ' The board could not refresh. ');
-            cardIssue.append(button('Retry', () => refresh(), 'retry'));
-            for (const control of controls) control.disabled = false;
-          }
-        } catch (error) {
-          if (shown !== current) return;
-          showMessage(cardIssue, error.message);
-          for (const control of controls) control.disabled = false;
-        }
+        const saved = await sending(actions, cardIssue, () => requestJSON('/api/me/asks/' + ask.id, {
+          method: 'PATCH', body: { ...patch, revision: ask.revision }, validate: result => result.ask?.id === ask.id,
+        }), () => shown === current);
+        if (!saved) return;
+        notice(doneMessage);
+        actions.replaceChildren();
+        await afterSave(actions, cardIssue, () => refresh(false), doneMessage);
       }
 
       if (isArchived) {
@@ -243,8 +232,9 @@ function askCard(ask) {
           'Delete this post? It is removed for everyone.',
           'Delete post',
           async () => {
-            await requestJSON('/api/me/asks/' + ask.id, { method: 'DELETE', body: { revision: ask.revision } });
+            await requestJSON('/api/me/asks/' + ask.id, { method: 'DELETE', validate: result => result.ok === true, body: { revision: ask.revision } });
             if (shown !== current) return;
+            item.remove();
             notice('Post deleted.');
             await refresh();
           },
@@ -272,12 +262,12 @@ function askCard(ask) {
         const saved = await sending(
           editForm,
           issue,
-          () => requestJSON('/api/me/asks/' + ask.id, { method: 'PATCH', body: { ...payload, revision: ask.revision } }),
+          () => requestJSON('/api/me/asks/' + ask.id, { method: 'PATCH', validate: result => result.ask?.id === ask.id, body: { ...payload, revision: ask.revision } }),
           () => shown === current,
         );
         if (!saved) return;
         notice('Post saved.');
-        await afterSave(editForm, issue, refresh, 'Post saved.');
+        await afterSave(editForm, issue, () => refresh(false), 'Post saved.');
       },
     });
     main.append(form);
@@ -357,8 +347,9 @@ async function showBoard(state, current, signal) {
   if (searchQuery) query.q = searchQuery;
   if (mineOnly) query.mine = '1';
 
-  const result = await requestJSON('/api/asks', { query, signal });
-  if (shown !== current) return;
+  const result = await requestJSON('/api/asks', { query, signal, validate: result => Array.isArray(result.asks) });
+  if (signal.aborted) return;
+  shown = current;
   feed = result;
   mine = result.mine || null;
   if (!mine && mineOnly) mineOnly = false;
@@ -373,16 +364,18 @@ async function showBoard(state, current, signal) {
 
 // Re-fetches the board in place without blanking the page during search or filtering. Resolves
 // false when the board could not be fetched.
-async function refresh() {
+async function refresh(reportError = true) {
+  clearTimeout(typing);
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
-  const current = shown = {};
   try {
-    await showBoard(boardState, current, signal);
+    await showBoard(boardState, {}, signal);
+    if (!signal.aborted && byId('notice').querySelector('.retry')) notice('');
     return true;
   } catch (error) {
-    if (shown === current && !signal.aborted) notice(error.message);
+    if (signal.aborted) return true;
+    if (reportError) showRetry(byId('notice'), error.message, refresh);
     return false;
   }
 }
@@ -408,7 +401,7 @@ async function showComposer(projectId, current, signal) {
       const saved = await sending(
         composerForm,
         issue,
-        () => requestJSON('/api/me/asks', { method: 'POST', body: { ...payload, requestId } }),
+        () => requestJSON('/api/me/asks', { method: 'POST', validate: result => Number.isSafeInteger(result.ask?.id), body: { ...payload, requestId } }),
         () => shown === current,
       );
       if (!saved) return;
@@ -446,16 +439,12 @@ byId('clear-filters').addEventListener('click', () => {
 
 let typing = null;
 byId('q').addEventListener('input', (event) => {
+  const next = event.target.value.trim();
+  if (next === searchQuery) return;
+  searchQuery = next;
   clearTimeout(typing);
-  typing = setTimeout(() => {
-    typing = null;
-    // Only the board searches; a late timer never pulls a writer back from the composer.
-    if (location.hash.startsWith('#new')) return;
-    const next = event.target.value.trim();
-    if (next === searchQuery) return;
-    searchQuery = next;
-    refresh();
-  }, 250);
+  loading?.abort();
+  typing = setTimeout(refresh, 250);
 });
 
 async function route() {
@@ -481,7 +470,7 @@ async function route() {
   } catch (error) {
     if (shown !== current || signal.aborted) return;
     heading('Asks & Offers');
-    byId('loading-text').textContent = error.message;
+    showRetry(byId('loading-text'), error.message, route);
   }
 }
 
