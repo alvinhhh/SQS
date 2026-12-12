@@ -1,4 +1,4 @@
-import { afterSave, authorLabel, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorLabel, button, commentThread, confirming, element, field, flair, hiddenNotice, issueLine, linkedText, reportControl, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome, wireSearch } from './catalog-client.js';
 
 // One page, three hashes:
 //   nothing / #     open asks & offers
@@ -364,7 +364,7 @@ async function showBoard(state, current, signal) {
 // Re-fetches the board in place without blanking the page during search or filtering. Resolves
 // false when the board could not be fetched.
 async function refresh(reportError = true) {
-  clearTimeout(typing);
+  typing.cancel();
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;
@@ -436,20 +436,16 @@ byId('clear-filters').addEventListener('click', () => {
   refresh();
 });
 
-let typing = null;
-byId('q').addEventListener('input', (event) => {
-  const next = event.target.value.trim();
-  if (next === searchQuery) return;
+const typing = wireSearch(byId('q'), value => {
+  const next = value.trim();
+  if (next === searchQuery) return false;
   searchQuery = next;
-  clearTimeout(typing);
   loading?.abort();
-  typing = setTimeout(refresh, 250);
-});
+}, refresh);
 
 async function route() {
   // A search still waiting to run belongs to the view being left.
-  clearTimeout(typing);
-  typing = null;
+  typing.cancel();
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;

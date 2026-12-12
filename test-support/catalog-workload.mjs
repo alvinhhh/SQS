@@ -54,7 +54,7 @@ export function sampleCatalog(count = 169) {
   return { doc: { students, messageMatches, messageMatchReasons, optOut: [] }, saved };
 }
 
-async function populate(sqlite, saved, storedTrees) {
+async function populate(sqlite, saved, storedTrees, posts) {
   const record = sqlite.prepare('INSERT INTO catalog_messages VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (const [i, p] of saved.entries()) {
     const ids = [id(50000 + i)];
@@ -88,18 +88,21 @@ async function populate(sqlite, saved, storedTrees) {
     if (i < 4) sqlite.prepare('INSERT INTO network_wishlist(member_id, request_id, day, target) VALUES (?, ?, ?, ?)').run(id(i), 'w' + i, day, 'Contact ' + i);
   }
   sqlite.prepare("INSERT INTO member_projects(member_id,request_id,title) VALUES (?, 'one', 'Robotics')").run(id(1));
-  sqlite.prepare("INSERT INTO member_asks(member_id,request_id,day,created,expires,kind,title,body) VALUES (?, 'one', ?, ?, ?, 'feedback', 'Feedback', 'Test this')").run(id(1), day, now, now + 86400000);
+  const ask = sqlite.prepare("INSERT INTO member_asks(member_id,request_id,day,created,expires,kind,title,body) VALUES (?, 'one', ?, ?, ?, 'feedback', 'Feedback', 'Test this')");
+  for (let i = 1; i <= posts; i++) ask.run(id(i), day, now, now + 86400000);
   sqlite.prepare("INSERT INTO ask_comments(member_id,request_id,username,body,created,ask_id) VALUES (?, 'one', 'member2', 'Interesting', ?, 1)").run(id(2), now);
   sqlite.prepare("INSERT INTO member_status(member_id, building, updated) VALUES (?, 'An example project', ?)").run(id(1), now);
   sqlite.prepare('INSERT INTO follows VALUES (?, ?, ?)').run(id(0), id(1), now);
 }
 
-export async function workload({ count = 169, onRead, bindingMs = 0, published = false, storedTrees = true, assets = new URL('../public/', import.meta.url) } = {}) {
+export async function workload({ count = 169, onRead, dispatch, bindingMs = 0, published = false, storedTrees = true,
+  posts = 1, assets = new URL('../public/', import.meta.url) } = {}) {
+  if (!Number.isInteger(posts) || posts < 1 || posts >= count) throw new Error('Expected one post per distinct peer.');
   const sqlite = new DatabaseSync(':memory:');
   const db = d1Adapter(sqlite);
   await ensureCatalog(db);
   const { doc, saved } = sampleCatalog(count);
-  await populate(sqlite, saved, storedTrees);
+  await populate(sqlite, saved, storedTrees, posts);
   const raw = Buffer.from(JSON.stringify(doc));
   const sha256 = createHash('sha256').update(raw).digest('hex');
   // Keep the same rankings on both sides of a release comparison, but pay
@@ -161,9 +164,11 @@ export async function workload({ count = 169, onRead, bindingMs = 0, published =
   };
   const payload = Buffer.from(JSON.stringify({ id: id(0), name: 'member0', sid: 't'.repeat(24), guild: 'example', exp: Date.now() + 3600000 })).toString('base64url');
   const signature = createHmac('sha256', env.SESSION_SECRET).update(payload).digest('base64url');
-  const request = (url, headers = {}) => worker.fetch(new Request(new URL(url, 'http://localhost'), {
-    headers: { ...headers, Cookie: 'sqs_session=' + payload + '.' + signature },
-  }), env);
+  const request = (url, headers = {}) => {
+    const href = new URL(url, 'http://localhost').href;
+    const init = { headers: { ...headers, Cookie: 'sqs_session=' + payload + '.' + signature } };
+    return dispatch ? dispatch(href, init) : worker.fetch(new Request(href, init), env);
+  };
   const api = (path, params = {}) => request(path, {
     'X-Catalog-Page': '1', 'Sec-Fetch-Site': 'same-origin', 'X-Catalog-Query': new URLSearchParams(params).toString(),
   });

@@ -102,6 +102,12 @@
   .only-you-row .issue { margin: 0; }
   #list { margin: 0; padding: 0; list-style: none; }
   .entry + .entry { margin-top: 32px; padding-top: 28px; border-top: 2px solid var(--ink); }
+  @media screen {
+    #list > .entry:nth-child(n+5):not(:focus-within) {
+      content-visibility: auto;
+      contain-intrinsic-block-size: auto 260px;
+    }
+  }
 
   .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
   .badge-kind {

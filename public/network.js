@@ -1,4 +1,4 @@
-import { afterSave, authorLabel, button, confirming, element, externalLink, field, flair, issueLine, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorLabel, button, confirming, element, externalLink, field, flair, issueLine, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome, wireSearch } from './catalog-client.js';
 
 // Networking: one page, five views chosen by the hash. Everything is entered by hand; nothing is
 // imported from any other service.
@@ -166,7 +166,7 @@ function renderControls(kind, counts) {
 }
 
 async function refreshActive(reportError = true) {
-  clearTimeout(searchTimer);
+  typing.cancel();
   if (activeTab !== 'network' && activeTab !== 'wishlist') return;
   loading?.abort();
   loading = new AbortController();
@@ -182,17 +182,14 @@ async function refreshActive(reportError = true) {
   }
 }
 
-let searchTimer = null;
-byId('q').addEventListener('input', (event) => {
+const typing = wireSearch(byId('q'), value => {
   const state = filterState[activeTab];
-  const trimmed = event.target.value.trim();
-  if (!state || state.q === trimmed) return;
-  clearTimeout(searchTimer);
+  const trimmed = value.trim();
+  if (!state || state.q === trimmed) return false;
   loading?.abort();
   state.q = trimmed;
   if (activeTab === 'network') { state.paths = null; state.connector = null; }
-  searchTimer = setTimeout(refreshActive, 250);
-});
+}, refreshActive);
 
 byId('mine-only').addEventListener('click', () => {
   if (activeTab !== 'network' && activeTab !== 'wishlist') return;
@@ -1074,7 +1071,7 @@ async function showAddWish(current, signal) {
 // ---------- routing ----------
 
 async function route() {
-  clearTimeout(searchTimer);
+  typing.cancel();
   loading?.abort();
   loading = new AbortController();
   const { signal } = loading;

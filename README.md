@@ -458,23 +458,32 @@ npm run test:runtime
 npm run test:runtime -- --scale
 npm run test:browser
 BENCH_WIDTH=320 BENCH_CPU=3 BENCH_KBPS=1800 npm run test:browser
+BENCH_POSTS=100 npm run test:browser -- --extended
+npm run bench:search -- --check
 ```
 
 ### Performance measurements
 
 Use the same Node and browser versions and run one measurement at a time.
-Run each command with `-- --json` for machine-readable results.
+Use `npm run --silent <command> -- --json` for machine-readable results.
 
 | Command | Measurement |
 | --- | --- |
 | `npm run bench` | API p50/p95, CPU, memory, database calls, bytes consumed from the KV fixture and compressed JSON sizes |
+| `npm run bench:worker` | Latency and response sizes for the same 16 routes with a bundled Worker and local D1 and KV |
 | `npm run bench:startup` | Initialization of a minified Worker bundle in fresh Node processes |
 | `npm run bench:matches` | Ranking time, score cache size, exact agreement, comparisons and stored list bytes for one new member |
 | `npm run bench:pictures` | Cached image response latency, bytes consumed before headers and memory while streaming |
 | `npm run bench:browser` | Time to first results, paint, layout shift, browser work, heap, requests and compressed body bytes for six navigations |
+| `npm run bench:search` | Time from pressing Enter to the request and the empty result across all six search boxes |
 
 `BENCH_ROUNDS` controls repetitions. `BENCH_MEMBERS` changes the API and matching
-fixtures. Set `BENCH_REBUILD=1` to exercise legacy Markdown records without stored trees.
+fixtures. `BENCH_POSTS` sets the size of the Asks board. Add `-- --extended` to
+the browser run to cover Network, Local, Times and a discussion. The browser
+checks include scrolling the full directory and reopening unfinished forms.
+Set `BENCH_REBUILD=1` to exercise legacy Markdown records without stored trees.
+Only the in-process Node benchmark reports server CPU and heap. The local
+Worker runs in a separate process.
 The browser defaults to 390 pixels wide, 70 ms simulated round-trip
 delay and 5 ms per storage call. Set `BENCH_WIDTH`, `BENCH_RTT`, `BENCH_DB_MS`,
 `BENCH_CPU` (slowdown factor) and `BENCH_KBPS` to vary those conditions.

@@ -1,4 +1,4 @@
-import { authorLabel, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-posts.js';
+import { authorLabel, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome, wireSearch } from './catalog-posts.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first
@@ -238,7 +238,7 @@ byId('more').addEventListener('click', async (event) => {
 
 // A new order or a new search redraws the list where it stands, without the page going blank.
 async function refresh() {
-  clearTimeout(typing);
+  typing.cancel();
   byId('more').hidden = true;
   notice('');
   loading?.abort();
@@ -257,16 +257,13 @@ byId('sort').querySelectorAll('button').forEach((control) => control.addEventLis
   refresh();
 }));
 
-let typing = null;
-byId('q').addEventListener('input', (event) => {
-  const words = event.target.value.trim();
-  if (words === query) return;
+const typing = wireSearch(byId('q'), value => {
+  const words = value.trim();
+  if (words === query) return false;
   query = words;
-  clearTimeout(typing);
   loading?.abort();
   byId('more').hidden = true;
-  typing = setTimeout(refresh, 250);
-});
+}, refresh);
 
 // ---------- one launch ----------
 
@@ -418,7 +415,7 @@ async function showNew(projectId, current, signal) {
 // ---------- which of the three ----------
 
 async function route() {
-  clearTimeout(typing);
+  typing.cancel();
   cancelLookup();
   loading?.abort();
   loading = new AbortController();

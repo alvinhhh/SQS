@@ -81,7 +81,7 @@ export function openPage(name, { hash = '', nav = {} } = {}) {
     call.resolve(data instanceof Response ? data : Response.json(data, { status }));
     await settle();
   };
-  const fire = (node, type) => node.dispatchEvent(new dom.Event(type, { bubbles: true, cancelable: true }));
+  const fire = (node, type, fields) => node.dispatchEvent(Object.assign(new dom.Event(type, { bubbles: true, cancelable: true }), fields));
   const find = (selector, root = document) => {
     const node = root.querySelector(selector);
     assert.ok(node, 'Missing ' + selector + ' on ' + name + ' ' + (document.querySelector('#loading-text, #loading')?.textContent || ''));

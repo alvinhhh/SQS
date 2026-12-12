@@ -16,6 +16,55 @@ const profile = (name, extra = {}) => ({
 });
 const badGateway = () => new Response('<html>proxy</html>', { status: 502 });
 
+test('Enter dispatches the latest catalog search once on every list', () => {
+  for (const [name, endpoint] of Object.entries({
+    index: 'directory', home: 'search', network: 'network', launches: 'launches', asks: 'asks', radar: 'radar',
+  })) {
+    const page = openPage(name);
+    const input = page.find('#q'), path = '/api/' + endpoint;
+    const before = page.requests(path).length;
+    page.input('search');
+    page.input('search words');
+    page.fire(input, 'keydown', { key: 'Enter', isComposing: true });
+    page.fire(input, 'keydown', { key: 'Enter', keyCode: 229 });
+    assert.equal(page.requests(path).length, before, name);
+    page.fire(input, 'keydown', { key: 'Enter' });
+    assert.equal(page.requests(path).length, before + 1, name);
+    assert.equal(page.last(path).query.get('q'), 'search words', name);
+    page.fire(input, 'keydown', { key: 'Enter' });
+    for (const ms of [0, 250, 300]) page.tick(ms);
+    assert.equal(page.requests(path).length, before + 1, name);
+    assert.ok(page.navigations.every(url => !url.includes('words')));
+  }
+});
+
+test('paste, clear and completed input compositions submit once and skip intermediate text', () => {
+  const page = openPage('index');
+  const input = page.find('#q');
+  const requests = () => page.requests('/api/directory');
+  page.input('unfinished');
+  page.fire(input, 'compositionstart');
+  input.value = '学';
+  page.fire(input, 'input', { isComposing: true });
+  page.fire(input, 'keydown', { key: 'Enter' });
+  page.tick(250);
+  assert.equal(requests().length, 1);
+  input.value = '学校';
+  page.fire(input, 'input', { isComposing: true });
+  page.fire(input, 'compositionend');
+  page.tick(0);
+  assert.equal(requests().at(-1).query.get('q'), '学校');
+  input.value = 'full query';
+  page.fire(input, 'input', { inputType: 'insertFromPaste' });
+  page.tick(0);
+  assert.equal(requests().at(-1).query.get('q'), 'full query');
+  page.input('');
+  page.tick(0);
+  assert.equal(requests().at(-1).query.get('q'), null);
+  page.tick(250);
+  assert.equal(requests().length, 4);
+});
+
 test('directory cancels on input, sort and filter, ignores late 401s and sends words only in headers', async () => {
   const page = openPage('index');
   const initial = page.last('/api/directory');
@@ -334,7 +383,7 @@ test('a vote that finishes during a slow read survives the redraw but not a subs
     page.find('.vote').click();
     const refresh = words => {
       if (name === 'sunday') page.go(words ? '#2026-12-07' : '');
-      else { page.input(words); page.tick(250); }
+      else { page.input(words); page.tick(words ? 250 : 0); }
     };
     refresh('sample');
     await page.answer('/api/me/launches/2/vote', { voted: true, votes: 12 });
@@ -738,6 +787,40 @@ test('member labels appear once and comment actions survive wrapping and cancell
   page.button('Cancel', page.find('.comment-list', thread)).click();
   assert.equal(page.find('.byline .author-label strong', thread).textContent, '@sample_member');
   assert.equal(page.requests('/api/me/comments').length, 0);
+});
+
+test('a long board only builds editors when used and preserves drafts across repeated opens', async () => {
+  const page = openPage('asks');
+  const asks = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 1, title: 'Sample ' + i, body: 'Text', kind: 'offer', day: '12/1/26', commentCount: i,
+  }));
+  await page.answer('/api/asks', { asks, mine: {} });
+  const list = page.find('#list');
+  assert.equal(list.querySelectorAll('.discussion summary').length, 100);
+  assert.equal(list.querySelectorAll('.report-open').length, 100);
+  assert.equal(list.querySelectorAll('form, textarea, .comment-list').length, 0);
+  const report = page.find('.report', list);
+  page.button('Report', report).click();
+  const note = page.find('input', report);
+  note.value = 'Details for the moderator';
+  page.button('Cancel', report).click();
+  page.button('Report', report).click();
+  assert.equal(page.find('input', report).value, 'Details for the moderator');
+  assert.equal(list.querySelectorAll('.report-form').length, 1);
+  assert.equal(page.requests('/api/comments').length, 0);
+  const thread = page.find('.discussion', list);
+  const toggle = open => { thread.open = open; page.fire(thread, 'toggle'); };
+  toggle(true);
+  await page.answer('/api/comments', { comments: [], count: 0, canPost: true });
+  const text = page.find('textarea', thread);
+  text.setSelectionRange = () => {};
+  page.button('Add a comment', thread).click();
+  page.input('Unfinished', text);
+  toggle(false);
+  toggle(true);
+  assert.equal(page.find('textarea', thread).value, 'Unfinished');
+  assert.equal(list.querySelectorAll('.comment-list').length, 1);
+  assert.equal(page.requests('/api/comments').length, 1);
 });
 
 test('malformed comment data leaves retry available and a failed comment save preserves the draft', async () => {

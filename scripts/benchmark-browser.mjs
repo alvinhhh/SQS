@@ -16,6 +16,7 @@ const width = Number(process.env.BENCH_WIDTH ?? 390);
 const slowdown = Number(process.env.BENCH_CPU ?? 1);
 const kbps = Number(process.env.BENCH_KBPS ?? 0);
 const check = process.argv.includes('--check');
+const searchOnly = process.argv.includes('--search');
 assert.ok(Number.isInteger(width) && width >= 320 && width <= 3840);
 assert.ok(Number.isFinite(slowdown) && slowdown >= 1 && slowdown <= 12);
 assert.ok(Number.isFinite(kbps) && kbps >= 0 && kbps <= 100000);
@@ -26,7 +27,8 @@ const executablePath = [process.env.CHROME_PATH, '/Applications/Google Chrome.ap
 assert.ok(executablePath, 'Set CHROME_PATH to the installed Chrome or Chromium executable.');
 const built = new URL('../.wrangler/site/', import.meta.url);
 const assets = existsSync(new URL('index.html', built)) ? built : undefined;
-const sample = await workload({ published: true, storedTrees: process.env.BENCH_REBUILD !== '1', bindingMs, assets });
+const posts = Number(process.env.BENCH_POSTS ?? 1);
+const sample = await workload({ published: true, storedTrees: process.env.BENCH_REBUILD !== '1', posts, bindingMs, assets });
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 globalThis.caches = { default: { match: async () => new Response(png, { headers: { 'Content-Type': 'image/png' } }) } };
 globalThis.fetch = async () => { throw new Error('Outbound traffic is disabled for benchmarks.'); };
@@ -35,8 +37,22 @@ const routes = [
   ['Feed', '/feed', '#feed > li'],
   ['Launches', '/launches', '#list > li'],
   ['Profile', '/profile#' + sample.key, '#who:not([hidden]) #name'],
-  ['Asks', '/asks', '#list > li'],
+  ['Asks', '/asks', '#list > li:nth-child(' + posts + ')'],
   ['Return', '/', '#list > li:nth-child(20)'],
+];
+if (process.argv.includes('--extended')) routes.splice(-1, 0,
+  ['Network', '/network', '#network-list > li'],
+  ['Local', '/local', '#now-list > li'],
+  ['Times', '/times', '#issue-content:not([hidden])'],
+  ['Discussion', '/launches#1-comments', '#launch-discussion .comment-list > li'],
+);
+const searches = [
+  ['Directory', '/', '#empty', 'directory'],
+  ['Feed', '/feed', '#empty', 'search'],
+  ['Launches', '/launches', '#empty', 'launches'],
+  ['Asks', '/asks', '#empty', 'asks'],
+  ['Network', '/network', '#network-empty', 'network'],
+  ['Local', '/local', '#now-empty', 'radar'],
 ];
 let origin, trace;
 const server = createServer(async (req, res) => {
@@ -64,6 +80,44 @@ const server = createServer(async (req, res) => {
     res.writeHead(500).end();
   }
 });
+// Time an explicit submission after the initial list is usable. Search for
+// something absent so every page has a distinct, observable result to paint.
+async function measureSearch(page, path, selector, api) {
+  await page.goto(origin + path, { waitUntil: 'networkidle' });
+  const input = page.locator('#q');
+  await input.waitFor({ state: 'visible', timeout: 8000 });
+  await page.evaluate(selector => {
+    const empty = document.querySelector(selector);
+    if (!empty?.hidden) throw new Error('The initial list should have results.');
+    document.querySelector('#q').addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      const submitted = performance.now();
+      const observer = new MutationObserver(() => {
+        if (empty.hidden) return;
+        observer.disconnect();
+        requestAnimationFrame(() => { window.searchTiming = { submitted, ready: performance.now() - submitted }; });
+      });
+      observer.observe(empty, { attributes: true });
+    }, { capture: true });
+    performance.clearResourceTimings();
+  }, selector);
+  trace = [];
+  await input.fill('unfindable');
+  await input.press('Enter');
+  await page.waitForFunction(() => window.searchTiming, null, { timeout: 8000 });
+  await page.waitForLoadState('networkidle');
+  const stats = await page.evaluate(() => {
+    const { submitted, ready } = window.searchTiming;
+    const request = performance.getEntriesByType('resource').find(item => item.initiatorType === 'fetch');
+    return { dispatch: request.startTime - submitted, ready };
+  });
+  assert.ok(!page.url().includes('unfindable'));
+  assert.deepEqual(trace.filter(r => r.path.startsWith('/api/')).map(r => r.path), ['/api/' + api]);
+  assert.equal(trace.some(r => r.status >= 400), false);
+  if (check) assert.ok(stats.dispatch < 100, path + ' delayed an explicit search');
+  return { ...stats, requests: trace.length, bytes: trace.reduce((n, r) => n + r.bytes, 0) };
+}
+
 // Keep interaction checks out of the timing samples. Exercise the built
 // modules and actual focus, hash navigation, scrolling and abort behavior.
 async function checkActions(page) {
@@ -128,6 +182,27 @@ async function checkActions(page) {
   assert.deepEqual(trace.filter(r => r.path.startsWith('/api/')).map(r => r.path), ['/api/search']);
   assert.equal(await page.locator('#q').inputValue(), 'robotics');
   await fits('search');
+  if (posts > 1) {
+    await page.goto(origin + '/asks');
+    const last = page.locator('#list > .entry').last();
+    await last.scrollIntoViewIfNeeded();
+    assert.equal(await page.locator('#list > .entry').count(), posts);
+    assert.equal(await page.locator('#list form').count(), 0);
+    await last.locator('.report-open').click();
+    await last.locator('.report-form input').fill('Unsent');
+    await last.locator('.report-form button', { hasText: 'Cancel' }).click();
+    await last.locator('.report-open').click();
+    assert.equal(await last.locator('.report-form input').inputValue(), 'Unsent');
+    await last.locator('.discussion summary').click();
+    await last.getByRole('button', { name: 'Add a comment' }).click();
+    const draft = last.locator('.discussion textarea');
+    await draft.fill('Draft');
+    await last.locator('.discussion summary').click();
+    await last.locator('.discussion summary').click();
+    assert.equal(await draft.inputValue(), 'Draft');
+    assert.equal(await page.locator('#list form').count(), 2);
+    await fits('long board');
+  }
 }
 
 // Stop the page module in transit while the user types and opens the
@@ -138,6 +213,7 @@ async function checkEarlyInput(browser) {
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(8000);
   const gate = Promise.withResolvers();
+  const feed = Promise.withResolvers();
   try {
     await page.route(/\/index\.[a-f0-9]{20}\.js$/, async route => {
       await gate.promise;
@@ -155,9 +231,23 @@ async function checkEarlyInput(browser) {
     await page.locator('.nav-menu').click();
     await page.locator('.nav-panel').waitFor({ state: 'hidden' });
     assert.equal(page.url(), origin + '/');
+    await page.route(/\/home\.[a-f0-9]{20}\.js$/, async route => {
+      await feed.promise;
+      await route.continue();
+    });
+    trace = [];
+    await page.goto(origin + '/feed', { waitUntil: 'commit' });
+    await page.locator('#q').fill('robotics');
+    feed.resolve();
+    await page.locator('#results .people li').first().waitFor({ state: 'visible' });
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.locator('#q').inputValue(), 'robotics');
+    assert.equal(page.url(), origin + '/feed');
+    assert.deepEqual(trace.filter(item => item.path.startsWith('/api/')).map(item => item.path), ['/api/home', '/api/search']);
     assert.deepEqual(errors, []);
   } finally {
     gate.resolve();
+    feed.resolve();
     await page.close();
   }
 }
@@ -180,8 +270,17 @@ try {
     if (kbps) await client.send('Network.emulateNetworkConditions', { offline: false, latency: 0,
       downloadThroughput: kbps * 125, uploadThroughput: kbps * 125 });
     page.on('pageerror', error => errors.push(error.message));
+    if (searchOnly) {
+      for (const [name, ...args] of searches) {
+        const stats = await measureSearch(page, ...args);
+        assert.deepEqual(errors, []);
+        runs.push({ name, stats, ...(i === 0 && { trace }) });
+      }
+      await context.close();
+      continue;
+    }
     await page.addInitScript(selectors => {
-      const selector = selectors[location.pathname];
+      const selector = selectors[location.pathname + location.hash];
       if (!selector) return;
       window.layoutShift = 0;
       new PerformanceObserver(list => {
@@ -196,7 +295,7 @@ try {
         requestAnimationFrame(() => { window.readyAt = performance.now(); });
       });
       observer.observe(document, { childList: true, subtree: true, attributes: true });
-    }, Object.fromEntries(routes.map(([, url, selector]) => [url.split('#')[0], selector])));
+    }, Object.fromEntries(routes.map(([, url, selector]) => [url, selector])));
     const metrics = async () => Object.fromEntries((await client.send('Performance.getMetrics')).metrics.map(m => [m.name, m.value]));
     for (const [name, path] of routes) {
       trace = [];
@@ -243,24 +342,24 @@ try {
     }
     await context.close();
   }
-  if (check) await checkEarlyInput(browser);
+  if (check && !searchOnly) await checkEarlyInput(browser);
 } finally {
   await browser.close();
   server.close();
   sample.close();
 }
 const medians = {};
-for (const [name] of routes) {
+for (const [name] of searchOnly ? searches : routes) {
   const rows = runs.filter(run => run.name === name).map(run => run.stats);
   medians[name] = Object.fromEntries(Object.keys(rows[0]).map(key => {
     const values = rows.map(row => row[key]).sort((a, b) => a - b);
     return [key, Math.round(values[Math.floor(values.length / 2)] * 1000) / 1000];
   }));
 }
-if (check) {
+if (check && !searchOnly) {
   for (const [name, result] of Object.entries(medians)) {
     assert.ok(result.shift <= 0.1, name + ' layout shift was ' + result.shift);
   }
 }
-if (process.argv.includes('--json')) console.log(JSON.stringify({ browser: browser.version(), rounds, rtt, bindingMs, width, slowdown, kbps, built: !!assets, medians, runs }, null, 2));
+if (process.argv.includes('--json')) console.log(JSON.stringify({ browser: browser.version(), rounds, rtt, bindingMs, width, slowdown, kbps, posts, built: !!assets, medians, runs }, null, 2));
 else console.table(medians);

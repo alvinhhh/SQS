@@ -1,4 +1,4 @@
-import { afterSave, authorAvatar, authorLabel, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome } from './catalog-client.js';
+import { afterSave, authorAvatar, authorLabel, button, confirming, element, field, flair, issueLine, pageLink, requestJSON, sending, showMessage, showRetry, submitButton, wireChrome, wireSearch } from './catalog-client.js';
 
 const byId = (id) => document.getElementById(id);
 const PROFILE_URL = /^\/profile#[0-9a-f]{64}$/;
@@ -893,7 +893,7 @@ function paintView(current) {
 // A filter response for the public list must never rebuild a newly opened editor.
 let needsRefresh = false;
 function applyView(nextView) {
-  clearTimeout(typing);
+  typing.cancel();
   loading?.abort();
   shown = {};
   view = nextView;
@@ -903,7 +903,7 @@ function applyView(nextView) {
 }
 
 async function refresh(reportError = true) {
-  clearTimeout(typing);
+  typing.cancel();
   needsRefresh = true;
   loading?.abort();
   loading = new AbortController();
@@ -953,16 +953,13 @@ byId('meet-toggle').addEventListener('click', () => {
 
 byId('clear-filters').addEventListener('click', clearAllFilters);
 
-let typing = null;
-byId('q').addEventListener('input', (event) => {
-  const words = event.target.value.trim();
-  if (words === filterQuery) return;
+const typing = wireSearch(byId('q'), value => {
+  const words = value.trim();
+  if (words === filterQuery) return false;
   filterQuery = words;
   needsRefresh = true;
-  clearTimeout(typing);
   loading?.abort();
-  typing = setTimeout(refresh, 250);
-});
+}, refresh);
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;

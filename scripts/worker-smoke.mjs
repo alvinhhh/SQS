@@ -6,8 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { build } from 'esbuild';
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { localWorker } from '../test-support/workerd.mjs';
 import { ensureCatalog } from '../catalog-storage.js';
 import { JEV_URL, dimensions, jevAnswers } from '../jev.js';
 import { subjectNames } from '../introduction-fields.js';
@@ -24,19 +23,13 @@ await buildAssets(site);
 const answers = Object.fromEntries(dimensions.map(n => [n, { score: 2 }]));
 const hash = 'a'.repeat(32);
 
-const compiled = await build({
-  entryPoints: ['worker.js'], platform: 'neutral', mainFields: ['module', 'main'],
-  conditions: ['workerd', 'worker'], bundle: true, write: false, format: 'esm', minify: true, target: 'es2022',
-});
 const { publicKey, privateKey } = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
 const operator = '100000000000000001', author = '100000000000000002', channel = '100000000000000003';
 const target = '100000000000000004', guild = '100000000000000005', client = '100000000000000006';
 const confirmations = [];
 let pairs = 0, labels = 0, pictures = 0, redirect = false;
-const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
-  name: 'catalog', modules: true, script: compiled.outputFiles[0].text, compatibilityDate: '2025-09-01',
+const mf = await localWorker({
   durableObjects: { MATCH_REFRESH: { className: 'MatchRefresher', useSQLite: true } },
-  d1Databases: ['DB'], kvNamespaces: ['DIRECTORY'],
   serviceBindings: { ASSETS: async req => {
     const file = new URL(req.url).pathname.slice(1);
     assert.match(file, /^[a-z0-9.-]+$/);
@@ -73,7 +66,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     pairs++;
     return Response.json({ answers });
   },
-}] }));
+});
 
 const cookies = res => res.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 const get = (path, init) => mf.dispatchFetch('http://localhost' + path, { redirect: 'manual', ...init });

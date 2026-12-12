@@ -1,4 +1,4 @@
-import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, pageLink, requestJSON, showMessage, showRetry, wireChrome } from './catalog-client.js';
+import { SEARCH_HANDOFF_KEY, avatar, button, element, flair, pageLink, requestJSON, showMessage, showRetry, wireChrome, wireSearch } from './catalog-client.js';
 
 // Feed: the posts (everyone, following, saved) and one search box for the whole catalog. A search
 // from the nav box on any other page arrives via tab-scoped sessionStorage.
@@ -270,20 +270,20 @@ async function runSearch(words) {
   }
 }
 
-let typing = 0;
-byId('q').addEventListener('input', () => {
-  clearTimeout(typing);
+const typing = wireSearch(byId('q'), value => {
   loading?.abort();
   byId('loading').hidden = byId('more').hidden = true;
+  if (value.trim().length >= 2) showStarter(null);
+}, () => {
   const words = byId('q').value.trim();
-  if (words.length >= 2) showStarter(null);
-  typing = setTimeout(() => (words.length >= 2 ? runSearch(words) : loadFeed()), words ? 300 : 0);
-});
+  if (words.length >= 2) runSearch(words);
+  else loadFeed();
+}, 300);
 
 byId('scopes').addEventListener('click', (event) => {
   const control = event.target.closest('button[data-scope]');
   if (!control || (control.dataset.scope === scope && !byId('q').value)) return;
-  clearTimeout(typing);
+  typing.cancel();
   scope = control.dataset.scope;
   history.replaceState(null, '', scope === 'all' ? '/feed' : '/feed#' + scope);
   byId('q').value = '';
@@ -294,7 +294,7 @@ byId('more').addEventListener('click', () => loadFeed(true));
 
 // Words handed over from the nav search box arrive in tab-scoped sessionStorage (never in the URL).
 // Defensively strip any #q= fragment if pasted manually.
-function takeSearchHandoff() {
+function takeSearchHandoff(typed = '') {
   let words = '';
   try {
     words = (sessionStorage.getItem(SEARCH_HANDOFF_KEY) || '').trim().slice(0, 80);
@@ -304,14 +304,15 @@ function takeSearchHandoff() {
     try { words ||= decodeURIComponent(location.hash.slice(3).replace(/\+/g, ' ')).trim().slice(0, 80); } catch { words = ''; }
     history.replaceState(null, '', location.pathname === '/home' ? '/feed' : location.pathname);
   }
+  if (typed) words = typed.trim().slice(0, 80);
   if (words.length < 2) return false;
   scope = 'all';
-  byId('q').value = words;
+  if (!typed) byId('q').value = words;
   runSearch(words);
   return true;
 }
 window.addEventListener('hashchange', () => {
-  clearTimeout(typing);
+  typing.cancel();
   if (takeSearchHandoff()) return;
   scope = SCOPES.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'all';
   byId('q').value = '';
@@ -348,7 +349,7 @@ function updateTimes(view) {
   else paintTimesLine();
 }
 
-if (!takeSearchHandoff()) loadFeed();
+if (!takeSearchHandoff(byId('q').value)) loadFeed();
 
 // After a search from the address, the scopes still need to know who can follow.
 async function loadFeedQuietly(signal) {

@@ -273,7 +273,7 @@
 </div>
 
 <script type="module">
-import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, reportControl, requestJSON, showRetry, wireLogout } from '/catalog-client.js';
+import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, reportControl, requestJSON, showRetry, wireLogout, wireSearch } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
@@ -355,8 +355,7 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
 
   // Fetch page one or append to the exact catalog version already on screen.
   async function load(fromTheTop) {
-    clearTimeout(typing);
-    typing = null;
+    typing.cancel();
     cancelList();
     if (fromTheTop) {
       cancelDetails();
@@ -404,7 +403,7 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
 
   // The old pager must never supersede a new search, including during the debounce.
   function loadMoreIfNear() {
-    if (listRequest || typing != null || pageFailed || !view.more || $('pager').hidden) return;
+    if (listRequest || typing.pending || pageFailed || !view.more || $('pager').hidden) return;
     if ($('pager').getBoundingClientRect().top > window.innerHeight + 800) return;
     $('pager-text').textContent = 'Loading more';
     load(false);
@@ -1222,19 +1221,12 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
   function update() { writeHash(); load(true); }
   function clearFilters() { $('q').value = state.q = ''; state.subject = ''; update(); }
 
-  // Searching happens on the server, so wait for a pause in typing before asking.
-  var typing;
-  $('q').addEventListener('input', function (e) {
-    state.q = e.target.value;
+  var typing = wireSearch($('q'), function (value) {
+    state.q = value;
     cancelList();
     cancelDetails();
     $('pager').hidden = true;
-    clearTimeout(typing);
-    typing = setTimeout(update, state.q ? 250 : 0);
-  });
-  $('q').addEventListener('keydown', function (event) {
-    if (event.key === 'Enter' && !event.isComposing && typing != null) update();
-  });
+  }, update);
   $('clear').addEventListener('click', clearFilters);
   $('clear-empty').addEventListener('click', clearFilters);
   window.addEventListener('scroll', loadMoreIfNear, { passive: true });

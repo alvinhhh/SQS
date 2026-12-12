@@ -167,6 +167,22 @@ test('a matching response is consumed once, and navigation, edits and cancellati
   assert.equal(await early.navigation, null);
 });
 
+test('early typing supersedes the original result without needing a separate navigation request', async t => {
+  t.after(() => { delete globalThis.sqsFirstRead; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ navigation: { myPage: 'replacement' } }));
+  for (const [page, path] of [['home', '/api/search'], ['index', '/api/directory']]) {
+    const { early } = begin(page);
+    globalThis.sqsFirstRead = early;
+    const latest = await requestJSON(path, { query: { q: 'search input' } });
+    const [url, init] = fetch.mock.calls.at(-1).arguments;
+    assert.equal(url, path);
+    assert.equal(init.headers['X-Catalog-Start'], '1');
+    assert.equal(early.controller.signal.aborted, true);
+    assert.deepEqual(await early.navigation, latest.navigation);
+    assert.equal(globalThis.sqsFirstRead, undefined);
+  }
+});
+
 test('the first read carries matching navigation, feed metadata and search results without a second feed', async t => {
   const sample = await workload();
   t.after(sample.close);

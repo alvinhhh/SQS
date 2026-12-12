@@ -85,8 +85,19 @@ const REASON_LABELS = {
 // the post as the server knows it (a page is named by its page key). Not for the reader's own posts.
 export function reportControl(kind, id) {
   const wrap = element('span', 'report');
+  let show;
+  const open = button('Report', () => {
+    show ??= reportForm(wrap, open, kind, id);
+    show();
+  }, 'report-open');
+  wrap.append(open);
+  return wrap;
+}
+
+// A long board needs one button per post, but only the forms people open.
+// Keep an opened form so closing it does not discard a note.
+function reportForm(wrap, open, kind, id) {
   const form = element('form', 'report-form');
-  const open = button('Report', () => { open.hidden = true; form.hidden = false; reason.focus(); }, 'report-open');
   const reason = element('select');
   reason.required = true;
   reason.setAttribute('aria-label', 'Why are you reporting this?');
@@ -99,15 +110,14 @@ export function reportControl(kind, id) {
   const issue = issueLine();
   const close = () => { form.hidden = true; open.hidden = false; showMessage(issue); open.focus(); };
   form.append(reason, note, submitButton('Send report'), button('Cancel', close), issue);
-  form.hidden = true;
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const done = await sending(form, issue, () => requestJSON('/api/me/reports', { method: 'POST', validate: result => result.ok === true, body: { kind, id, reason: reason.value, note: note.value } }),
       () => wrap.isConnected);
     if (done) wrap.replaceChildren(element('span', 'report-done', 'Reported. A moderator will look at it. Who sent it is not shown to them.'));
   });
-  wrap.append(open, form);
-  return wrap;
+  wrap.append(form);
+  return () => { open.hidden = true; form.hidden = false; reason.focus(); };
 }
 
 // Shown to an author on their own post when a moderator has hidden it from everyone else.
@@ -173,12 +183,16 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   signal?.throwIfAborted();
   const early = globalThis.sqsFirstRead;
-  const reuse = method === 'GET' && body === undefined && early?.path === path
-    && early.params === (headers['X-Catalog-Query'] || '');
+  // Typing while the module loads can supersede the first result. The
+  // replacement list can still supply navigation and feed metadata.
+  const initial = method === 'GET' && body === undefined && early &&
+    (early.path === path || (early.path === '/api/home' && path === '/api/search'));
+  const reuse = initial && early.path === path && early.params === (headers['X-Catalog-Query'] || '');
   if (early && path !== '/api/me/nav') {
     delete globalThis.sqsFirstRead;
     if (!reuse) {
-      early.finish(null);
+      if (initial) headers['X-Catalog-Start'] = '1';
+      else early.finish(null);
       early.controller.abort();
       clearTimeout(early.timer);
     }
@@ -221,7 +235,7 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
     if (!result || typeof result !== 'object' || Array.isArray(result) || (validate && !validate(result))) {
       throw new RequestError('The server sent an unreadable response. Try again.', status);
     }
-    if (reuse) early.finish(result.navigation);
+    if (initial) early.finish(result.navigation ?? null);
     return result;
   } catch (error) {
     signal?.throwIfAborted();
@@ -229,7 +243,7 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
     if (error instanceof RequestError) throw error;
     throw new Error('Check your connection and try again.');
   } finally {
-    if (reuse) early.finish(null);
+    if (initial) early.finish(null);
     clearTimeout(timer);
     signal?.removeEventListener('abort', cancel);
   }
@@ -370,6 +384,41 @@ export function handoffSearch(words) {
   if (!clean) return '/feed';
   try { sessionStorage.setItem(SEARCH_HANDOFF_KEY, clean); } catch { /* Feed still opens focused. */ }
   return '/feed';
+}
+
+// Cancel obsolete work on the first edit. Briefly group ordinary keystrokes,
+// but dispatch a submitted, pasted or cleared search without that delay.
+export function wireSearch(input, edit, submit, delay = 250) {
+  let timer, pending = false, composing = false;
+  function cancel() {
+    clearTimeout(timer);
+    pending = false;
+  }
+  function flush() {
+    if (!pending || composing) return;
+    cancel();
+    submit();
+  }
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+    clearTimeout(timer);
+  });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    if (pending) timer = setTimeout(flush, 0);
+  });
+  input.addEventListener('input', event => {
+    if (edit(input.value) === false) return;
+    clearTimeout(timer);
+    pending = true;
+    if (composing || event.isComposing) return;
+    const complete = !input.value.trim() || ['insertFromPaste', 'insertFromDrop', 'insertReplacementText'].includes(event.inputType);
+    timer = setTimeout(flush, complete ? 0 : delay);
+  });
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) flush();
+  });
+  return { cancel, get pending() { return pending; } };
 }
 
 const typingInto = (target) => target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')));
@@ -618,6 +667,18 @@ const commentTime = () => dateFormatter ??= new Intl.DateTimeFormat(undefined, {
 export function commentThread(kind, parent, expanded = false, initial = null) {
   const root = element('details', 'discussion');
   const summary = element('summary', '', commentLabel(parent.commentCount));
+  root.append(summary);
+  let show = expanded || initial ? discussionPanel(root, summary, kind, parent, initial) : null;
+  root.addEventListener('toggle', () => {
+    if (!root.open) return;
+    show ??= discussionPanel(root, summary, kind, parent, null);
+    show();
+  });
+  root.open = expanded;
+  return root;
+}
+
+function discussionPanel(root, summary, kind, parent, initial) {
   const panel = element('div');
   const list = element('ol', 'comment-list');
   const issue = issueLine();
@@ -634,7 +695,7 @@ export function commentThread(kind, parent, expanded = false, initial = null) {
   const cancel = button('Cancel', () => closeEditor(true));
   form.append(input, post, cancel);
   panel.append(earlier, list, issue, retry, add, form);
-  root.append(summary, panel);
+  root.append(panel);
   earlier.hidden = add.hidden = retry.hidden = form.hidden = true;
   let canPost = false;
   let busy = false;
@@ -738,8 +799,6 @@ export function commentThread(kind, parent, expanded = false, initial = null) {
       closeEditor(true);
     }
   });
-  root.addEventListener('toggle', () => { if (root.open && !loaded) load(false); });
   if (initial && validThread(initial)) accept(initial, false);
-  root.open = expanded;
-  return root;
+  return () => { if (!loaded) load(false); };
 }
