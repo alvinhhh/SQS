@@ -11,6 +11,10 @@ import { matchSchema } from './match-schema.js';
 export class InvalidDirectory extends Error {}
 
 export function parseDirectory(text) {
+  return parseRoster(text).doc;
+}
+
+export function parseRoster(text) {
   let doc;
   try { doc = JSON.parse(text); } catch { throw new InvalidDirectory(); }
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -19,6 +23,7 @@ export function parseDirectory(text) {
       || (doc.optOut !== undefined && (!Array.isArray(doc.optOut) || !doc.optOut.every(validMemberId)))
       || (doc.demo !== undefined && typeof doc.demo !== 'boolean')) throw new InvalidDirectory();
   if (typeof doc.source?.channelUrl !== 'string') delete doc.source;
+  const size = doc.students.length;
   doc.students = doc.students.filter(student => {
     if (!record(student) || !validMemberId(student.id)) return false;
     if (Number.isInteger(student.grade)) student.grade = String(student.grade);
@@ -40,7 +45,7 @@ export function parseDirectory(text) {
   for (const [field, valid] of [['messageMatches', strings], ['messageMatchReasons', record]]) {
     if (doc[field]) doc[field] = Object.fromEntries(Object.entries(doc[field]).filter(([, value]) => valid(value)));
   }
-  return doc;
+  return { doc, complete: doc.students.length === size };
 }
 
 export const additionsSchema = "CREATE TABLE IF NOT EXISTS additions (member_id TEXT PRIMARY KEY, links TEXT NOT NULL, contact TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, hide TEXT NOT NULL DEFAULT '[]')";
@@ -317,7 +322,8 @@ export function includeMessages(base, messages) {
     // A selected message has no hand-reviewed redaction labels. Keep its derived
     // fields behind the same privacy boundary as its full text.
     const privateSelection = batch.some(row => row.removed != null && row.removed !== '[]');
-    const fields = privateSelection ? {} : introductionFields(text);
+    const review = privateSelection ? null : savedSubjectReview(batch);
+    const fields = privateSelection ? {} : introductionFields(text, review);
     const student = existing || { id, discord: first.username, name: fields.name || first.name,
       age: fields.age ?? null, grade: fields.grade || null, location: fields.location || null,
       posted: first.posted, intro: '', matches: base.messageMatches?.[id] || [], matchReasons: base.messageMatchReasons?.[id] };
@@ -332,7 +338,7 @@ export function includeMessages(base, messages) {
     students.set(id, {
       ...student, links, contact,
       // A review covers the full set of selected messages. A new message reopens the review.
-      subjects: (!privateSelection && savedSubjectReview(batch)) ||
+      subjects: review ??
         [...new Set([...(student.subjects || []), ...(fields.subjects || [])])].slice(0, MAX_SUBJECTS),
       messageIds: [...(student.messageIds || []), ...batch.map(row => row.message_id)],
       privateSelection, selectedIntro: text,

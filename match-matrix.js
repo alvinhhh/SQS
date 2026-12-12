@@ -18,20 +18,87 @@ export async function digest(text) {
 }
 
 function encode(bytes) {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
 }
 
+// With answers in thousandths, the weighted score (including the 0.7
+// divisor in the bonus) is a multiple of 1/8,750,000 before floating
+// point rounding. Keep the integer, the exact rounding difference in
+// the low word, and the reason in 24 + 4 + 4 bits. Never round a tie.
+// Fall back to the original Float64 row if any value cannot round-trip.
+const scale = 8_750_000;
+const absent = 0xffffffff;
+function storeRow(row) {
+  const { data, view } = row;
+  const packed = new Uint8Array(data.length / STRIDE * 8);
+  const output = new DataView(packed.buffer);
+  const scratch = new DataView(new ArrayBuffer(8));
+  for (let i = 0, j = 0; i < data.length; i += STRIDE, j += 8) {
+    const codes = data[i + 16];
+    if (codes === MISSING) {
+      output.setUint32(j, absent);
+      output.setUint32(j + 4, absent);
+      continue;
+    }
+    for (let side = 0; side < 2; side++) {
+      const at = i + 8 * side;
+      const units = Math.round(view.getFloat64(at) * scale);
+      scratch.setFloat64(0, units / scale);
+      const difference = view.getUint32(at + 4) - scratch.getUint32(4);
+      if (view.getUint32(at) !== scratch.getUint32(0) || difference < -8 || difference > 7) return encode(data);
+      const code = (codes >> (side * 4)) & 15;
+      output.setUint32(j + 4 * side, (units << 8) | ((difference & 15) << 4) | code);
+    }
+  }
+  return '~' + encode(packed);
+}
+
+function expandRow(bytes, slot) {
+  if (bytes.length !== slot * 8) throw new Error('Incomplete match cache row.');
+  const packed = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const data = new Uint8Array(slot * STRIDE);
+  const view = new DataView(data.buffer);
+  for (let i = 0, j = 0; i < data.length; i += STRIDE, j += 8) {
+    if (packed.getUint32(j) === absent && packed.getUint32(j + 4) === absent) {
+      data[i + 16] = MISSING;
+      continue;
+    }
+    for (let side = 0; side < 2; side++) {
+      const value = packed.getUint32(j + 4 * side);
+      const at = i + 8 * side;
+      view.setFloat64(at, (value >>> 8) / scale);
+      const difference = (value << 24) >> 28; // sign-extend the 4-bit correction
+      const low = view.getUint32(at + 4) + difference;
+      if (low < 0 || low > 0xffffffff || (value & 15) > MATCH_REASONS.length) throw new Error('Invalid packed match.');
+      view.setUint32(at + 4, low);
+      data[i + 16] |= (value & 15) << (side * 4);
+    }
+  }
+  return data;
+}
+
 function decode(row, slot) {
   if (row.slot !== slot || !/^[0-9a-f]{64}$/.test(row.marker)) throw new Error('Invalid match cache index.');
-  const data = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
+  const compact = row.data.startsWith('~');
+  const text = compact ? row.data.slice(1) : row.data;
+  let data;
+  if (Uint8Array.fromBase64) data = Uint8Array.fromBase64(text);
+  else {
+    const binary = atob(text);
+    data = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i);
+  }
+  if (compact) data = expandRow(data, slot);
   if (data.length !== slot * STRIDE) throw new Error('Incomplete match cache row.');
-  const view = new DataView(data.buffer);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   for (let i = 0; i < data.length; i += STRIDE) {
     if (data[i + 16] === MISSING) continue;
+    const a = view.getFloat64(i), b = view.getFloat64(i + 8);
     if ((data[i + 16] & 15) > MATCH_REASONS.length || (data[i + 16] >> 4) > MATCH_REASONS.length ||
-      ![view.getFloat64(i), view.getFloat64(i + 8)].every(n => n >= 0 && n <= 1.1)) throw new Error('Invalid cached match.');
+      !(a >= 0 && a <= 1.1 && b >= 0 && b <= 1.1)) throw new Error('Invalid cached match.');
   }
   return data;
 }
@@ -40,26 +107,37 @@ function decode(row, slot) {
 // land anywhere in the ID order, so the old slot numbers are not stable IDs.
 export async function matchMatrix(people, saved = []) {
   const ordered = [...people].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const position = new Map(ordered.map((person, index) => [person.id, index]));
-  if (position.size !== people.length || ordered.some(p => !validMemberId(p.id))) throw new Error('Invalid matching roster.');
+  const ids = new Set(ordered.map(person => person.id));
+  if (ids.size !== people.length || ordered.some(p => !validMemberId(p.id))) throw new Error('Invalid matching roster.');
   const markers = await Promise.all(ordered.map(person =>
     digest(JSON.stringify([SCORE_VERSION, RUBRIC, JEV_MODEL, person.id, matchProfile(person)]))));
   const prior = new Map(saved.map((row, i) => [row.marker, { slot: i, data: decode(row, i) }]));
+  if (prior.size !== saved.length) throw new Error('Duplicate match cache row.');
   const dirty = new Set();
+  let aligned = true;
   const rows = markers.map((marker, i) => {
     const previous = prior.get(marker);
+    // The common case is one new member at the end. Reuse every unchanged
+    // prefix row directly instead of allocating and copying each pair.
+    if (previous?.slot !== i) aligned = false;
+    if (aligned) {
+      const data = previous.data;
+      return { data, view: new DataView(data.buffer, data.byteOffset, data.byteLength) };
+    }
+    dirty.add(i);
     const data = new Uint8Array(i * STRIDE);
-    if (saved[i]?.marker !== marker) dirty.add(i);
+    if (!previous) {
+      for (let offset = 16; offset < data.length; offset += STRIDE) data[offset] = MISSING;
+      return { data, view: new DataView(data.buffer) };
+    }
     for (let j = 0; j < i; j++) {
       const peer = prior.get(markers[j]);
-      if (!previous || !peer || previous.slot <= peer.slot) {
+      if (!peer || previous.slot <= peer.slot) {
         data[j * STRIDE + 16] = MISSING;
-        dirty.add(i);
         continue;
       }
       const offset = peer.slot * STRIDE;
       data.set(previous.data.subarray(offset, offset + STRIDE), j * STRIDE);
-      if (peer.slot !== j) dirty.add(i);
     }
     return { data, view: new DataView(data.buffer) };
   });
@@ -83,21 +161,22 @@ export async function matchMatrix(people, saved = []) {
   }
 
   function rankings(roles) {
-    const staff = new Set(ordered.filter(p => isStaffEntry(p, roles)).map(p => p.id));
-    return rankScored(ordered, (viewer, peer) => {
-      const i = position.get(viewer.id), j = position.get(peer.id);
-      const { data, view } = rows[Math.max(i, j)];
+    const staff = ordered.map(person => isStaffEntry(person, roles));
+    return rankScored(ordered, (i, j) => {
+      const row = rows[Math.max(i, j)];
       const offset = Math.min(i, j) * STRIDE;
-      const code = data[offset + 16];
-      if (code === MISSING) throw new Error('Cannot publish incomplete matches.');
-      const penalty = staff.has(viewer.id) && staff.has(peer.id) ? 0.5 : 1;
-      return { score: view.getFloat64(offset + (i < j ? 0 : 8)) * penalty, reason: reason(i < j ? code & 15 : code >> 4) };
+      if (row.data[offset + 16] === MISSING) throw new Error('Cannot publish incomplete matches.');
+      const score = row.view.getFloat64(offset + (i < j ? 0 : 8));
+      return staff[i] && staff[j] ? score * 0.5 : score;
+    }, (i, j) => {
+      const code = rows[Math.max(i, j)].data[Math.min(i, j) * STRIDE + 16];
+      return reason(i < j ? code & 15 : code >> 4);
     });
   }
   function changes() {
-    return [...dirty].map(slot => ({ slot, marker: markers[slot], data: encode(rows[slot].data) }));
+    return [...dirty].map(slot => ({ slot, marker: markers[slot], data: storeRow(rows[slot]) }));
   }
-  return { gaps, rankings, changes };
+  return { gaps, rankings, changes, committed: () => dirty.clear() };
 }
 
 // Only the signed-in viewer's row is selected on a directory read.

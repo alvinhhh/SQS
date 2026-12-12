@@ -8,7 +8,7 @@
 //
 // Needs TYPESAFE_API_KEY, in the environment or in a .env file next to package.json.
 //
-// Jev receives the subject tags and bulk-imported intro text for each pair, labelled only
+// Jev receives the subject tags and eligible introduction text for each pair, labelled only
 // "first" and "second". Names, handles, ages, locations, links and contact details are not sent
 // as fields (an intro can of course mention them).
 //
@@ -89,15 +89,17 @@ const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.
 
 const cache = readScores(CACHE_FILE);
 // Every unordered pair once, always with the smaller id as "first" so the saved answer is stable.
-const pairs = [];
+const todo = [];
+const current = new Set();
 for (let i = 0; i < people.length; i++) {
   for (let j = i + 1; j < people.length; j++) {
     const [a, b] = people[i].id < people[j].id ? [people[i], people[j]] : [people[j], people[i]];
-    pairs.push({ a, b, key: pairKey(a, b), print: fingerprint(a, b) });
+    const key = pairKey(a, b), print = fingerprint(a, b);
+    current.add(key);
+    if (!validAnswer(cache[key], print)) todo.push({ a, b, key, print });
   }
 }
-const todo = pairs.filter(pair => !validAnswer(cache[pair.key], pair.print));
-console.log(`${people.length} people, ${pairs.length} pairs: ${todo.length} to score, ${pairs.length - todo.length} already scored.`);
+console.log(`${people.length} people, ${current.size} pairs: ${todo.length} to score, ${current.size - todo.length} already scored.`);
 if (dryRun) process.exit(0);
 
 if (todo.length && !process.env.TYPESAFE_API_KEY) {
@@ -175,9 +177,13 @@ if (failure) {
 // ---------- ranking ----------
 
 // Drop saved answers for pairs that no longer exist, then give each person their ranking.
-const current = new Set(pairs.map((pair) => pair.key));
-for (const key of Object.keys(cache)) if (!current.has(key)) delete cache[key];
-saveCache();
+let pruned = false;
+for (const key of Object.keys(cache)) {
+  if (current.has(key)) continue;
+  delete cache[key];
+  pruned = true;
+}
+if (pruned || done % 200 || !existsSync(CACHE_FILE) || (statSync(CACHE_FILE).mode & 0o077)) saveCache();
 
 // How much "me" is likely to want to meet "other". The saved answer calls the smaller id "first".
 const rankings = rankMatches(people, (me, other) =>

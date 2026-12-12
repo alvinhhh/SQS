@@ -7,7 +7,7 @@ const format = 'sqs-br-1';
 export const sha256 = text => createHash('sha256').update(text).digest('hex');
 
 export function compact(text) {
-  if (text.length < 32_768) return text;
+  if (text.length < 32_768 || Buffer.byteLength(text) > 128 * 1024 * 1024) return text;
   const data = brotliCompressSync(text, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } });
   const packed = JSON.stringify({ format, sha256: sha256(text), data: data.toString('base64') });
   return packed.length < text.length ? packed : text;

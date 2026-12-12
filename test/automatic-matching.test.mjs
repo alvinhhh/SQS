@@ -62,6 +62,28 @@ test('compact directional results reproduce all manual scores, labels, ties and 
   await assert.rejects(matchMatrix(people, saved), /Incomplete/);
 });
 
+test('packed scores preserve fractional ties across reloads, with lossless fallback for extra precision', async () => {
+  const people = members(42);
+  let seed = 345;
+  const next = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed % 1001) / 1000;
+  };
+  const scores = await matchMatrix(people);
+  for (const pair of scores.gaps()) pair.fill(Object.fromEntries(dimensions.map(k => [k, next()])));
+  const packed = scores.changes();
+  assert.ok(packed.every(row => row.data.startsWith('~')));
+  assert.ok(packed.reduce((sum, row) => sum + row.data.length, 0) < 9500);
+  const restored = await matchMatrix(people, packed);
+  assert.deepEqual(restored.rankings(), scores.rankings());
+  const unusual = await matchMatrix(people.slice(0, 2));
+  for (const gap of unusual.gaps()) gap.fill({ ...answers, topic: 0.123456789 });
+  assert.ok(!unusual.changes()[1].data.startsWith('~'));
+  assert.deepEqual((await matchMatrix(people.slice(0, 2), unusual.changes())).rankings(), unusual.rankings());
+  packed[1].data = '~' + Buffer.alloc(8, 0xfe).toString('base64');
+  await assert.rejects(matchMatrix(people, packed), /Invalid/);
+});
+
 test('one durable request refreshes the entire roster and only changed inputs call Jev', async t => {
   const { env, doc, queue, count, saved, pending, sqlite } = await fixture(t);
   let calls = 0;
@@ -81,9 +103,13 @@ test('one durable request refreshes the entire roster and only changed inputs ca
   assert.equal(count('member_matches'), 4);
   assert.equal(unpackRanking(saved('1').items).matches.length, 3);
   assert.equal(saved('1').directory, await digest(JSON.stringify(doc)));
+  sqlite.exec(`CREATE TEMP TABLE edits(id TEXT);
+    CREATE TEMP TRIGGER changed AFTER UPDATE ON member_matches BEGIN INSERT INTO edits VALUES(new.member_id); END;
+    CREATE TEMP TRIGGER added AFTER INSERT ON member_matches BEGIN INSERT INTO edits VALUES(new.member_id); END;`);
   queue();
   await refreshMatches(env);
   assert.equal(calls, 6);
+  assert.equal(count('edits'), 0);
   sqlite.exec(`INSERT INTO member_subjects VALUES ('3','["Music"]',1)`);
   queue();
   await refreshMatches(env);
@@ -267,4 +293,57 @@ test('invalid model responses cannot be turned into scores or labels', () => {
   assert.throws(() => jevAnswers({ answers: { topic: { score: 1, probabilities: [1, 3] } } }), /probabilities/);
   assert.throws(() => subjectAnswers({}, ['AI']), /subject/);
   assert.deepEqual(subjectAnswers({ answers: { s0: { noul: 0.01 } } }, ['AI']), []);
+});
+
+test('a warm alarm reuses the matrix once, while a restart or roster edit uses durable work', async t => {
+  const { env, queue, count, sqlite } = await fixture(t, 15);
+  const prepare = env.DB.prepare;
+  let matrixReads = 0, calls = 0;
+  env.DB.prepare = sql => {
+    if (sql.includes('FROM match_scores ORDER BY slot')) matrixReads++;
+    return prepare(sql);
+  };
+  t.mock.method(globalThis, 'fetch', async () => { calls++; return reply(); });
+  queue();
+  let state = {};
+  for (let i = 0; i < 2; i++) assert.deepEqual(await refreshMatches(env, state), { wait: 1 });
+  assert.equal(matrixReads, 1);
+  assert.equal(calls, 48);
+  state = {}; // The object was evicted between alarms.
+  await refreshMatches(env, state);
+  assert.equal(matrixReads, 2);
+  assert.equal(calls, 72);
+  sqlite.exec(`INSERT INTO member_subjects VALUES('1', '["Art"]', 1)`);
+  assert.deepEqual(await refreshMatches(env, state), { wait: 1 });
+  assert.equal(matrixReads, 3);
+  assert.equal(count('member_matches'), 0);
+  assert.deepEqual(await refreshMatches(env, state), { done: true });
+  assert.equal(matrixReads, 3);
+  assert.equal(count('member_matches'), 15);
+  assert.deepEqual(state, {});
+  const prior = calls;
+  queue();
+  assert.deepEqual(await refreshMatches(env, state), { done: true });
+  assert.equal(calls, prior);
+});
+
+test('a warm alarm cannot publish from a removed or partially readable roster', async t => {
+  const { env, doc, queue, sqlite, pending, count } = await fixture(t, 8);
+  const state = {};
+  let removed = false;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (removed) assert.doesNotMatch(init.body, /Projects in robotics 0/);
+    return reply();
+  });
+  queue();
+  assert.deepEqual(await refreshMatches(env, state), { wait: 1 });
+  sqlite.exec("INSERT INTO catalog_omissions VALUES ('1')");
+  removed = true;
+  assert.deepEqual(await refreshMatches(env, state), { done: true });
+  assert.equal(count('member_matches'), 7);
+  queue();
+  doc.students.push({ id: 'bad', intro: {} });
+  await assert.rejects(refreshMatches(env, state), /Incomplete/);
+  assert.ok(pending());
+  assert.equal(count('member_matches'), 7);
 });

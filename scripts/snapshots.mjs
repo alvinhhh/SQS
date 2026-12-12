@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { compact, expand, sha256 } from './compact.mjs';
+import { decodeScores, encodeScores } from './score-storage.mjs';
 import { unpackRanking } from '../match-matrix.js';
 import { maintenanceQuery } from './maintenance-lock.mjs';
 import { atomicWrite, withPrivateFile } from './atomic-write.mjs';
@@ -32,7 +33,7 @@ export function parseSnapshot(text) {
 
 export function readScores(file) {
   try {
-    const scores = JSON.parse(expand(readFileSync(file, 'utf8')));
+    const scores = decodeScores(readFileSync(file, 'utf8'));
     if (!record(scores) || Object.keys(scores).some(key => {
       const pair = key.split('|');
       return pair.length !== 2 || !ids(pair) || pair[0] === pair[1];
@@ -45,7 +46,7 @@ export function readScores(file) {
 }
 
 export function writeScores(file, scores) {
-  atomicWrite(file, compact(JSON.stringify(scores)));
+  atomicWrite(file, encodeScores(scores));
 }
 
 // A manual pull, coverage check or backup sees exactly the published rankings.

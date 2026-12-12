@@ -327,25 +327,60 @@ export const hideableOn = (student) => HIDEABLE.filter((kind) => student.selecte
   || (student.cuts && Array.isArray(student.cuts[kind]) && student.cuts[kind].length > 0)
   || textKinds(student).includes(kind));
 
-// The people who may be shown, newest first, and which of them (if any) is the viewer.
-function prepare(doc, viewer) {
-  doc = doc || {};
-  viewer = viewer || {};
+// Only opt in documents owned by the Worker. The CLI and the public view
+// helpers also operate on editable documents, which must stay uncached.
+const snapshots = new WeakMap();
+export function indexSnapshot(doc) {
+  if (!snapshots.has(doc)) snapshots.set(doc, null);
+  return doc;
+}
+
+function rosterIndex(doc) {
+  const cached = snapshots.get(doc);
+  if (cached) return cached;
   const optOut = new Set(doc.optOut || []);
   const kept = (doc.students || [])
-    .filter((student) => student && !optOut.has(student.id) && !optOut.has(student.discord))
+    .filter(student => student && !optOut.has(student.id) && !optOut.has(student.discord))
     .sort((a, b) => String(b.posted || '').localeCompare(String(a.posted || '')));
-
-  // The Discord id decides whose entry is whose, and it does not change when someone renames
-  // themselves. Entries filed without a stable id stay read-only until they are linked to one.
-  let mine = viewer.id ? kept.findIndex((student) => student.id === viewer.id) : -1;
-  // Demo data has nobody real in it, so the first demo entry stands in for the viewer.
-  const standIn = mine === -1 && Boolean(doc.demo) && kept.length > 0;
-  if (standIn) mine = 0;
-
-  const channel = String((doc.source && doc.source.channelUrl) || '');
+  const position = new Map();
+  kept.forEach((student, i) => { if (!position.has(student.id)) position.set(student.id, i); });
+  const channel = String(doc.source?.channelUrl || '');
   const channelUrl = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/?$/.test(channel) ? channel.replace(/\/$/, '') : null;
-  return { doc, kept, mine, standIn, channelUrl };
+  const index = { kept, position, channelUrl };
+  if (cached === null) snapshots.set(doc, index);
+  return index;
+}
+
+function prepare(doc, viewer) {
+  const index = rosterIndex(doc || {});
+  const { kept, position, channelUrl } = index;
+  let mine = viewer?.id ? position.get(viewer.id) ?? -1 : -1;
+  const standIn = mine === -1 && Boolean(doc?.demo) && kept.length > 0;
+  if (standIn) mine = 0;
+  return { index, kept, mine, standIn, channelUrl };
+}
+
+function subjectTotals(kept) {
+  const counts = new Map();
+  for (const student of kept) {
+    for (const name of student.subjects || []) counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b));
+}
+
+// Cache only the text that can be searched, and bind it to the exact set
+// of removals. Added contact details are deliberately never indexed.
+function searchable(index, at, choices) {
+  const student = index.kept[at];
+  const hides = hiddenFor(choices, student);
+  const mask = hides.size ? HIDEABLE.reduce((n, kind, i) => n | (Number(hides.has(kind)) << i), 0) : 0;
+  const records = index.search || (index.search = []);
+  if (records[at]?.mask !== mask) {
+    const text = fold([student.name, student.discord, locationOf(student, hides), (student.subjects || []).join(' '),
+      introOf(student, hides), linksOf(student).map(link => link.label).join(' '), badgeOf(student)].join(' '));
+    records[at] = { mask, text };
+  }
+  return records[at].text;
 }
 
 // The Discord id of the viewer's own entry, or null if they have none. This is what a member's own
@@ -473,55 +508,56 @@ const linksOf = (student) => {
 // roles: who has a role (roles.js). Everyone — including Academy staff and moderators — appears in
 // the main register with their role flair and is ranked like everyone else.
 export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES, ranking = null) {
-  const { kept, mine, channelUrl } = prepare(doc, viewer);
-
-  // The viewer's own ranking, best first, as positions. It is only ever used for (and so only
-  // ever shapes what is sent to) the person it belongs to.
-  const position = new Map(kept.map((student, index) => [student.id, index]));
+  const { kept, mine, channelUrl, index } = prepare(doc, viewer);
+  const { position } = index;
   const mineRanked = mine !== -1 && (ranking || kept[mine]);
-  const ranked = (mineRanked?.matches || [])
-    .filter((id) => position.has(id) && position.get(id) !== mine)
-    .map((id) => position.get(id));
-  const place = new Map(ranked.map((index, at) => [index, at]));
+  const ranked = [...new Set((mineRanked?.matches || [])
+    .filter(id => position.has(id) && position.get(id) !== mine)
+    .map(id => position.get(id)))];
   const canRank = ranked.length > 0;
-
   const asked = String(query.sort || '');
   const sort = asked === 'az' || asked === 'new' ? asked : canRank ? 'you' : 'new';
   const terms = fold(query.q).split(/\s+/).filter(Boolean).slice(0, 8);
   const subject = String(query.subject || '');
-
-  const counts = {};
-  for (const student of kept) for (const name of student.subjects || []) counts[name] = (counts[name] || 0) + 1;
-
-  let found = [];
-  kept.forEach((student, index) => {
-    if (subject && !(student.subjects || []).includes(subject)) return;
-    if (terms.length) {
-      // Contact details are deliberately left out: searching must not reveal who has which address.
-      // An age or location someone hides is not searched either.
-      const hides = hiddenFor(choices, student);
-      const everything = fold([student.name, student.discord, locationOf(student, hides), (student.subjects || []).join(' '),
-        introOf(student, hides), linksOf(student).map((link) => link.label).join(' '), badgeOf(student)].join(' '));
-      if (!terms.every((term) => everything.includes(term))) return;
-    }
-    found.push(index);
-  });
-
-  const rank = (index) => (place.has(index) ? place.get(index) : ranked.length + index);
-  if (sort === 'az') found.sort((a, b) => String(kept[a].name).localeCompare(String(kept[b].name)));
-  if (sort === 'you') found.sort((a, b) => rank(a) - rank(b));
-  // The viewer's own entry always leads, whatever the order.
-  if (found.includes(mine)) found = [mine, ...found.filter((index) => index !== mine)];
-
   const page = Math.max(0, Math.floor(Number(query.page) || 0));
-  const slice = found.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const start = page * PAGE_SIZE;
+  const stop = start + PAGE_SIZE;
+  const filtered = Boolean(subject || terms.length);
+  const place = new Set(sort === 'you' ? ranked : []);
+  const slice = [];
+  let matched = 0;
+
+  // For an unfiltered first page the top recommendations are usually
+  // sufficient. Count the whole directory without traversing the tail.
+  function consider(at) {
+    if (subject && !kept[at].subjects?.includes(subject)) return;
+    if (terms.length) {
+      const text = searchable(index, at, choices);
+      if (!terms.every(term => text.includes(term))) return;
+    }
+    if (matched >= start && matched < stop) slice.push(at);
+    matched++;
+  }
+  if (mine !== -1) consider(mine);
+  for (const at of place) consider(at);
+  if (filtered || matched < stop) {
+    if (sort === 'az') index.alphabetical ||= kept.map((_, i) => i)
+      .sort((a, b) => String(kept[a].name).localeCompare(String(kept[b].name)));
+    for (let i = 0; i < kept.length; i++) {
+      const at = sort === 'az' ? index.alphabetical[i] : i;
+      if (at !== mine && !place.has(at)) consider(at);
+      if (!filtered && matched >= stop) break;
+    }
+  }
+  if (!filtered) matched = kept.length;
+  index.subjects ||= subjectTotals(kept);
 
   const around = {
     demo: Boolean(doc && doc.demo),
     total: kept.length,
     teamTotal: 0,
-    matched: found.length,
-    subjects: Object.keys(counts).sort((a, b) => a.localeCompare(b)).map((name) => [name, counts[name]]),
+    matched,
+    subjects: index.subjects,
     canRank,
     // The first five people of the viewer's own ranking, for the picture they can save of it:
     // first names and handles, and their own handle. Only when the ranking has five.
@@ -535,7 +571,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
     listed: mine !== -1,
     sort,
     page,
-    more: (page + 1) * PAGE_SIZE < found.length,
+    more: stop < matched,
   };
   return {
     // The Discord ids of the people on this page, for the server to look up what they added to
@@ -583,8 +619,8 @@ function summary(student, index, channelUrl, terms, isViewer, added, editRevisio
   const links = mergeLinks(linksOf(student), added.links);
   const firstMessage = String((student.messageIds || [])[0] || '');
   const badge = badgeOf(student);
-  const visible = fold([student.name, student.discord, locationOf(student, hides), (student.subjects || []).join(' '),
-    shown, links.map((link) => link.label).join(' '), badge].join(' '));
+  const visible = cut && terms.length ? fold([student.name, student.discord, locationOf(student, hides), (student.subjects || []).join(' '),
+    shown, links.map((link) => link.label).join(' '), badge].join(' ')) : '';
   return {
     key: index,
     name: String(student.name || ''),
@@ -640,19 +676,36 @@ function fullDetails(student, choices, extra) {
 // Directory fields for bylines, indexed by the author's member ID. `identity` holds the flair,
 // team and picture fields (see identityOf) that the server copies onto each byline.
 export function listedMembers(doc, viewer, roles = ROLES, avatars = new Map()) {
-  return new Map(prepare(doc, viewer).kept.map((student) => [student.id, {
-    name: String(student.name || ''),
-    discord: String(student.discord || '').trim().replace(/^@/, '') || null,
-    subjects: (student.subjects || []).map(String),
-    identity: identityOf(student, roles, avatars),
-  }]));
+  const index = rosterIndex(doc || {});
+  const roleKey = roles.size ? JSON.stringify([...roles]) : '';
+  if (index.roleKey !== roleKey) {
+    index.roleKey = roleKey;
+    index.byId = new Map(index.kept.map(student => [student.id, {
+      name: String(student.name || ''),
+      discord: String(student.discord || '').trim().replace(/^@/, '') || null,
+      subjects: (student.subjects || []).map(String),
+      identity: identityOf(student, roles),
+    }]));
+  }
+  // Never attach a request's picture to a shared identity.
+  const members = new Map(index.byId);
+  attachAvatars(members, avatars);
+  return members;
+}
+
+export function attachAvatars(members, avatars) {
+  for (const [id, avatar] of avatars) {
+    const member = members.get(id);
+    if (member && avatar) members.set(id, { ...member, identity: { ...member.identity, avatar } });
+  }
 }
 
 // A listed member's age as guests may see it, or null: never once the member removed it from their
 // entry (`choices`, as from hiddenChoices; null hides every age). Whether the member chose to show
 // guests their age at all is the caller's to check first.
 export function ageFor(doc, memberId, choices) {
-  const student = prepare(doc, {}).kept.find((one) => one.id === memberId);
+  const { kept, position } = rosterIndex(doc);
+  const student = kept[position.get(memberId)];
   return student ? ageOf(student, hiddenFor(choices, student)) : null;
 }
 
@@ -669,9 +722,9 @@ export function bylineIdentity(member) {
 
 // Resolve profiles against the same opt-out and privacy boundary as the directory.
 export function memberProfile(doc, viewer, memberId, choices, extra, roles = ROLES, avatars = new Map()) {
-  const { kept, mine, channelUrl } = prepare(doc, viewer);
-  const index = kept.findIndex(student => student.id === memberId);
-  if (index === -1) return null;
+  const { kept, mine, channelUrl, index: roster } = prepare(doc, viewer);
+  const index = roster.position.get(memberId);
+  if (index == null) return null;
   const student = kept[index];
   return {
     ...summary(student, index, channelUrl, [], index === mine, addedBy(extra, linksOf(student)),

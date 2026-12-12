@@ -208,11 +208,11 @@ export function reviewedSubjects(intro, reviewed) {
   return subjectsIn(topicProse(intro.replace(/\*\*|__/g, '')), reviewed);
 }
 
-export function introductionFields(intro) {
+export function introductionFields(intro, reviewed = null) {
   const text = intro.replace(/\*\*|__/g, '');
   const prose = topicProse(text);
   const name = firstName(prose);
-  const subjects = subjectsIn(prose);
+  const subjects = reviewed ?? subjectsIn(prose);
   return {
     name, age: ageOf(prose, name), grade: gradeOf(prose), location: locationOf(prose, name),
     subjects, links: linksIn(text), contact: contactsIn(text.replace(urlPattern, ' ')),

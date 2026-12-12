@@ -1,5 +1,5 @@
-import { InvalidDirectory, parseDirectory } from './catalog-storage.js';
-import { versionOf } from './public-view.js';
+import { InvalidDirectory, parseRoster } from './catalog-storage.js';
+import { indexSnapshot, versionOf } from './public-view.js';
 import { digest } from './match-matrix.js';
 
 // A KV read still happens on every request. On a warm isolate we only need
@@ -27,7 +27,10 @@ export async function baseDirectory(request, env) {
   if (!fingerprint && text === last?.text) return last;
   const checked = await digest(text);
   if (fingerprint && fingerprint !== checked) throw new InvalidDirectory();
-  const doc = parseDirectory(text);
-  last = { version: versionOf(text), doc, fingerprint: checked, text: fingerprint ? undefined : text };
+  const { doc, complete } = parseRoster(text);
+  last = {
+    version: fingerprint ? checked.slice(0, 16) : versionOf(text), doc: indexSnapshot(doc),
+    fingerprint: checked, complete, text: fingerprint ? undefined : text,
+  };
   return last;
 }

@@ -44,32 +44,61 @@ export function matchReason(viewer, peer, answers) {
 }
 
 export function rankMatches(people, answersFor, roles, options) {
-  return rankScored(people, (viewer, peer) => {
-    const answers = answersFor(viewer, peer);
-    return { score: matchScore(viewer, peer, answers, roles), reason: matchReason(viewer, peer, answers) };
-  }, options);
+  const ordered = [...people].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const n = ordered.length;
+  const scores = new Float64Array(n * n);
+  const answers = new Array(n * n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const reply = answersFor(ordered[i], ordered[j]);
+      answers[i * n + j] = reply;
+      scores[i * n + j] = matchScore(ordered[i], ordered[j], reply, roles);
+    }
+  }
+  return rankScored(ordered, (i, j) => scores[i * n + j],
+    (i, j) => matchReason(ordered[i], ordered[j], answers[i * n + j]), options);
 }
 
-export function rankScored(people, edgeFor, { floor = 0.12, keep = 25 } = {}) {
-  const ordered = [...people].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const rows = new Map();
-  const inbound = new Map(ordered.map(person => [person.id, 0]));
-  for (const viewer of ordered) {
-    const row = [];
-    for (const peer of ordered) {
-      if (viewer === peer) continue;
-      const { score, reason } = edgeFor(viewer, peer);
-      inbound.set(peer.id, inbound.get(peer.id) + score);
-      if (score >= floor) row.push({ id: peer.id, score, reason });
-    }
-    rows.set(viewer.id, row);
+// Both readers give us members in ID order and constant-time access to a
+// directional score. Read scores in that same order to preserve rounding and
+// stable ties. Only the top few need objects, IDs and a reason.
+export function rankScored(ordered, scoreAt, reasonAt, { floor = 0.12, keep = 25 } = {}) {
+  const n = ordered.length;
+  const inbound = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) if (i !== j) inbound[j] += scoreAt(i, j);
   }
-  const count = Math.max(1, ordered.length - 1);
-  const average = [...inbound.values()].reduce((sum, n) => sum + n, 0) / Math.max(1, ordered.length);
-  // Discount broadly popular peers proportionally, preserving raw-score eligibility.
-  const adjusted = entry => entry.score / (1 + Math.max(0, inbound.get(entry.id) - average) / count);
-  for (const [id, row] of rows) {
-    rows.set(id, row.sort((a, b) => adjusted(b) - adjusted(a)).slice(0, keep));
+  const average = inbound.reduce((sum, total) => sum + total, 0) / Math.max(1, n);
+  const penalty = inbound.map(total => 1 + Math.max(0, total - average) / Math.max(1, n - 1));
+  const limit = Math.min(n, Math.max(0, Math.floor(keep)));
+  const best = new Uint32Array(limit);
+  const adjusted = new Float64Array(limit);
+  const rows = new Map();
+  for (let i = 0; i < n; i++) {
+    let length = 0;
+    for (let j = 0; j < n && limit; j++) {
+      if (i === j) continue;
+      const score = scoreAt(i, j);
+      if (score < floor) continue;
+      const value = score / penalty[j];
+      if (length === limit && value <= adjusted[length - 1]) continue;
+      if (length < limit) length++;
+      let at = length - 1;
+      while (at > 0 && value > adjusted[at - 1]) {
+        adjusted[at] = adjusted[at - 1];
+        best[at] = best[at - 1];
+        at--;
+      }
+      adjusted[at] = value;
+      best[at] = j;
+    }
+    const row = [];
+    for (let at = 0; at < length; at++) {
+      const j = best[at];
+      row.push({ id: ordered[j].id, score: scoreAt(i, j), reason: reasonAt(i, j) });
+    }
+    rows.set(ordered[i].id, row);
   }
   return rows;
 }

@@ -694,3 +694,32 @@ test('large archives round trip exactly, reject corruption and stay erasable', a
   const snapshots = JSON.parse(readFileSync(join(box.root, 'kv-state.json')));
   assert.deepEqual(JSON.parse(expand(snapshots['backup:first'])).students, []);
 });
+
+test('lossless score columns preserve every thousandth, detect damage, and allow selective erasure', async t => {
+  const { readScores, writeScores } = await import('../scripts/snapshots.mjs');
+  const { encodeScores, decodeScores } = await import('../scripts/score-storage.mjs');
+  const { dimensions } = await import('../jev.js');
+  const box = sandbox();
+  t.after(box.cleanup);
+  box.state({ directory: JSON.stringify(DIRECTORY) });
+  const file = join(box.root, 'private/mesh-scores.json');
+  const scores = Object.fromEntries(Array.from({ length: 1200 }, (_, i) => [
+    (i % 3 ? '2' : '1') + '|' + (i + 3), {
+      print: i.toString(16).padStart(16, '0'),
+      ...Object.fromEntries(dimensions.map((key, j) => [key, ((i + j) % 1001) / 1000])),
+    },
+  ]));
+  writeScores(file, scores);
+  const packed = readFileSync(file, 'utf8');
+  assert.equal(JSON.parse(packed).format, 'sqs-scores-1');
+  assert.ok(packed.length < JSON.stringify(scores).length / 5);
+  assert.equal(JSON.stringify(readScores(file)), JSON.stringify(scores));
+  assert.throws(() => decodeScores(packed.replace(/"sha256":"[^"]+"/, '"sha256":"bad"')), /checksum/);
+  const nonstandard = structuredClone(scores);
+  nonstandard['1|3'].topic = 1 / 3;
+  assert.deepEqual(decodeScores(encodeScores(nonstandard)), nonstandard);
+  const result = await box.run(FORGET, ['1']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readScores(file), Object.fromEntries(Object.entries(scores).filter(([key]) => !key.startsWith('1|'))));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+});

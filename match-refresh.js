@@ -36,7 +36,8 @@ const BATCH = 24;
 const CONCURRENCY = 4;
 
 export function matchingRoster(doc, messages, omissions, subjects, removals) {
-  if (doc.demo || [...messages, ...omissions, ...subjects, ...removals].some(row => !validMemberId(row.member_id))) {
+  if (doc.demo || new Set(doc.students.map(person => person.id)).size !== doc.students.length ||
+      [...messages, ...omissions, ...subjects, ...removals].some(row => !validMemberId(row.member_id))) {
     throw new Error('Invalid matching inputs.');
   }
   const choices = new Map(removals.map(row => [row.member_id, storedHide(row.hide)]));
@@ -119,26 +120,43 @@ function chunks(rows) {
   return result;
 }
 
-export async function refreshMatches(env) {
+// A warm Durable Object can keep the matrix between consecutive alarms.
+// Revoke the reference before awaiting anything. A restart, concurrent
+// save or privacy edit always falls back to the durable checkpoint.
+export async function refreshMatches(env, state = {}) {
   const db = env.DB;
-  const job = await db.prepare(pending).first();
+  const prior = state.active;
+  delete state.active;
+  const job = await db.prepare(`SELECT value, (${revision}) AS stamp, ${unlocked} AS ready
+    FROM catalog_meta WHERE key = 'match_pending'`).first();
   if (!job) return { done: true };
+  if (!job.ready) return { wait: 15 };
   if (!env.TYPESAFE_API_KEY) throw new Error('Matching is not configured.');
   const base = await baseDirectory(null, env);
-  const [meta, messages, omissions, chosen, hidden, scores] = await readBatch(db, [
-    db.prepare(`SELECT value FROM catalog_meta WHERE key = 'roster_revision' AND ${unlocked} AND (${pending}) = ?`).bind(job.value),
-    db.prepare(selectedMessagesQuery),
-    db.prepare('SELECT member_id FROM catalog_omissions'),
-    db.prepare('SELECT member_id, subjects FROM member_subjects'),
-    db.prepare("SELECT member_id, hide FROM additions WHERE hide IS NOT '[]'"),
-    db.prepare('SELECT slot, marker, data FROM match_scores ORDER BY slot'),
-  ]);
-  const stamp = meta.results[0]?.value;
-  if (!stamp) return { wait: 15 };
-  const people = matchingRoster(base.doc, messages.results, omissions.results, chosen.results, hidden.results);
+  if (!base.complete) throw new Error('Incomplete matching roster.');
+  const { stamp } = job;
+  if (!/^[a-f0-9]{32}$/.test(stamp)) throw new Error('Missing roster revision.');
   const guard = [stamp, job.value];
-  if (await reviewOne(db, base.doc, messages.results, people, chosen.results, guard, env.TYPESAFE_API_KEY)) return { wait: 1 };
-  const matrix = await matchMatrix(people, scores.results);
+  let matrix, size;
+  if (prior && prior.version === base.fingerprint && prior.stamp === stamp && prior.ticket === job.value) {
+    ({ matrix, size } = prior);
+  } else {
+    const [meta, messages, omissions, chosen, hidden] = await readBatch(db, [
+      db.prepare(`SELECT 1 WHERE ${current}`).bind(...guard),
+      db.prepare(selectedMessagesQuery),
+      db.prepare('SELECT member_id FROM catalog_omissions'),
+      db.prepare('SELECT member_id, subjects FROM member_subjects'),
+      db.prepare("SELECT member_id, hide FROM additions WHERE hide IS NOT '[]'"),
+    ]);
+    if (!meta.results.length) return { wait: 1 };
+    const people = matchingRoster(base.doc, messages.results, omissions.results, chosen.results, hidden.results);
+    if (await reviewOne(db, base.doc, messages.results, people, chosen.results, guard, env.TYPESAFE_API_KEY)) return { wait: 1 };
+    // Review writes change the input. Load the quadratic cache only once
+    // the subjects are final, and keep a durable checkpoint after each batch.
+    const [scores] = await readBatch(db, [db.prepare('SELECT slot, marker, data FROM match_scores ORDER BY slot')]);
+    matrix = await matchMatrix(people, scores.results);
+    size = people.length;
+  }
   const gaps = matrix.gaps();
   let error;
   for (let count = 0; count < BATCH && !error; count += CONCURRENCY) {
@@ -152,11 +170,12 @@ export async function refreshMatches(env) {
     // Don't continue sending an older view after a concurrent save or removal.
     if (!await db.prepare(`SELECT 1 AS ok WHERE ${current}`).bind(...guard).first()) return { wait: 1 };
     const results = await Promise.allSettled(group.map(pair => score(pair, env.TYPESAFE_API_KEY)));
-    error = results.find(result => result.status === 'rejected')?.reason;
+    const failed = results.find(result => result.status === 'rejected');
+    if (failed) error = failed.reason || new Error('Missing score.');
   }
 
   const writes = [
-    db.prepare(`DELETE FROM match_scores WHERE slot >= ? AND ${current}`).bind(people.length, ...guard),
+    db.prepare(`DELETE FROM match_scores WHERE slot >= ? AND ${current}`).bind(size, ...guard),
     ...chunks(matrix.changes()).map(data => db.prepare(`INSERT OR REPLACE INTO match_scores(slot, marker, data)
       SELECT value->>'slot', value->>'marker', value->>'data' FROM json_each(?) WHERE ${current}`).bind(data, ...guard)),
   ];
@@ -166,15 +185,24 @@ export async function refreshMatches(env) {
     // overwrite a manual directory push, an edit, or a durable erasure.
     if ((await baseDirectory(null, env)).fingerprint !== base.fingerprint) return { wait: 1 };
     const rows = [...matrix.rankings(rolesFor(env))].map(([id, ranking]) => [id, packRanking(ranking)]);
-    writes.push(db.prepare(`DELETE FROM member_matches WHERE ${current}`).bind(...guard));
+    // A repeated save still sorts the whole roster. Touch only rows that
+    // actually changed and prune any member who left this snapshot.
+    writes.push(db.prepare(`DELETE FROM member_matches WHERE ${current}
+      AND member_id NOT IN (SELECT value FROM json_each(?))`).bind(...guard, JSON.stringify(rows.map(([id]) => id))));
     for (const data of chunks(rows)) writes.push(db.prepare(`INSERT INTO member_matches (member_id, directory, items)
-      SELECT value->>0, ?, value->1 FROM json_each(?) WHERE ${current}`).bind(base.fingerprint, data, ...guard));
+      SELECT value->>0, ?, value->1 FROM json_each(?) WHERE ${current}
+      ON CONFLICT(member_id) DO UPDATE SET directory=excluded.directory, items=excluded.items
+      WHERE directory IS NOT excluded.directory OR items IS NOT excluded.items`).bind(base.fingerprint, data, ...guard));
     writes.push(db.prepare(`INSERT OR REPLACE INTO catalog_meta SELECT 'match_generation', ? WHERE ${current}`).bind(job.value, ...guard),
       db.prepare(`DELETE FROM catalog_meta WHERE key = 'match_pending' AND ${current}`).bind(...guard));
   }
   const written = await db.batch(writes);
   if (written.length !== writes.length || written.some(row => row.success === false)) throw new Error('Match write failed.');
   if (error) throw error;
+  if (!complete && written.at(-1).meta.changes > 0) {
+    matrix.committed();
+    state.active = { version: base.fingerprint, ticket: job.value, stamp, matrix, size };
+  }
   return complete && written.at(-1).meta.changes === 1 ? { done: true } : { wait: 1 };
 }
 
@@ -184,6 +212,7 @@ export class MatchRefresher {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
+    this.progress = {};
   }
 
   async fetch() {
@@ -195,7 +224,7 @@ export class MatchRefresher {
 
   async alarm() {
     try {
-      const result = await refreshMatches(this.env);
+      const result = await refreshMatches(this.env, this.progress);
       if (!result.done) await this.storage.setAlarm(Date.now() + result.wait * 1000);
       await this.storage.delete('failures');
     } catch (error) {
