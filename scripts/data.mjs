@@ -9,8 +9,9 @@
 //
 // Add "-- --local" to use the local store that `npm run dev` reads instead of production.
 import { MATCH_REASONS } from '../match-reasons.js';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { atomicWrite } from './atomic-write.mjs';
+import { parseSnapshot, snapshotStore } from './snapshots.mjs';
 import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
 import { coverageOf, coverageProblems } from './coverage.mjs';
@@ -22,28 +23,13 @@ const [command, ...flags] = process.argv.slice(2);
 const where = flags.includes('--local') ? '--local' : '--remote';
 const readRemovals = () => removalsIn(where);
 
-function kv(...args) {
-  return execFileSync('npx', ['wrangler', 'kv', 'key', ...args, '--binding', 'DIRECTORY', where], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
-  });
-}
-
-// The stored directory as text, or null when nothing has been stored yet.
+const store = snapshotStore(where);
 function readStored() {
-  let text;
-  try {
-    text = kv('get', 'directory', '--text');
-  } catch (error) {
-    if (/not found/i.test(String(error.stderr) + String(error.stdout))) return null;
-    throw new Error('Could not read from KV:\n' + (error.stderr || error.message));
-  }
-  try {
-    JSON.parse(text);
-    return text;
-  } catch (error) {
-    throw new Error(`The existing directory in KV is not readable as JSON. Nothing was changed: ${error.message}`);
+  try { return store.read(); } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(`The existing directory in KV is not readable as JSON. Nothing was changed: ${error.message}`);
+    }
+    throw error;
   }
 }
 
@@ -129,15 +115,15 @@ if (command === 'pull') {
     process.exit(0);
   }
   mkdirSync('private', { recursive: true });
-  const pulled = withoutOmissions(JSON.parse(stored), readOmissions(where));
+  const pulled = withoutOmissions(stored, readOmissions(where));
   // The working copy never holds what a member has removed, so nothing made from it can either.
   const rewritten = applyRemovals(pulled, readRemovals());
-  writeFileSync(FILE, JSON.stringify(pulled, null, 2) + '\n');
+  atomicWrite(FILE, JSON.stringify(pulled, null, 2) + '\n');
   console.log(`Pulled ${pulled.students.length} students into ${FILE}${rewritten ? `, deleting what ${rewritten} of them removed from their entr${rewritten === 1 ? 'y' : 'ies'}` : ''}`);
 } else if (command === 'push') {
   let directory;
   try {
-    directory = JSON.parse(readFileSync(FILE, 'utf8'));
+    directory = parseSnapshot(readFileSync(FILE, 'utf8'));
   } catch (error) {
     console.error(`Could not read ${FILE}: ${error.message}`);
     process.exit(1);
@@ -145,13 +131,13 @@ if (command === 'pull') {
   // What members removed since this copy was made is deleted from it before anything else.
   const removals = readRemovals();
   const previous = readStored();
-  const excluded = [...readOmissions(where), ...(previous ? JSON.parse(previous).optOut || [] : []), ...(directory.optOut || [])];
+  const excluded = [...readOmissions(where), ...(previous?.optOut || []), ...(directory.optOut || [])];
   const scrubbed = withoutOmissions(directory, excluded);
   const hadOmissions = scrubbed !== directory;
   directory = scrubbed;
   const rewritten = applyRemovals(directory, removals);
   if (rewritten || hadOmissions) {
-    writeFileSync(FILE, JSON.stringify(directory, null, 2) + '\n');
+    atomicWrite(FILE, JSON.stringify(directory, null, 2) + '\n');
     console.log('Applied current erasures to the working copy.');
   }
   const problems = problemsIn(directory);
@@ -159,9 +145,8 @@ if (command === 'pull') {
     (Array.isArray(doc.students) && doc.students.some((student) => Array.isArray(student?.matches) && student.matches.length > 0))
     || Object.keys(doc.messageMatches || {}).length > 0
   ));
-  const previousDoc = previous ? JSON.parse(previous) : null;
   let coverage = null;
-  if (!directory.demo && (rankedDoc(directory) || rankedDoc(previousDoc))) {
+  if (!directory.demo && (rankedDoc(directory) || rankedDoc(previous))) {
     coverage = coverageOf(directory, readSavedMessages(where), readChosenSubjects(where));
     problems.push(...coverageProblems(coverage, { strictShort: false }));
   }
@@ -182,21 +167,15 @@ if (command === 'pull') {
     }
   }
 
-  if (previous && JSON.stringify(JSON.parse(previous)) !== JSON.stringify(directory)) {
+  if (previous && JSON.stringify(previous) !== JSON.stringify(directory)) {
     const backupKey = 'backup:' + new Date().toISOString().replace(/\.\d+Z$/, 'Z');
-    const backupFile = 'private/.previous.json';
     // The backup must not keep what the new version no longer has because a member removed it.
-    const earlier = withoutOmissions(JSON.parse(previous), excluded);
+    const earlier = withoutOmissions(previous, excluded);
     applyRemovals(earlier, removals);
-    writeFileSync(backupFile, JSON.stringify(earlier));
-    try {
-      kv('put', backupKey, '--path', backupFile);
-    } finally {
-      rmSync(backupFile, { force: true });
-    }
+    store.write(backupKey, earlier);
     console.log(`Kept the previous version as "${backupKey}"`);
   }
-  kv('put', 'directory', '--path', FILE);
+  store.write('directory', directory);
   console.log(`Pushed ${directory.students.length} ${directory.students.length === 1 ? 'student' : 'students'} (${where.slice(2)})`);
   if (coverage) {
     console.log(coverage.summary);
@@ -210,7 +189,7 @@ if (command === 'pull') {
     console.log('Nothing is stored yet.');
     process.exit(0);
   }
-  const live = withoutOmissions(JSON.parse(stored), readOmissions(where));
+  const live = withoutOmissions(stored, readOmissions(where));
   const report = coverageOf(live, readSavedMessages(where), readChosenSubjects(where));
   console.log(report.summary);
   const issues = coverageProblems(report);
@@ -221,41 +200,39 @@ if (command === 'pull') {
 } else if (command === 'removals') {
   const removals = readRemovals();
   const excluded = readOmissions(where);
-  const rewrite = (key, text) => {
-    const original = JSON.parse(text);
+  const rewrite = (key, original) => {
     const doc = withoutOmissions(original, excluded);
     const rewritten = applyRemovals(doc, removals);
     if (!rewritten && doc === original) return 0;
-    const file = 'private/.removals.json';
-    mkdirSync('private', { recursive: true });
-    writeFileSync(file, JSON.stringify(doc));
-    try {
-      kv('put', key, '--path', file);
-    } finally {
-      rmSync(file, { force: true });
-    }
+    store.write(key, doc);
     return rewritten || 1;
   };
   const stored = readStored();
   const live = stored ? rewrite('directory', stored) : 0;
   let backups = 0;
   const unreadable = [];
-  for (const { name } of JSON.parse(kv('list', '--prefix', 'backup:'))) {
+  for (const name of store.backups()) {
     try {
-      if (rewrite(name, kv('get', name, '--text'))) backups++;
-    } catch (error) {
+      const snapshot = store.read(name);
+      if (!snapshot) throw new Error('Missing backup.');
+      if (rewrite(name, snapshot)) backups++;
+    } catch {
       unreadable.push(name);
     }
   }
   // The working copy on this computer, if there is one.
   let local = 0;
   try {
-    const original = JSON.parse(readFileSync(FILE, 'utf8'));
+    const original = parseSnapshot(readFileSync(FILE, 'utf8'));
     const copy = withoutOmissions(original, excluded);
     local = applyRemovals(copy, removals);
-    if (local || copy !== original) writeFileSync(FILE, JSON.stringify(copy, null, 2) + '\n');
-  } catch {
-    // No working copy, or not readable: nothing to rewrite here.
+    if (local || copy !== original) atomicWrite(FILE, JSON.stringify(copy, null, 2) + '\n');
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      local = 0;
+      process.exitCode = 1;
+      console.error(`Could not read or rewrite ${FILE}. Check the working copy and rerun removals.`);
+    }
   }
   console.log(`${removals.size} member${removals.size === 1 ? ' has' : 's have'} removed something. Rewrote ${live} entr${live === 1 ? 'y' : 'ies'} in the stored directory, ${backups} backup${backups === 1 ? '' : 's'}, and ${local} entr${local === 1 ? 'y' : 'ies'} in ${FILE}.`);
   if (unreadable.length) {

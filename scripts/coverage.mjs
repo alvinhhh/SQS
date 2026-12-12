@@ -4,11 +4,15 @@ export const TARGET_MATCHES = 25;
 
 // Checks ranking and subject-review coverage across bulk entries and active saved introductions.
 export function coverageOf(directory, messages = [], chosen = new Map(), { target = TARGET_MATCHES } = {}) {
-  const students = Array.isArray(directory?.students) ? directory.students : [];
+  const students = directory?.students;
+  if (!Array.isArray(students) || students.some(student => typeof student?.id !== 'string' || !student.id.trim())
+      || new Set(students.map(student => student.id)).size !== students.length) {
+    throw new Error('Cannot check coverage without a valid roster of distinct members.');
+  }
   const saved = selectedBatches(directory, messages);
-  const people = new Map(students.map((student) => [student.id, Array.isArray(student.matches) ? student.matches : []]));
+  const people = new Map(students.map((student) => [student.id, student.matches ?? []]));
   for (const [id] of saved) {
-    if (!people.has(id)) people.set(id, Array.isArray(directory.messageMatches?.[id]) ? directory.messageMatches[id] : []);
+    if (!people.has(id)) people.set(id, directory.messageMatches?.[id] ?? []);
   }
   const staleOwners = [...new Set([
     ...Object.keys(directory.messageMatches || {}),
@@ -20,7 +24,7 @@ export function coverageOf(directory, messages = [], chosen = new Map(), { targe
   const invalid = [];
   let valid = 0;
   for (const [id, matches] of people) {
-    const hasBad = matches.some((peer) => typeof peer !== 'string' || peer === id || !people.has(peer))
+    const hasBad = !Array.isArray(matches) || matches.some((peer) => typeof peer !== 'string' || peer === id || !people.has(peer))
       || new Set(matches).size !== matches.length;
     if (hasBad) invalid.push(id);
     else if (expected === 0) valid++;

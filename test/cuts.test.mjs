@@ -149,6 +149,7 @@ test('the record of removals is read from the database output', () => {
     { member_id: '42', hide: '["location","age","name"]' }, { member_id: '7', hide: 'not json' }, { member_id: '8', hide: '[]' },
   ], success: true }]);
   assert.deepEqual([...removalsFrom(output)], [['42', ['age', 'location']], ['7', ['age', 'grade', 'location']]]);
-  assert.equal(removalsFrom('').size, 0);
+  assert.throws(() => removalsFrom(''), /Unreadable/);
+  assert.equal(removalsFrom('[{"results":[],"success":true}]').size, 0);
   assert.throws(() => removalsFrom('Error: something else'));
 });

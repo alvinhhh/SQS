@@ -13,17 +13,18 @@
 //
 // It cannot reach their own messages on Discord, or anything another company (TypeSafe AI,
 // Anthropic) kept while it was processing their intro. It says so when it finishes.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { atomicWrite } from './atomic-write.mjs';
+import { parseSnapshot, readScores, snapshotStore } from './snapshots.mjs';
 import { withoutOmissions } from '../omissions.js';
 import { catalogSchema } from '../catalog-storage.js';
 import { ownedTargets } from '../moderation.js';
-import { acquireMaintenanceLock } from './maintenance-lock.mjs';
+import { acquireMaintenanceLock, maintenanceQuery } from './maintenance-lock.mjs';
 
 const args = process.argv.slice(2);
 const where = args.includes('--local') ? '--local' : '--remote';
 const named = args.find((arg) => !arg.startsWith('--'));
-if (!named) {
+if (!named || !named.trim() || named.trim() !== named || named === '@' || named === 'u:') {
   console.error('Usage: npm run data:forget -- <Discord id or @handle> [--local]');
   process.exit(1);
 }
@@ -31,34 +32,11 @@ const handle = /^\d+$/.test(named) || named.startsWith('u:') ? null : named.repl
 const ids = new Set(handle ? [] : [named]);
 acquireMaintenanceLock('forget', where);
 
-function kv(...parts) {
-  return execFileSync('npx', ['wrangler', 'kv', 'key', ...parts, '--binding', 'DIRECTORY', where], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
-  });
-}
-
+const store = snapshotStore(where);
 function read(key) {
-  try {
-    return JSON.parse(kv('get', key, '--text'));
-  } catch (error) {
-    if (/not found/i.test(String(error.stderr) + String(error.stdout))) return null;
-    if (error instanceof SyntaxError) return undefined; // stored, but not readable as JSON
-    throw new Error(`Could not read "${key}" from KV:\n${error.stderr || error.message}`);
-  }
-}
-
-function write(key, doc) {
-  mkdirSync('private', { recursive: true });
-  const file = 'private/.forget.json';
-  writeFileSync(file, JSON.stringify(doc));
-  try {
-    kv('put', key, '--path', file);
-    const stored = read(key);
-    if (!stored || JSON.stringify(stored) !== JSON.stringify(doc)) throw new Error(`KV did not verify the replacement of "${key}".`);
-  } finally {
-    rmSync(file, { force: true });
+  try { return store.read(key); } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 
@@ -76,33 +54,50 @@ function scrub(doc) {
 // ---------- find every copy ----------
 
 const live = read('directory');
-const backupKeys = JSON.parse(kv('list', '--prefix', 'backup:')).map((entry) => entry.name);
-const backups = backupKeys.map((key) => ({ key, doc: read(key) }));
+const backups = store.backups().map(key => {
+  try { return { key, doc: read(key) ?? undefined }; }
+  catch { return { key, doc: undefined }; }
+});
 const localFile = 'private/directory.json';
 let local = null;
 if (existsSync(localFile)) {
   try {
-    local = JSON.parse(readFileSync(localFile, 'utf8'));
+    local = parseSnapshot(readFileSync(localFile, 'utf8'));
   } catch {
-    console.error(`${localFile} is not readable as JSON. Fix or delete it, then run this again.`);
-    process.exit(1);
+    local = undefined;
   }
 }
 
-function d1(sql) {
-  const result = execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', where, '--json', '--command', sql], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024,
-  });
-  return JSON.parse(result).at(-1).results;
-}
+const d1 = sql => maintenanceQuery(where, sql);
 const sqlText = value => "'" + value.replaceAll("'", "''") + "'";
+
+// Keep related writes in order in one Wrangler call, then check every result.
+// A compound query on D1 can have at most five SELECT terms.
+function verifyEmpty(conditions) {
+  for (let offset = 0; offset < conditions.length; offset += 5) {
+    const group = conditions.slice(offset, offset + 5);
+    const rows = d1(group.map(condition => 'SELECT COUNT(*) AS remaining FROM ' + condition).join(' UNION ALL '));
+    if (rows.length !== group.length || rows.some(row => row?.remaining !== 0)) {
+      throw new Error('D1 removal could not be verified in ' + group.map(condition => condition.split(' ')[0]).join(', '));
+    }
+  }
+}
 
 // A handle is turned into ids by looking at every copy. If it has belonged to more than one
 // Discord id, stop: the id is what identifies a person, and guessing would delete the wrong one.
 if (handle) {
+  if (live === undefined || local === undefined || backups.some(backup => backup.doc === undefined)) {
+    console.error('A stored directory is unreadable. Use a Discord ID to avoid guessing which member to delete.');
+    process.exit(1);
+  }
   d1(catalogSchema.join('; '));
   const saved = d1('SELECT DISTINCT member_id FROM catalog_messages WHERE username = ' + sqlText(handle) + ' COLLATE NOCASE');
-  for (const row of saved) ids.add(row.member_id);
+  for (const row of saved) {
+    if (typeof row?.member_id !== 'string' || !row.member_id.trim() || row.member_id.trim() !== row.member_id) {
+      throw new Error('Could not verify the saved Discord ID. Rerun with a Discord ID.');
+    }
+    ids.add(row.member_id);
+  }
   for (const doc of [live, local, ...backups.map((backup) => backup.doc)]) {
     for (const student of (doc && doc.students) || []) if (student && matchesHandle(student)) ids.add(student.id);
   }
@@ -127,10 +122,12 @@ if (live === undefined) {
 }
 for (const id of ids) {
   d1('INSERT OR IGNORE INTO catalog_omissions(member_id) VALUES (' + sqlText(id) + ')');
+  const rows = d1('SELECT member_id FROM catalog_omissions WHERE member_id = ' + sqlText(id));
+  if (rows.length !== 1 || rows[0]?.member_id !== id) throw new Error('Could not verify the do-not-list record.');
 }
 const liveDoc = live || { updated: null, source: { channelUrl: null, lastMessageId: null }, optOut: [], students: [] };
 const hadEntry = (liveDoc.students || []).some((student) => student && ids.has(student.id));
-if (scrub(liveDoc)) write('directory', liveDoc);
+if (scrub(liveDoc)) store.write('directory', liveDoc);
 report.push(`Live directory: ${hadEntry ? 'entry removed' : 'they had no entry'}; id is on the do-not-list list.`);
 
 let cleaned = 0;
@@ -138,10 +135,14 @@ const unreadable = [];
 for (const backup of backups) {
   if (backup.doc === undefined) {
     unreadable.push(backup.key);
-    failures.push(`backup ${backup.key} is not readable as JSON`);
+    failures.push(`backup ${backup.key} could not be read`);
   } else if (backup.doc && scrub(backup.doc)) {
-    write(backup.key, backup.doc);
-    cleaned++;
+    try {
+      store.write(backup.key, backup.doc);
+      cleaned++;
+    } catch {
+      failures.push(`Could not verify the replacement of ${backup.key}. Rerun the command.`);
+    }
   }
 }
 report.push(`Backups in KV: ${backups.length} checked, ${cleaned} rewritten without them.`);
@@ -152,65 +153,50 @@ try {
   d1(catalogSchema.join('; '));
   for (const id of ids) {
     const value = sqlText(id);
-    // Upvotes other members gave to this member's launches go with the launches.
-    d1('DELETE FROM launch_votes WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ' + value + ')');
-    // Private intro requests involving this member (as requester or connector) are removed on erasure.
-    d1('DELETE FROM intro_requests WHERE requester_id = ' + value + ' OR connector_id = ' + value);
-    const [introCheck] = d1('SELECT COUNT(*) AS remaining FROM intro_requests WHERE requester_id = ' + value + ' OR connector_id = ' + value);
-    if (introCheck.remaining !== 0) throw new Error('D1 removal could not be verified in intro_requests');
-    // Reports this member sent, and every report, hide and log line about one of their posts. A
-    // moderator's own name is taken off the actions they took, which stay in the log.
-    for (const [kind, owned] of Object.entries(ownedTargets(value))) {
-      for (const table of ['reports', 'moderation_hides', 'moderation_log']) d1(`DELETE FROM ${table} WHERE kind = '${kind}' AND target_id IN (${owned})`);
-    }
-    d1('DELETE FROM reports WHERE reporter_id = ' + value);
-    d1("UPDATE moderation_log SET actor_id = '' WHERE actor_id = " + value);
-    d1("UPDATE moderation_hides SET hidden_by = '' WHERE hidden_by = " + value);
-    const [reportCheck] = d1('SELECT COUNT(*) AS remaining FROM reports WHERE reporter_id = ' + value);
-    if (reportCheck.remaining !== 0) throw new Error('D1 removal could not be verified in reports');
-    // Vouches written about this member (with any reports about them), and co-author places on
-    // their launches; their own vouches and co-author places go below, with their other rows.
-    for (const table of ['reports', 'moderation_hides', 'moderation_log']) d1(`DELETE FROM ${table} WHERE kind = 'vouch' AND target_id IN (SELECT CAST(id AS TEXT) FROM vouches WHERE vouchee_id = ${value})`);
-    d1('DELETE FROM vouches WHERE voucher_id = ' + value + ' OR vouchee_id = ' + value);
-    d1('DELETE FROM launch_coauthors WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ' + value + ')');
-    // Follows either way, and other members' saved copies of this member's posts.
-    d1('DELETE FROM follows WHERE follower_id = ' + value + ' OR followee_id = ' + value);
-    for (const [kind, owned] of Object.entries(ownedTargets(value))) {
-      if (['launch', 'launch-update', 'update', 'ask'].includes(kind)) d1(`DELETE FROM bookmarks WHERE kind = '${kind}' AND target_id IN (${owned})`);
-    }
+    // Check references while the parent posts and vouches still exist. Once
+    // those rows are gone, the subqueries could no longer detect a missed removal.
     const targets = ownedTargets(value);
-    const checks = [
-      `SELECT 1 FROM follows WHERE follower_id = ${value} OR followee_id = ${value}`,
-      `SELECT 1 FROM vouches WHERE voucher_id = ${value} OR vouchee_id = ${value}`,
-      `SELECT 1 FROM moderation_log WHERE actor_id = ${value}`,
-      `SELECT 1 FROM moderation_hides WHERE hidden_by = ${value}`,
-      `SELECT 1 FROM launch_coauthors WHERE launch_id IN (${targets.launch})`,
+    targets.vouch += ' OR vouchee_id = ' + value;
+    const references = [
+      `launch_votes WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ${value})`,
+      `intro_requests WHERE requester_id = ${value} OR connector_id = ${value}`,
+      `reports WHERE reporter_id = ${value}`,
+      `launch_coauthors WHERE launch_id IN (SELECT id FROM member_launches WHERE member_id = ${value})`,
+      `follows WHERE follower_id = ${value} OR followee_id = ${value}`,
     ];
     for (const [kind, owned] of Object.entries(targets)) {
-      for (const table of ['reports', 'moderation_hides', 'moderation_log', 'bookmarks']) {
-        checks.push(`SELECT 1 FROM ${table} WHERE kind = '${kind}' AND target_id IN (${owned})`);
-      }
+      const tables = ['reports', 'moderation_hides', 'moderation_log'];
+      if (['launch', 'launch-update', 'update', 'ask'].includes(kind)) tables.push('bookmarks');
+      for (const table of tables) references.push(`${table} WHERE kind = '${kind}' AND target_id IN (${owned})`);
     }
-    // Cloudflare D1 caps compound queries at 5 SELECT terms; verify in chunks of at most 5.
-    for (let offset = 0; offset < checks.length; offset += 5) {
-      const [related] = d1('SELECT COUNT(*) AS remaining FROM (' + checks.slice(offset, offset + 5).join(' UNION ALL ') + ')');
-      if (related.remaining !== 0) throw new Error('Related D1 records remain');
-    }
-    // Comments other members left on this member's asks & offers go with the posts.
-    d1('DELETE FROM ask_comments WHERE ask_id IN (SELECT id FROM member_asks WHERE member_id = ' + value + ')');
-    // Guests this member cosigns are signed out everywhere (they may no longer be in once the cosign
-    // goes), and the member's name comes off every nomination and approval. NULL, never '': an
-    // erased approval must not still count as one.
-    d1('UPDATE guests SET token_version = token_version + 1, token_hash = NULL, token_created = NULL, session_version = NULL, session_until = NULL'
-      + ' WHERE id IN (SELECT guest_id FROM guest_cosigns WHERE member_id = ' + value + ') OR approved_by = ' + value);
-    d1('UPDATE guests SET nominated_by = NULL WHERE nominated_by = ' + value);
-    d1('UPDATE guests SET approved_by = NULL WHERE approved_by = ' + value);
-    const tables = d1("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('additions','member_subjects','profile_updates','catalog_messages','member_projects','launch_votes','launch_updates','member_launches','member_pages','comments','network_contacts','network_wishlist','ask_comments','member_asks','member_status','member_trips','member_avatars','bookmarks','launch_coauthors','starter_hidden','changelog_seen','guest_sharing','guest_cosigns','guest_reachouts','opening_interest')");
-    for (const { name } of tables) {
-      d1('DELETE FROM ' + name + ' WHERE member_id = ' + value);
-      const [check] = d1('SELECT COUNT(*) AS remaining FROM ' + name + ' WHERE member_id = ' + value);
-      if (check.remaining !== 0) throw new Error('D1 removal could not be verified in ' + name);
-    }
+    d1([
+      ...references.map(condition => 'DELETE FROM ' + condition),
+      `UPDATE moderation_log SET actor_id = '' WHERE actor_id = ${value}`,
+      `UPDATE moderation_hides SET hidden_by = '' WHERE hidden_by = ${value}`,
+    ].join('; '));
+    verifyEmpty([...references, `moderation_log WHERE actor_id = ${value}`, `moderation_hides WHERE hidden_by = ${value}`]);
+
+    // The schema above creates every table. Never silently skip a missing one.
+    const tables = [
+      'additions', 'member_subjects', 'profile_updates', 'catalog_messages', 'member_projects',
+      'launch_votes', 'launch_updates', 'member_launches', 'member_pages', 'comments',
+      'network_contacts', 'network_wishlist', 'ask_comments', 'member_asks', 'member_status',
+      'member_trips', 'member_avatars', 'bookmarks', 'launch_coauthors', 'starter_hidden',
+      'changelog_seen', 'guest_sharing', 'guest_cosigns', 'guest_reachouts', 'opening_interest',
+    ];
+    const memberRows = [`vouches WHERE voucher_id = ${value} OR vouchee_id = ${value}`,
+      ...tables.map(table => `${table} WHERE member_id = ${value}`)];
+    // Revoke guest sessions before dropping cosigns and approvals. An erased
+    // approval must be NULL so it no longer counts as staff approval.
+    d1([
+      `DELETE FROM ask_comments WHERE ask_id IN (SELECT id FROM member_asks WHERE member_id = ${value})`,
+      `UPDATE guests SET token_version = token_version + 1, token_hash = NULL, token_created = NULL, session_version = NULL, session_until = NULL
+        WHERE id IN (SELECT guest_id FROM guest_cosigns WHERE member_id = ${value}) OR approved_by = ${value}`,
+      `UPDATE guests SET nominated_by = NULL WHERE nominated_by = ${value}`,
+      `UPDATE guests SET approved_by = NULL WHERE approved_by = ${value}`,
+      ...memberRows.map(condition => 'DELETE FROM ' + condition),
+    ].join('; '));
+    verifyEmpty(memberRows);
     // A guest nobody cosigns any more is deleted, with what they wrote and what was said about it,
     // EXCEPT suspended guests deliberately retained because open/active moderation evidence exists
     // for their posts (so erasing an unrelated member never deletes unrelated moderation evidence).
@@ -221,51 +207,53 @@ try {
       OR EXISTS (SELECT 1 FROM moderation_hides WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id = guests.id))
     ))`;
     const unsigned = `SELECT id FROM guests WHERE NOT EXISTS (SELECT 1 FROM guest_cosigns c WHERE c.guest_id = guests.id) AND NOT ${retainedEvidence}`;
+    const cleanup = [];
     for (const table of ['reports', 'moderation_hides', 'moderation_log']) {
-      d1(`DELETE FROM ${table} WHERE kind = 'guest-reachout' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE guest_id IN (${unsigned}))`);
-      d1(`DELETE FROM ${table} WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id IN (${unsigned}))`);
+      cleanup.push(`DELETE FROM ${table} WHERE kind = 'guest-reachout' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_reachouts WHERE guest_id IN (${unsigned}))`);
+      cleanup.push(`DELETE FROM ${table} WHERE kind = 'guest-opening' AND target_id IN (SELECT CAST(id AS TEXT) FROM guest_openings WHERE guest_id IN (${unsigned}))`);
     }
-    d1(`DELETE FROM opening_interest WHERE opening_id IN (SELECT id FROM guest_openings WHERE guest_id IN (${unsigned}))`);
-    d1(`DELETE FROM guest_openings WHERE guest_id IN (${unsigned})`);
-    d1(`DELETE FROM guest_reachouts WHERE guest_id IN (${unsigned})`);
-    d1(`DELETE FROM guests WHERE id IN (${unsigned})`);
-    const guestChecks = [
-      `SELECT 1 FROM guests WHERE nominated_by = ${value} OR approved_by = ${value}`,
-      `SELECT 1 FROM guests WHERE id IN (${unsigned})`,
-      'SELECT 1 FROM guest_reachouts WHERE guest_id NOT IN (SELECT id FROM guests)',
-      'SELECT 1 FROM guest_openings WHERE guest_id NOT IN (SELECT id FROM guests)',
-      'SELECT 1 FROM opening_interest WHERE opening_id NOT IN (SELECT id FROM guest_openings)',
-      `SELECT 1 FROM guest_cosigns WHERE member_id = ${value}`,
-      `SELECT 1 FROM starter_hidden WHERE member_id = ${value}`,
-      `SELECT 1 FROM changelog_seen WHERE member_id = ${value}`,
-    ];
-    // At most 5 SELECT terms a compound query, as above.
-    for (let offset = 0; offset < guestChecks.length; offset += 5) {
-      const [related] = d1('SELECT COUNT(*) AS remaining FROM (' + guestChecks.slice(offset, offset + 5).join(' UNION ALL ') + ')');
-      if (related.remaining !== 0) throw new Error('Guest records about them remain in D1');
-    }
+    d1([...cleanup,
+      `DELETE FROM opening_interest WHERE opening_id IN (SELECT id FROM guest_openings WHERE guest_id IN (${unsigned}))`,
+      `DELETE FROM guest_openings WHERE guest_id IN (${unsigned})`,
+      `DELETE FROM guest_reachouts WHERE guest_id IN (${unsigned})`,
+      `DELETE FROM guests WHERE id IN (${unsigned})`,
+    ].join('; '));
+    verifyEmpty([
+      `guests WHERE nominated_by = ${value} OR approved_by = ${value}`,
+      `guests WHERE id IN (${unsigned})`,
+      'guest_reachouts WHERE guest_id NOT IN (SELECT id FROM guests)',
+      'guest_openings WHERE guest_id NOT IN (SELECT id FROM guests)',
+      'opening_interest WHERE opening_id NOT IN (SELECT id FROM guest_openings)',
+    ]);
   }
   report.push('Selected introductions, updates, projects, comments, launches with their updates and upvotes, the page and its README, chosen tags, warm-intro network records, asks & offers, live status and trips, the kept Discord profile picture hash, who they follow and who follows them, the posts they saved and saved copies of their posts, vouches they wrote or were given, co-author places on and from their launches, reports they sent and moderation records about their posts, the hidden starter checklist, dismissed changelog record, what they show guests, their guest cosigns, nominations and approvals (and guests nobody cosigns any more), requests guests sent them and their notes on guests\' posts, and member additions removed from D1.');
 } catch (error) {
   failures.push('D1 deletion could not be verified' + (error?.message ? ' (' + error.message + ')' : '') + '. Rerun the command with the Discord ID.');
 }
 
-if (local && scrub(local)) {
-  writeFileSync(localFile, JSON.stringify(local, null, 2) + '\n');
-  report.push(`${localFile}: removed.`);
+try {
+  if (local === undefined) throw new Error('Invalid working copy.');
+  if (local && scrub(local)) {
+    atomicWrite(localFile, JSON.stringify(local, null, 2) + '\n');
+    report.push(`${localFile}: removed.`);
+  }
+} catch {
+  failures.push(`Could not rewrite ${localFile}. Check the file and rerun the command.`);
 }
 let pairs = 0;
 for (const name of existsSync('private') ? readdirSync('private') : []) {
   if (!/^mesh-scores.*\.json$/.test(name)) continue;
   const file = 'private/' + name;
-  const scores = JSON.parse(readFileSync(file, 'utf8'));
-  for (const key of Object.keys(scores)) {
-    if (key.split('|').some((id) => ids.has(id))) {
-      delete scores[key];
-      pairs++;
-    }
+  try {
+    const scores = readScores(file);
+    const affected = Object.keys(scores).filter(key => key.split('|').some(id => ids.has(id)));
+    if (!affected.length) continue;
+    for (const key of affected) delete scores[key];
+    atomicWrite(file, JSON.stringify(scores));
+    pairs += affected.length;
+  } catch {
+    failures.push(`Could not clean ${file}. Check the cache and rerun the command.`);
   }
-  writeFileSync(file, JSON.stringify(scores));
 }
 report.push(`Saved Jev scores on this computer: ${pairs} pairs removed.`);
 
@@ -278,7 +266,7 @@ if (where === '--remote' && existsSync('.wrangler/state')) {
 
 console.log(`${failures.length ? 'Deletion incomplete for' : 'Forgot'} ${[...ids].join(', ')} (${where.slice(2)}).\n- ` + report.join('\n- '));
 if (unreadable.length) {
-  console.log(`\nThese backups could not be read as JSON and were left alone. Check them by hand:\n- ` + unreadable.join('\n- '));
+  console.log(`\nThese backups could not be read and were left alone. Check them by hand:\n- ` + unreadable.join('\n- '));
 }
 console.log(`
 The site stops showing them within about a minute, as Cloudflare's copies refresh.

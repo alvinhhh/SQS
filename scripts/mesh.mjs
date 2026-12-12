@@ -15,7 +15,9 @@
 // Every pair is scored once. Answers are kept in private/ (which git ignores), so later runs only
 // pay for pairs where somebody is new or has changed their intro.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { atomicWrite } from './atomic-write.mjs';
+import { parseSnapshot, readScores } from './snapshots.mjs';
 import { basename, resolve } from 'node:path';
 import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
@@ -97,13 +99,13 @@ const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
 const file = args.find((arg) => !arg.startsWith('--')) || 'private/directory.json';
 const realDirectory = resolve(file) === resolve('private/directory.json');
-if (realDirectory && !dryRun) acquireMaintenanceLock('matching', '--remote');
+if (!dryRun) acquireMaintenanceLock('matching', realDirectory ? '--remote' : null);
 // Answers are kept per ranked file, so ranking the demo data never discards the real ones.
 const CACHE_FILE = realDirectory ? 'private/mesh-scores.json' : `private/mesh-scores.${basename(file, '.json')}.json`;
 
 let directory;
 try {
-  directory = JSON.parse(readFileSync(file, 'utf8'));
+  directory = parseSnapshot(readFileSync(file, 'utf8'));
 } catch (error) {
   console.error(`Could not read ${file}: ${error.message}`);
   process.exit(1);
@@ -121,7 +123,7 @@ if (realDirectory) {
     process.exit(1);
   }
   if (rewritten && !dryRun) {
-    writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
+    atomicWrite(file, JSON.stringify(directory, null, 2) + '\n');
     console.log(`Deleted what ${rewritten} member${rewritten === 1 ? '' : 's'} removed from their entr${rewritten === 1 ? 'y' : 'ies'} before scoring.`);
   }
 }
@@ -139,11 +141,12 @@ const optOut = new Set(directory.optOut || []);
 const roles = rolesFor(process.env);
 const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 
-let cache = {};
-try {
-  cache = JSON.parse(readFileSync(CACHE_FILE, 'utf8'));
-} catch {
-  // Nothing kept yet.
+const cache = readScores(CACHE_FILE);
+const dimensions = Object.keys(QUESTIONS);
+function scored(pair) {
+  const answer = cache[pair.key];
+  return answer?.print === pair.print && dimensions.every(name =>
+    Number.isFinite(answer[name]) && answer[name] >= 0 && answer[name] <= 1);
 }
 
 const pairKey = (a, b) => `${a.id}|${b.id}`;
@@ -158,7 +161,7 @@ for (let i = 0; i < people.length; i++) {
     pairs.push({ a, b, key: pairKey(a, b), print: fingerprint(a, b) });
   }
 }
-const todo = pairs.filter((pair) => !cache[pair.key] || cache[pair.key].print !== pair.print);
+const todo = pairs.filter(pair => !scored(pair));
 console.log(`${people.length} people, ${pairs.length} pairs: ${todo.length} to score, ${pairs.length - todo.length} already scored.`);
 if (dryRun) process.exit(0);
 
@@ -181,7 +184,7 @@ async function askAbout(pair) {
     let response;
     try {
       response = await fetch(API_URL, {
-        method: 'POST',
+        method: 'POST', redirect: 'error',
         headers: { Authorization: `Bearer ${process.env.TYPESAFE_API_KEY}`, 'Content-Type': 'application/json' },
         body,
         signal: AbortSignal.timeout(60_000),
@@ -206,7 +209,7 @@ async function askAbout(pair) {
     const values = {};
     for (const [name, q] of Object.entries(QUESTIONS)) {
       const answer = answers[name];
-      if (!answer || typeof answer.score !== 'number') throw new Error(`Jev's answer has nothing for "${name}".`);
+      if (!Number.isFinite(answer?.score)) throw new Error(`Jev's answer has nothing for "${name}".`);
       const likely = answer.probabilities;
       let value;
       if (likely && Object.keys(likely).length) {
@@ -226,14 +229,15 @@ async function askAbout(pair) {
 
 function saveCache() {
   mkdirSync('private', { recursive: true });
-  writeFileSync(CACHE_FILE, JSON.stringify(cache));
+  atomicWrite(CACHE_FILE, JSON.stringify(cache));
 }
 
+let nextPair = 0;
 let done = 0;
 let failure = null;
 async function worker() {
-  while (todo.length && !failure) {
-    const pair = todo.shift();
+  while (nextPair < todo.length && !failure) {
+    const pair = todo[nextPair++];
     try {
       cache[pair.key] = { print: pair.print, ...(await askAbout(pair)) };
     } catch (error) {
@@ -242,14 +246,14 @@ async function worker() {
     }
     done++;
     if (done % 200 === 0) {
-      saveCache();
-      console.log(`  ${done} scored, ${todo.length} to go`);
+      try { saveCache(); } catch (error) { failure = error; return; }
+      console.log(`  ${done} scored, ${todo.length - done} to go`);
     }
   }
 }
 await Promise.all(Array.from({ length: PARALLEL }, worker));
-if (done) saveCache();
 if (failure) {
+  if (done) saveCache();
   console.error(`Stopped after ${done} pairs: ${failure.message}\nNothing was written to ${file}. Answers so far are kept, so a rerun picks up where this stopped.`);
   process.exit(1);
 }
@@ -283,7 +287,7 @@ else {
   delete directory.messageMatches;
   delete directory.messageMatchReasons;
 }
-writeFileSync(file, JSON.stringify(directory, null, 2) + '\n');
+atomicWrite(file, JSON.stringify(directory, null, 2) + '\n', realDirectory ? 0o600 : statSync(file).mode & 0o777);
 console.log(`Scored ${done} pairs${tokens ? ` using ${tokens.toLocaleString('en-US')} input tokens` : ''}. ${withMatches} of ${people.length} people now have a ranking, written to ${file}.`);
 if (realDirectory) {
   const report = coverageOf(directory, messages, chosen, { target: KEEP });
