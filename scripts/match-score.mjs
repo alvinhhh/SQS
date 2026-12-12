@@ -43,7 +43,14 @@ export function matchReason(viewer, peer, answers) {
   return reason;
 }
 
-export function rankMatches(people, answersFor, roles, { floor = 0.12, keep = 25 } = {}) {
+export function rankMatches(people, answersFor, roles, options) {
+  return rankScored(people, (viewer, peer) => {
+    const answers = answersFor(viewer, peer);
+    return { score: matchScore(viewer, peer, answers, roles), reason: matchReason(viewer, peer, answers) };
+  }, options);
+}
+
+export function rankScored(people, edgeFor, { floor = 0.12, keep = 25 } = {}) {
   const ordered = [...people].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const rows = new Map();
   const inbound = new Map(ordered.map(person => [person.id, 0]));
@@ -51,10 +58,9 @@ export function rankMatches(people, answersFor, roles, { floor = 0.12, keep = 25
     const row = [];
     for (const peer of ordered) {
       if (viewer === peer) continue;
-      const answers = answersFor(viewer, peer);
-      const score = matchScore(viewer, peer, answers, roles);
+      const { score, reason } = edgeFor(viewer, peer);
       inbound.set(peer.id, inbound.get(peer.id) + score);
-      if (score >= floor) row.push({ id: peer.id, score, reason: matchReason(viewer, peer, answers) });
+      if (score >= floor) row.push({ id: peer.id, score, reason });
     }
     rows.set(viewer.id, row);
   }

@@ -239,6 +239,34 @@ treatment. A catalog update reviews each new or changed selection for its strong
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
 declined. The matching job includes members added through this command using their subject tags. Selected introduction text is included unless the member has removed a privacy field.
 
+### Automatic Jev matching
+
+Apply the D1 schema above and set `TYPESAFE_API_KEY` as a Worker secret. The
+`MATCH_REFRESH` binding uses a SQLite Durable Object. No public trigger endpoint or
+running laptop is needed. For a first deployment with an existing local score cache,
+`node scripts/seed-matches.mjs` reports how many comparisons are still current.
+Add `--write` once to initialize an empty score table. Only combined scores, reason
+codes and input fingerprints are uploaded. Run this before accepting new saves.
+
+A save records a pending job in the same D1 transaction as the introduction. Repeating
+the command for an existing message also requests a refresh. The private Discord reply
+reports the save and the queue separately. Rapid saves can share one refresh.
+Jev suggests up to four initial subjects on pending introductions. Member choices
+(including an empty set) and previous reviews take precedence. The job scores changed
+pairs in groups of at most 24, saves completed work across retries, and recalculates
+all members’ lists using the same ranking function as `data:mesh`. It publishes the
+lists in one transaction after checking the roster revision and maintenance lock.
+The reader only uses the requesting member's row for the exact bulk snapshot.
+Pulls and coverage checks include published matches. Manual pushes still use the
+working copy. Pull before editing it.
+
+If an alarm fails, it backs off and hourly upkeep recovers a missed wake. Check
+`SELECT EXISTS(SELECT 1 FROM catalog_meta WHERE key='match_pending') AS pending,
+(SELECT COUNT(*) FROM member_matches) AS published` for progress. A full erasure
+clears the derived cache and published overlay. The manual rankings stay available
+until the next refresh. Large score files and new backups are compressed with a
+checksum. The maintenance commands also read older plain JSON.
+
 ### Tags a member chooses
 
 The catalog chooses an entry's first subject tags (from the bulk import, `--retag`, or the review

@@ -1,0 +1,270 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
+import { ensureCatalog } from '../catalog-storage.js';
+import { JEV_URL, dimensions, jevAnswers, subjectAnswers } from '../jev.js';
+import { subjectNames } from '../introduction-fields.js';
+import { digest, matchMatrix, packRanking, unpackRanking } from '../match-matrix.js';
+import { enqueueMatches, refreshMatches, wakeMatches, MatchRefresher } from '../match-refresh.js';
+import { rankMatches } from '../scripts/match-score.mjs';
+import { workload } from '../test-support/catalog-workload.mjs';
+
+const answers = { topic: .918, firstWants: .771, secondWants: .258, firstHelped: .625, secondHelped: .86, ground: .33 };
+const reply = () => Response.json({ answers: Object.fromEntries(dimensions.map(name => [name, { score: 2 }])) });
+const members = n => Array.from({ length: n }, (_, index) => ({
+  id: String(index + 1), discord: 'test' + index, name: 'Test ' + index,
+  intro: 'Projects in robotics ' + index, subjects: ['Robotics'],
+}));
+
+async function fixture(t, size = 4) {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  const db = d1Adapter(sqlite);
+  await ensureCatalog(db);
+  const doc = { students: members(size) };
+  const env = { DB: db, DIRECTORY: { get: async () => JSON.stringify(doc) }, TYPESAFE_API_KEY: 'test' };
+  const queue = () => sqlite.exec("INSERT OR REPLACE INTO catalog_meta VALUES ('match_pending',lower(hex(randomblob(16))))");
+  const count = table => sqlite.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n;
+  const saved = id => sqlite.prepare('SELECT * FROM member_matches WHERE member_id=?').get(id);
+  const pending = () => sqlite.prepare("SELECT value FROM catalog_meta WHERE key='match_pending'").get()?.value;
+  return { env, doc, sqlite, queue, pending, count, saved };
+}
+
+test('compact directional results reproduce all manual scores, labels, ties and staff penalties', async () => {
+  const people = members(14);
+  people[0].badge = 'Academy Staff';
+  const roles = new Map([['2', { group: 'staff' }]]);
+  const inputs = (a, b) => ({ ...answers, topic: ((Number(a.id) + Number(b.id)) % 9) / 9 });
+  const original = await matchMatrix(people);
+  for (const gap of original.gaps()) gap.fill(inputs(gap.a, gap.b));
+  const saved = original.changes();
+  assert.doesNotMatch(JSON.stringify(saved), /Projects|Robotics|topic|Wants|Helped/);
+  const second = await matchMatrix([...people].reverse(), saved);
+  assert.deepEqual([...second.gaps()], []);
+  assert.deepEqual(second.changes(), []);
+  assert.deepEqual(second.rankings(roles), rankMatches(people, inputs, roles));
+  for (const row of second.rankings(roles).values()) {
+    assert.deepEqual(unpackRanking(JSON.stringify(packRanking(row))), {
+      matches: row.map(entry => entry.id),
+      matchReasons: Object.fromEntries(row.filter(entry => entry.reason).map(entry => [entry.id, entry.reason])),
+    });
+  }
+  people[6].subjects = ['Biology'];
+  const edited = await matchMatrix(people, saved);
+  assert.equal([...edited.gaps()].length, 13);
+  assert.throws(() => edited.rankings(roles), /incomplete/);
+  const inserted = await matchMatrix([...people, { id: '11a', subjects: [], intro: 'New' }], saved);
+  assert.equal([...inserted.gaps()].length, 27);
+  const shortened = await matchMatrix(people.filter((_, i) => i !== 6), saved);
+  assert.equal([...shortened.gaps()].length, 0);
+  saved[1].data = '';
+  await assert.rejects(matchMatrix(people, saved), /Incomplete/);
+});
+
+test('one durable request refreshes the entire roster and only changed inputs call Jev', async t => {
+  const { env, doc, queue, count, saved, pending, sqlite } = await fixture(t);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls++;
+    assert.equal(url, JEV_URL);
+    assert.equal(init.redirect, 'manual');
+    const body = JSON.parse(init.body);
+    assert.deepEqual(Object.keys(body.questions), dimensions);
+    for (const person of Object.values(body.state)) assert.deepEqual(Object.keys(person).sort(), ['intro', 'subjects']);
+    return reply();
+  });
+  queue();
+  assert.deepEqual(await refreshMatches(env), { done: true });
+  assert.equal(calls, 6);
+  assert.equal(pending(), undefined);
+  assert.equal(count('member_matches'), 4);
+  assert.equal(unpackRanking(saved('1').items).matches.length, 3);
+  assert.equal(saved('1').directory, await digest(JSON.stringify(doc)));
+  queue();
+  await refreshMatches(env);
+  assert.equal(calls, 6);
+  sqlite.exec(`INSERT INTO member_subjects VALUES ('3','["Music"]',1)`);
+  queue();
+  await refreshMatches(env);
+  assert.equal(calls, 9);
+  doc.students.push({ id: '5', subjects: ['Art'], intro: 'Pottery.' });
+  queue();
+  await refreshMatches(env);
+  assert.equal(calls, 13);
+  assert.equal(count('member_matches'), 5);
+  assert.ok(unpackRanking(saved('1').items).matches.includes('5'));
+  sqlite.exec("INSERT INTO catalog_omissions VALUES ('3')");
+  assert.equal(count('match_scores'), 0);
+  assert.equal(count('member_matches'), 0);
+});
+
+test('a new introduction gets at most four initial subjects and member choices always prevail', async t => {
+  const { env, queue, sqlite, count } = await fixture(t, 2);
+  sqlite.exec(`
+    INSERT INTO catalog_messages VALUES ('3', '3','writer','Writer','Writing essays.','2026-11-01',NULL);
+    INSERT INTO catalog_messages VALUES ('4', '4','reader','Reader','Reading.','2026-11-02',NULL);
+    INSERT INTO member_subjects VALUES ('4','[]',1);
+  `);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { state, questions } = JSON.parse(init.body);
+    calls.push(state);
+    if (!questions.s0) return reply();
+    assert.deepEqual(state, { intro: 'Writing essays.' });
+    return Response.json({ answers: Object.fromEntries(subjectNames.map((name, i) =>
+      ['s' + i, { noul: name === 'Writing' ? 1 : i < 6 ? .82 : .04 }])) });
+  });
+  queue();
+  assert.deepEqual(await refreshMatches(env), { wait: 1 });
+  const reviews = sqlite.prepare('SELECT tag_review FROM catalog_messages ORDER BY member_id').all();
+  const review = JSON.parse(reviews[0].tag_review);
+  assert.equal(review.subjects.length, 4);
+  assert.equal(review.subjects[0], 'Writing');
+  assert.equal(reviews[1].tag_review, null);
+  await refreshMatches(env);
+  assert.equal(calls.length, 7);
+  assert.equal(count('member_matches'), 4);
+  const inputs = calls.slice(1).flatMap(Object.values);
+  assert.ok(inputs.filter(p => p.intro === 'Reading.').every(p => !p.subjects.length));
+  assert.ok(inputs.filter(p => p.intro === 'Writing essays.').every(p => p.subjects[0] === 'Writing'));
+});
+
+test('a tag choice between Jev and the review write wins', async t => {
+  const { env, queue, sqlite } = await fixture(t, 1);
+  sqlite.exec("INSERT INTO catalog_messages VALUES ('9','9','n','N','A film.','2026-09-02',NULL)");
+  queue();
+  t.mock.method(globalThis, 'fetch', async () => {
+    sqlite.exec("INSERT INTO member_subjects VALUES ('9','[]',1)");
+    return Response.json({ answers: Object.fromEntries(subjectNames.map((_, i) => ['s' + i, { noul: 1 }])) });
+  });
+  await refreshMatches(env);
+  assert.equal(sqlite.prepare('SELECT tag_review FROM catalog_messages').get().tag_review, null);
+});
+
+test('no removed text, selected messages with removals, omitted members, names or private fields reach Jev', async t => {
+  const { env, doc, queue, sqlite, count } = await fixture(t);
+  Object.assign(doc.students[0], { intro: 'I am 18 in Town.', age: 18, location: 'Town', cuts: {
+    age: [['I am 18', 'I live']], location: [[' in Town', '']],
+  }, contact: [{ value: 'hidden' }], badge: 'Contributor' });
+  doc.optOut = ['4'];
+  sqlite.exec(`INSERT INTO catalog_omissions VALUES ('3');
+    INSERT INTO additions VALUES ('1', '[]', '[]', 1, '["age","location"]');
+    INSERT INTO catalog_messages VALUES ('1','1','A','A','Private selection.','2026-09-01',NULL);`);
+  let sent;
+  t.mock.method(globalThis, 'fetch', async (url, init) => { sent = JSON.parse(init.body).state; return reply(); });
+  queue();
+  await refreshMatches(env);
+  assert.deepEqual(sent.first, { subjects: ['Robotics'], intro: 'I live.' });
+  assert.doesNotMatch(JSON.stringify(sent), /18|Town|hidden|Private|test|Contributor|robotics [23]/);
+  assert.equal(count('member_matches'), 2);
+  sqlite.exec("INSERT INTO additions VALUES ('2 ', '[]', '[]', 1, '[]'||'bad')");
+  queue();
+  await assert.rejects(refreshMatches(env), /Invalid matching inputs/);
+});
+
+test('partial work survives rate limiting and no partial ranking becomes visible', async t => {
+  const { env, queue, count, pending, doc, saved } = await fixture(t, 9);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (++calls === 2) return new Response('busy', { status: 429, headers: { 'Retry-After': '55' } });
+    return reply();
+  });
+  queue();
+  await assert.rejects(refreshMatches(env), error => error.wait === 55);
+  assert.ok(pending());
+  assert.equal(count('member_matches'), 0);
+  assert.deepEqual(await refreshMatches(env), { wait: 1 });
+  assert.equal(count('member_matches'), 0);
+  assert.deepEqual(await refreshMatches(env), { done: true });
+  assert.equal(calls, 37);
+  assert.equal(count('member_matches'), 9);
+  const old = saved('1');
+  doc.students.forEach(p => { p.intro += '!'; });
+  queue();
+  assert.deepEqual(await refreshMatches(env), { wait: 1 });
+  assert.deepEqual(saved('1'), old);
+});
+
+test('new saves, changed bulk snapshots and erasures prevent stale in-flight publication', async t => {
+  const { env, queue, pending, sqlite, count, doc } = await fixture(t, 3);
+  let change;
+  t.mock.method(globalThis, 'fetch', async () => {
+    change?.();
+    change = null;
+    return reply();
+  });
+  for (change of [queue, () => { doc.students[0].intro += ' Edit'; },
+    () => sqlite.exec("INSERT INTO catalog_omissions VALUES ('2')")]) {
+    queue();
+    assert.deepEqual(await refreshMatches(env), { wait: 1 });
+    assert.equal(count('member_matches'), 0);
+    assert.equal(count('match_scores'), 0);
+    assert.ok(pending());
+  }
+  await refreshMatches(env);
+  assert.equal(count('member_matches'), 2);
+});
+
+test('a busy maintenance lock delays the job, refused saves do not queue, and alarms recover safely', async t => {
+  const { env, pending, sqlite, count } = await fixture(t, 2);
+  const enqueue = async () => enqueueMatches(env.DB, '2', '2', false).run();
+  await enqueue();
+  assert.ok(!pending());
+  sqlite.exec(`INSERT INTO catalog_messages VALUES ('2','2','A','A','Film.','2026-09-01',NULL);
+    INSERT INTO additions VALUES ('2','[]','[]',1,'["age"]');
+    INSERT INTO catalog_maintenance VALUES (1,'cli','now')`);
+  await enqueue();
+  assert.ok(!pending());
+  sqlite.exec(`DELETE FROM additions; INSERT INTO member_subjects VALUES ('2','["Film"]',1)`);
+  await enqueue();
+  const old = pending();
+  assert.ok(old);
+  await enqueue();
+  assert.notEqual(pending(), old);
+  let when;
+  const storage = new Map();
+  storage.put = storage.set;
+  storage.setAlarm = due => { when = due; };
+  storage.getAlarm = () => when;
+  const object = new MatchRefresher({ storage }, env);
+  env.MATCH_REFRESH = { idFromName: n => n, get: id => { assert.equal(id, 'catalog'); return object; } };
+  await wakeMatches(env, true);
+  assert.ok(when >= Date.now());
+  await object.alarm();
+  assert.ok(when > Date.now() + 13000);
+  sqlite.exec('DELETE FROM catalog_maintenance');
+  t.mock.method(console, 'error', () => {});
+  t.mock.method(globalThis, 'fetch', async () => new Response('busy', { status: 503 }));
+  await object.alarm();
+  assert.ok(when > Date.now() + 28000);
+  assert.ok(pending());
+  t.mock.method(globalThis, 'fetch', async () => reply());
+  await object.alarm();
+  assert.equal(count('member_matches'), 2);
+  assert.equal(storage.size, 0);
+  assert.ok(!pending());
+});
+
+test('loaded directory uses only its viewer’s live list and exact bulk snapshot', async t => {
+  const sample = await workload({ count: 40 });
+  t.after(sample.close);
+  const first = await (await sample.api('/api/directory')).json();
+  const bulk = JSON.parse(sample.raw);
+  const own = bulk.students[0].id, peer = bulk.students[7];
+  const insert = sample.sqlite.prepare('INSERT INTO member_matches VALUES (?, ?, ?)');
+  insert.run(own, await digest(sample.raw.toString()), JSON.stringify([[peer.id, 1]]));
+  const next = await (await sample.api('/api/directory')).json();
+  assert.equal(next.entries[1].discord, peer.discord);
+  assert.equal(next.entries[1].matchReason, 'Same narrow focus');
+  assert.ok(!JSON.stringify(next).includes(own));
+  sample.sqlite.exec("UPDATE member_matches SET directory='other'");
+  assert.deepEqual(await (await sample.api('/api/directory')).json(), first);
+});
+
+test('invalid model responses cannot be turned into scores or labels', () => {
+  assert.throws(() => jevAnswers({ answers: {} }), /nothing/);
+  assert.throws(() => jevAnswers({ answers: { topic: { score: 1, probabilities: [1, 3] } } }), /probabilities/);
+  assert.throws(() => subjectAnswers({}, ['AI']), /subject/);
+  assert.deepEqual(subjectAnswers({ answers: { s0: { noul: 0.01 } } }, ['AI']), []);
+});

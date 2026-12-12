@@ -13,10 +13,16 @@
     "data:check": "node scripts/data.mjs check",
     "data:mesh": "node scripts/mesh.mjs",
     "data:removals": "node scripts/data.mjs removals",
-    "data:forget": "node scripts/forget.mjs"
+    "data:forget": "node scripts/forget.mjs",
+    "bench": "node --expose-gc scripts/benchmark.mjs",
+    "bench:browser": "node scripts/benchmark-browser.mjs",
+    "test:runtime": "node scripts/worker-smoke.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "linkedom": "^0.18.15",
+    "miniflare": "5.20261127.0-beta",
+    "playwright-core": "1.64.1",
     "wrangler": "^4.169.0"
   },
   "dependencies": {

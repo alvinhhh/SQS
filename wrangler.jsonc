@@ -43,6 +43,10 @@
     { "name": "IMAGE_LIMITER", "namespace_id": "1003", "simple": { "limit": 240, "period": 60 } }
   ],
 
+  // One resumable matching job for the catalog, independent of the operator's computer.
+  "durable_objects": { "bindings": [{ "name": "MATCH_REFRESH", "class_name": "MatchRefresher" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRefresher"] }],
+
   // Scheduled upkeep prunes stale Local statuses and trips every hour.
   "triggers": { "crons": ["0 * * * *"] },
 

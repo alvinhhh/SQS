@@ -647,3 +647,50 @@ test('matching never overwrites corrupt caches and writes successful snapshots p
   for (const file of [path, cache]) assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(dir).sort(), ['directory.json', 'mesh-scores.json']);
 });
+
+test('manual pulls and coverage use the published matches only for the exact directory', async t => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const file = join(box.root, 'db.sqlite');
+  const db = new DatabaseSync(file);
+  t.after(() => db.close());
+  await ensureCatalog(d1Adapter(db));
+  const { sha256 } = await import('../scripts/compact.mjs');
+  const doc = JSON.stringify({ students: [...DIRECTORY.students, { id: '2', name: 'Two', intro: 'Music.', subjects: [] }] });
+  box.state({ directory: doc + '\n' });
+  for (const [id, peer] of [['1', '2'], ['2', '1']]) {
+    db.prepare('INSERT INTO member_matches VALUES (?, ?, ?)').run(id, sha256(doc), JSON.stringify([[peer, 1]]));
+  }
+  const run = cmd => box.run(DATA, [cmd], { REAL_SQLITE: file });
+  const check = await run('check');
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /Coverage: 2\/2/);
+  assert.equal((await run('pull')).status, 0);
+  const working = () => JSON.parse(readFileSync(join(box.root, 'private/directory.json'), 'utf8'));
+  assert.deepEqual(working().students[0].matchReasons, { 2: 'Same narrow focus' });
+  box.state({ directory: doc.replace('Two', 'Updated') });
+  assert.equal((await run('pull')).status, 0);
+  assert.equal(working().students[0].matches, undefined);
+});
+
+test('large archives round trip exactly, reject corruption and stay erasable', async t => {
+  const { compact, expand } = await import('../scripts/compact.mjs');
+  const { readScores, writeScores } = await import('../scripts/snapshots.mjs');
+  const box = sandbox();
+  t.after(box.cleanup);
+  const doc = JSON.stringify({ ...DIRECTORY, extra: 'Music and art. 🎼 '.repeat(4500) });
+  const encoded = compact(doc);
+  assert.ok(encoded.length < doc.length / 10);
+  assert.equal(expand(encoded), doc);
+  assert.throws(() => expand(encoded.replace(/"sha256":"[^"]+"/, '"sha256":"bad"')), /checksum/);
+  box.state({ directory: JSON.stringify(DIRECTORY), 'backup:first': encoded });
+  const file = join(box.root, 'private/mesh-scores.json');
+  const scores = Object.fromEntries(Array.from({ length: 1200 }, (_, i) => ['1|' + (i + 2), { topic: .5, ground: .8 }]));
+  writeScores(file, scores);
+  assert.deepEqual(readScores(file), scores);
+  const result = await box.run(FORGET, ['1']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readScores(file), {});
+  const snapshots = JSON.parse(readFileSync(join(box.root, 'kv-state.json')));
+  assert.deepEqual(JSON.parse(expand(snapshots['backup:first'])).students, []);
+});

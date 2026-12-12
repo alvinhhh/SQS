@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
+import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
 import { servePicture } from '../image-proxy.js';
 
 const ORIGIN = 'https://catalog.test';
@@ -1176,7 +1177,9 @@ test('web links are identified in existing and new updates without changing prof
 test('a selected introduction is published once, grouped by author and restricted to the configured account and channel', { skip: !sqlite }, async t => {
   const operator = '10000000000000001', author = '10000000000000002', channel = '10000000000000003';
   const { publicKey, privateKey } = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
-  const env = makeEnv({ DB: memoryDatabase(t), CATALOG_IMPORTER_ID: operator,
+  const database = new sqlite.DatabaseSync(':memory:');
+  t.after(() => database.close());
+  const env = makeEnv({ DB: d1Adapter(database), CATALOG_IMPORTER_ID: operator,
     DISCORD_PUBLIC_KEY: Buffer.from(await crypto.subtle.exportKey('raw', publicKey)).toString('hex'),
     DIRECTORY: { get: async () => JSON.stringify({ students: [], optOut: [], source: { channelUrl: 'https://discord.com/channels/' + GUILD + '/' + channel } }) },
   });
@@ -1215,9 +1218,27 @@ test('a selected introduction is published once, grouped by author and restricte
   assert.equal(replies.pop(), 'Saved to catalog.');
   await sendAction(action);
   assert.equal(replies.pop(), 'Already in the catalog.');
+  let wakes = 0;
+  env.MATCH_REFRESH = { idFromName: name => name, get(key) {
+    assert.equal(key, 'catalog');
+    return { fetch: async (_url, options) => {
+      assert.deepEqual(options, { method: 'POST' });
+      wakes++;
+      if (wakes === 1) throw new Error('Temporarily offline');
+      return new Response(null, { status: 204 });
+    } };
+  } };
+  const pending = () => database.prepare("SELECT value FROM catalog_meta WHERE key='match_pending'").get()?.value;
+  await sendAction(action);
+  assert.equal(replies.pop(), 'Already in the catalog. Jev matching delayed. It will retry automatically.');
+  const waiting = pending();
+  assert.ok(waiting);
   const next = '10000000000000005';
   const second = { ...msg, id: next, content: 'I also sculpt.', timestamp: '2026-07-02T00:00:00Z' };
   await sendAction({ ...action, data: { ...action.data, target_id: next, resolved: { messages: { [next]: second } } } });
+  assert.equal(replies.pop(), 'Saved to catalog. Jev matching queued.');
+  assert.equal(wakes, 2);
+  assert.notEqual(pending(), waiting);
   const list = await (await get(env, '/api/directory?q=sculpt', viewer)).json();
   assert.equal(list.total, 1);
   const topicPage = await (await get(env, '/api/directory?s=Robotics', viewer)).json();
@@ -1244,6 +1265,7 @@ test('a selected introduction is published once, grouped by author and restricte
   assert.equal(replies.pop(), 'This entry is unavailable.');
   assert.equal((await (await get(env, '/api/directory', viewer)).json()).total, 0);
 
+  assert.equal(wakes, 2, 'declined and omitted introductions never start a matching job');
   // The deferred webhook can time out after the acknowledgement. Its URL is secret.
   const logged = t.mock.method(console, 'error', () => {});
   let delivery;
@@ -1253,7 +1275,7 @@ test('a selected introduction is published once, grouped by author and restricte
   });
   assert.equal((await sendAction(action)).type, 5);
   assert.equal(delivery.method, 'PATCH');
-  assert.equal(delivery.redirect, 'error');
+  assert.equal(delivery.redirect, 'manual');
   assert.ok(delivery.signal instanceof AbortSignal);
   assert.equal(logged.mock.callCount(), 1);
   assert.deepEqual(logged.mock.calls[0].arguments, ['Could not deliver the catalog command result.']);
@@ -1436,7 +1458,7 @@ test('OAuth timeouts and unreadable or incomplete Discord responses clear state 
     assert.equal(cookies, '');
     assert.match(response.headers.getSetCookie()[0], /sqs_oauth_state=;.*Max-Age=0/);
     assert.equal(observed.length, stage === 'member' ? 2 : 1);
-    assert.ok(observed.every(init => init.signal instanceof AbortSignal && init.redirect === 'error'));
+    assert.ok(observed.every(init => init.signal instanceof AbortSignal && init.redirect === 'manual'));
   }
   assert.ok(deadlines.mock.calls.every(({ arguments: [ms] }) => ms > 0 && ms <= 10000));
 });

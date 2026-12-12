@@ -1,3 +1,5 @@
+import { enqueueMatches, wakeMatches } from './match-refresh.js';
+
 const idPattern = /^\d{15,20}$/;
 const reply = content => Response.json({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
 const bytes = hex => Uint8Array.from(hex.match(/../g), pair => parseInt(pair, 16));
@@ -41,7 +43,7 @@ export async function discordCommand(request, env, readDirectory, database, limi
     const endpoint = 'https://discord.com/api/v10/webhooks/' + action.application_id + '/'
       + encodeURIComponent(action.token) + '/messages/@original';
     try {
-      const result = await fetch(endpoint, { method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(8000),
+      const result = await fetch(endpoint, { method: 'PATCH', redirect: 'manual', signal: AbortSignal.timeout(8000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }) });
       if (!result.ok) console.error('Could not deliver the catalog command result:', result.status);
@@ -65,14 +67,31 @@ async function saveSelection(request, env, action, readDirectory, database) {
     return 'Choose a member’s text introduction.';
   }
   if (doc.optOut?.includes(m.author.id) || doc.optOut?.includes(m.author.username)) return 'This entry is unavailable.';
-  if (doc.students.some(s => s.messageIds?.includes(target))) return 'Already in the catalog.';
+  const existing = doc.students.find(s => s.messageIds?.includes(target));
+  if (existing && existing.id !== m.author.id) return 'This entry is unavailable.';
+  if (existing && !env.MATCH_REFRESH) return 'Already in the catalog.';
   const db = await database(env);
-  const result = await db.prepare(`INSERT INTO catalog_messages (message_id, member_id, username, name, intro, posted)
+  const insert = db.prepare(`INSERT INTO catalog_messages (message_id, member_id, username, name, intro, posted)
     SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)
-    AND NOT EXISTS (SELECT 1 FROM additions WHERE member_id = ? AND hide != '[]')
+    AND NOT EXISTS (SELECT 1 FROM additions WHERE member_id = ? AND hide IS NOT '[]')
     ON CONFLICT(message_id) DO NOTHING`)
-    .bind(target, m.author.id, m.author.username, m.author.global_name || m.author.username, m.content, m.timestamp, m.author.id, m.author.id).run();
-  if (result.meta.changes) return 'Saved to catalog.';
+    .bind(target, m.author.id, m.author.username, m.author.global_name || m.author.username, m.content, m.timestamp, m.author.id, m.author.id);
+  const writes = existing ? [] : [insert];
+  if (env.MATCH_REFRESH) writes.push(enqueueMatches(db, m.author.id, target, Boolean(existing)));
+  const results = env.MATCH_REFRESH ? await db.batch(writes) : [await insert.run()];
+  const saved = !existing && results[0].meta.changes;
+  if (env.MATCH_REFRESH && results.at(-1).meta.changes) {
+    const result = saved ? 'Saved to catalog.' : 'Already in the catalog.';
+    try {
+      await wakeMatches(env);
+      return result + ' Jev matching queued.';
+    } catch {
+      // The durable pending record survives a failed wake. Hourly upkeep retries it.
+      return result + ' Jev matching delayed. It will retry automatically.';
+    }
+  }
+  if (saved) return 'Saved to catalog.';
+  if (existing) return 'Already in the catalog.';
   const exists = await db.prepare('SELECT message_id FROM catalog_messages WHERE message_id = ?').bind(target).first();
   if (exists) return 'Already in the catalog.';
   const choice = await db.prepare('SELECT hide FROM additions WHERE member_id = ? AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)').bind(m.author.id, m.author.id).first();

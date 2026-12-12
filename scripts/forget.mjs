@@ -15,7 +15,7 @@
 // Anthropic) kept while it was processing their intro. It says so when it finishes.
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { atomicWrite } from './atomic-write.mjs';
-import { parseSnapshot, readScores, snapshotStore } from './snapshots.mjs';
+import { parseSnapshot, readScores, writeScores, snapshotStore } from './snapshots.mjs';
 import { validMemberId, withoutOmissions } from '../omissions.js';
 import { catalogSchema } from '../catalog-storage.js';
 import { ownedTargets } from '../moderation.js';
@@ -254,7 +254,7 @@ for (const name of existsSync('private') ? readdirSync('private') : []) {
     const affected = Object.keys(scores).filter(key => key.split('|').some(id => ids.has(id)));
     if (!affected.length) continue;
     for (const key of affected) delete scores[key];
-    atomicWrite(file, JSON.stringify(scores));
+    writeScores(file, scores);
     pairs += affected.length;
   } catch {
     failures.push(`Could not clean ${file}. Check the cache and rerun the command.`);

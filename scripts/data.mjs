@@ -26,7 +26,7 @@ const readRemovals = () => removalsIn(where);
 
 const store = snapshotStore(where);
 function readStored() {
-  try { return store.read(); } catch (error) {
+  try { return store.read('directory', { published: true }); } catch (error) {
     if (error instanceof SyntaxError) {
       throw new Error(`The existing directory in KV is not readable as JSON. Nothing was changed: ${error.message}`);
     }
@@ -129,11 +129,12 @@ if (command === 'pull') {
     console.error(`Could not read ${FILE}: ${error.message}`);
     process.exit(1);
   }
-  const previous = readStored();
   // The local emulator may receive its first directory before the Worker has
   // initialized D1. Always read the actual choices, including on a first push.
+  const remoteRemovals = where === '--remote' ? readRemovals() : null;
+  const previous = readStored();
   if (!previous && where === '--local') maintenanceQuery(where, additionsSchema);
-  const removals = readRemovals();
+  const removals = remoteRemovals || readRemovals();
   const excluded = [...readOmissions(where), ...(previous?.optOut || []), ...(directory.optOut || [])];
   const scrubbed = withoutOmissions(directory, excluded);
   const hadOmissions = scrubbed !== directory;

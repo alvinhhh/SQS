@@ -14,10 +14,10 @@
 //
 // Every pair is scored once. Answers are kept in private/ (which git ignores), so later runs only
 // pay for pairs where somebody is new or has changed their intro.
-import { createHash } from 'node:crypto';
+import { fingerprint, pairKey, validAnswer } from './score-cache.mjs';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { atomicWrite } from './atomic-write.mjs';
-import { parseSnapshot, readScores } from './snapshots.mjs';
+import { parseSnapshot, readScores, writeScores } from './snapshots.mjs';
 import { basename, resolve } from 'node:path';
 import { acquireMaintenanceLock, readChosenSubjects, readOmissions, readSavedMessages } from './maintenance-lock.mjs';
 import { withoutOmissions } from '../omissions.js';
@@ -25,68 +25,14 @@ import { coverageOf, coverageProblems } from './coverage.mjs';
 import { applyRemovals, readRemovals } from './removals.mjs';
 import { includeMessages, retagStudents, withChosenSubjects } from '../catalog-storage.js';
 import { rolesFor } from '../roles.js';
-import { matchProfile as profile, rankMatches } from './match-score.mjs';
+import { rankMatches } from './match-score.mjs';
+import { JEV_MODEL, JEV_URL, jevBody, jevAnswers } from '../jev.js';
 
-const API_URL = process.env.TYPESAFE_API_URL || 'https://api.typesafe.ai/v1/systemone';
-const MODEL = process.env.JEV_MODEL || 'jev-latest';
+const API_URL = process.env.TYPESAFE_API_URL || JEV_URL;
+const MODEL = process.env.JEV_MODEL || JEV_MODEL;
 const KEEP = 25;        // how many people to rank for each person
 const FLOOR = 0.12;     // below this there is nothing connecting two people, so no ranking at all
 const PARALLEL = 8;     // requests in flight at once
-const RUBRIC = 2;       // bump when the questions below change, so every pair is scored again
-
-// Six questions per pair, one thing each, because Jev judges one dimension at a time.
-// Each level describes a situation and carries the worth we give it (0 to 1). Jev returns how
-// likely each level is; a pair's value on a question is the worth of its levels weighted by that.
-//
-// Two of the questions are asked in both directions, because wanting to meet someone is not
-// symmetric: A may be exactly who B is looking for while B is not who A asked for.
-const level = (worth, text) => ({ worth, text });
-const wants = (who, other) => ({
-  instructions: `Whether the ${other} person is someone the ${who} person says they want to meet, hear from or work with.`,
-  levels: [
-    level(0, `The ${who} person does not say what kind of people, topics or help they are looking for.`),
-    level(0, `The ${who} person says who or what they want to hear about, and the ${other} person does not fit it.`),
-    level(0.5, `The ${other} person loosely fits what the ${who} person says they want to hear about.`),
-    level(1, `The ${other} person clearly fits: they do or care about exactly what the ${who} person asks to hear from people about.`),
-  ],
-});
-const helps = (who, other) => ({
-  instructions: `Whether the ${other} person could help with what the ${who} person is trying to build, research or learn.`,
-  levels: [
-    level(0, `Nothing the ${other} person does relates to what the ${who} person is trying to do.`),
-    level(0.3, `The ${other} person has general experience that touches what the ${who} person is trying to do.`),
-    level(0.75, `The ${other} person has direct experience or skills in the specific thing the ${who} person is building, researching or trying to learn.`),
-    level(1, `The ${other} person offers, in their own words, the kind of help, feedback or collaboration the ${who} person asks for.`),
-  ],
-});
-const QUESTIONS = {
-  // How specific the overlap is. A shared interest in AI or startups says almost nothing in a
-  // group where most people have it, so it sits near the bottom on purpose.
-  topic: {
-    instructions: 'How specific the overlap is between what the first person and the second person work on or care about.',
-    levels: [
-      level(0, 'Nothing they mention overlaps.'),
-      level(0.1, 'They only share something very common among young builders, such as an interest in AI, startups, coding or building things in general.'),
-      level(0.4, 'They work in the same broad field, such as both in robotics or both in biology, but on unrelated problems.'),
-      level(0.75, 'They work on related problems in the same field, so each would understand the details of the other\'s work.'),
-      level(1, 'They are working on, or absorbed by, the same narrow topic, technique or kind of product.'),
-    ],
-  },
-  firstWants: wants('first', 'second'),
-  secondWants: wants('second', 'first'),
-  firstHelped: helps('first', 'second'),
-  secondHelped: helps('second', 'first'),
-  // Something outside their projects that would make talking easy.
-  ground: {
-    instructions: 'Whether they share a pastime outside their projects, such as a sport, an instrument, a game or a hobby.',
-    levels: [
-      level(0, 'They mention no pastime or personal interest in common.'),
-      level(0.4, 'They mention loosely similar pastimes, such as both playing some sport or both liking music.'),
-      level(1, 'They mention the same specific pastime, such as the same sport, the same instrument or the same game.'),
-    ],
-  },
-};
-
 // ---------- setup ----------
 
 if (existsSync('.env')) {
@@ -142,17 +88,6 @@ const roles = rolesFor(process.env);
 const people = (roster.students || []).filter((s) => s && s.id && !optOut.has(s.id) && !optOut.has(s.discord));
 
 const cache = readScores(CACHE_FILE);
-const dimensions = Object.keys(QUESTIONS);
-function scored(pair) {
-  const answer = cache[pair.key];
-  return answer?.print === pair.print && dimensions.every(name =>
-    Number.isFinite(answer[name]) && answer[name] >= 0 && answer[name] <= 1);
-}
-
-const pairKey = (a, b) => `${a.id}|${b.id}`;
-const fingerprint = (a, b) =>
-  createHash('sha256').update(JSON.stringify([RUBRIC, profile(a), profile(b)])).digest('hex').slice(0, 16);
-
 // Every unordered pair once, always with the smaller id as "first" so the saved answer is stable.
 const pairs = [];
 for (let i = 0; i < people.length; i++) {
@@ -161,7 +96,7 @@ for (let i = 0; i < people.length; i++) {
     pairs.push({ a, b, key: pairKey(a, b), print: fingerprint(a, b) });
   }
 }
-const todo = pairs.filter(pair => !scored(pair));
+const todo = pairs.filter(pair => !validAnswer(cache[pair.key], pair.print));
 console.log(`${people.length} people, ${pairs.length} pairs: ${todo.length} to score, ${pairs.length - todo.length} already scored.`);
 if (dryRun) process.exit(0);
 
@@ -173,13 +108,10 @@ if (todo.length && !process.env.TYPESAFE_API_KEY) {
 // ---------- asking Jev ----------
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const questions = Object.fromEntries(Object.entries(QUESTIONS).map(([name, q]) => [
-  name, { type: 'score', instructions: q.instructions, criteria: q.levels.map((l) => l.text) },
-]));
 let tokens = 0;
 
 async function askAbout(pair) {
-  const body = JSON.stringify({ model: MODEL, state: { first: profile(pair.a), second: profile(pair.b) }, questions });
+  const body = jevBody(pair.a, pair.b, MODEL);
   for (let attempt = 1; ; attempt++) {
     let response;
     try {
@@ -201,35 +133,17 @@ async function askAbout(pair) {
       continue;
     }
     if (!response.ok) {
-      throw new Error(`Jev answered ${response.status}: ${(await response.text()).slice(0, 300)}`);
+      throw new Error(`Jev answered ${response.status}.`);
     }
     const reply = await response.json();
     tokens += (reply.usage && reply.usage.input_tokens) || 0;
-    const answers = reply.answers || {};
-    const values = {};
-    for (const [name, q] of Object.entries(QUESTIONS)) {
-      const answer = answers[name];
-      if (!Number.isFinite(answer?.score)) throw new Error(`Jev's answer has nothing for "${name}".`);
-      const likely = answer.probabilities;
-      let value;
-      if (likely && Object.keys(likely).length) {
-        // The worth of each level, weighted by how likely Jev thinks that level is.
-        value = q.levels.reduce((sum, l, i) => sum + l.worth * (Number(likely[i]) || 0), 0);
-      } else {
-        // No breakdown: read the worth off the returned position on the scale.
-        const at = Math.min(q.levels.length - 1, Math.max(0, answer.score));
-        const low = Math.floor(at), high = Math.ceil(at);
-        value = q.levels[low].worth + (q.levels[high].worth - q.levels[low].worth) * (at - low);
-      }
-      values[name] = Math.round(Math.min(1, Math.max(0, value)) * 1000) / 1000;
-    }
-    return values;
+    return jevAnswers(reply);
   }
 }
 
 function saveCache() {
   mkdirSync('private', { recursive: true });
-  atomicWrite(CACHE_FILE, JSON.stringify(cache));
+  writeScores(CACHE_FILE, cache);
 }
 
 let nextPair = 0;

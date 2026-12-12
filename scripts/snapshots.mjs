@@ -1,6 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { withPrivateFile } from './atomic-write.mjs';
+import { compact, expand, sha256 } from './compact.mjs';
+import { unpackRanking } from '../match-matrix.js';
+import { maintenanceQuery } from './maintenance-lock.mjs';
+import { atomicWrite, withPrivateFile } from './atomic-write.mjs';
 import { validMemberId as id } from '../omissions.js';
 
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -29,7 +32,7 @@ export function parseSnapshot(text) {
 
 export function readScores(file) {
   try {
-    const scores = JSON.parse(readFileSync(file, 'utf8'));
+    const scores = JSON.parse(expand(readFileSync(file, 'utf8')));
     if (!record(scores) || Object.keys(scores).some(key => {
       const pair = key.split('|');
       return pair.length !== 2 || !ids(pair) || pair[0] === pair[1];
@@ -41,11 +44,39 @@ export function readScores(file) {
   }
 }
 
+export function writeScores(file, scores) {
+  atomicWrite(file, compact(JSON.stringify(scores)));
+}
+
+// A manual pull, coverage check or backup sees exactly the published rankings.
+// An overlay for an earlier bulk upload must never override a manual push.
+function applyPublished(doc, text, where) {
+  const exists = maintenanceQuery(where, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='member_matches'");
+  if (!exists.length) return doc;
+  const members = new Map(doc.students.map(student => [student.id, student]));
+  const rows = maintenanceQuery(where, `SELECT member_id, items FROM member_matches WHERE directory='${sha256(text)}'`);
+  if (!rows.length) return doc;
+  const messages = {}, reasons = {};
+  for (const row of rows) {
+    if (!id(row.member_id)) throw new Error('Invalid published ranking owner.');
+    const result = unpackRanking(row.items);
+    const person = members.get(row.member_id);
+    if (person) Object.assign(person, result);
+    else {
+      messages[row.member_id] = result.matches;
+      reasons[row.member_id] = result.matchReasons;
+    }
+  }
+  doc.messageMatches = messages;
+  doc.messageMatchReasons = reasons;
+  return doc;
+}
+
 export function snapshotStore(where) {
   const kv = (...args) => execFileSync('npx', ['wrangler', 'kv', 'key', ...args, '--binding', 'DIRECTORY', where], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024,
   });
-  function read(key = 'directory') {
+  function read(key = 'directory', { published = false } = {}) {
     let text;
     try {
       text = kv('get', key, '--text');
@@ -56,7 +87,11 @@ export function snapshotStore(where) {
       throw new Error(`Could not read "${key}" from KV.`);
     }
     if (where === '--local' && text.trim() === 'Value not found') return null;
-    return parseSnapshot(text);
+    // Wrangler --text adds a terminal newline. Hash the actual JSON value.
+    if (text.endsWith('\n')) text = text.slice(0, -1);
+    if (key.startsWith('backup:')) text = expand(text);
+    const doc = parseSnapshot(text);
+    return published && key === 'directory' ? applyPublished(doc, text, where) : doc;
   }
   function backups() {
     const entries = JSON.parse(kv('list', '--prefix', 'backup:'));
@@ -67,7 +102,9 @@ export function snapshotStore(where) {
   }
   function write(key, doc) {
     const text = JSON.stringify(doc);
-    withPrivateFile(text, file => kv('put', key, '--path', file));
+    const stored = key.startsWith('backup:') ? compact(text) : text;
+    const metadata = key === 'directory' ? ['--metadata', JSON.stringify({ sha256: sha256(text) })] : [];
+    withPrivateFile(stored, file => kv('put', key, '--path', file, ...metadata));
     if (JSON.stringify(read(key)) !== text) throw new Error(`KV did not verify the replacement of "${key}".`);
   }
   return { read, backups, write };

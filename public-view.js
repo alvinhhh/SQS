@@ -472,13 +472,14 @@ const linksOf = (student) => {
 // choices: who hides their age or location (see hiddenFor).
 // roles: who has a role (roles.js). Everyone — including Academy staff and moderators — appears in
 // the main register with their role flair and is ranked like everyone else.
-export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES) {
+export function listView(doc, viewer, query = {}, choices = new Map(), roles = ROLES, ranking = null) {
   const { kept, mine, channelUrl } = prepare(doc, viewer);
 
   // The viewer's own ranking, best first, as positions. It is only ever used for (and so only
   // ever shapes what is sent to) the person it belongs to.
   const position = new Map(kept.map((student, index) => [student.id, index]));
-  const ranked = ((mine !== -1 && kept[mine].matches) || [])
+  const mineRanked = mine !== -1 && (ranking || kept[mine]);
+  const ranked = (mineRanked?.matches || [])
     .filter((id) => position.has(id) && position.get(id) !== mine)
     .map((id) => position.get(id));
   const place = new Map(ranked.map((index, at) => [index, at]));
@@ -550,7 +551,7 @@ export function listView(doc, viewer, query = {}, choices = new Map(), roles = R
           addedBy(extra, linksOf(kept[index])), Number.isInteger(extra && extra.revision) ? extra.revision : 0,
           hiddenFor(choices, kept[index]), identityOf(kept[index], roles, avatars), choices === null);
         if (sort === 'you' && viewer?.id === kept[mine].id && place.has(index)) {
-          const reason = kept[mine].matchReasons?.[kept[index].id];
+          const reason = mineRanked.matchReasons?.[kept[index].id];
           if (MATCH_REASONS.includes(reason)) entry.matchReason = reason;
         }
         return entry;

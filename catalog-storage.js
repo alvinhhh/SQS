@@ -4,6 +4,7 @@ import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
 import { labelProblems } from './scripts/cuts.mjs';
 import { validMemberId } from './omissions.js';
+import { matchSchema } from './match-schema.js';
 
 // A bulk import is one KV value. Discard an unusable row or optional field,
 // but never use a partial opt-out list or fall back to an older directory.
@@ -225,6 +226,7 @@ export const catalogSchema = [
   'CREATE INDEX IF NOT EXISTS guest_opening_guest ON guest_openings(guest_id, closed)',
   'CREATE TABLE IF NOT EXISTS opening_interest (opening_id INTEGER NOT NULL REFERENCES guest_openings(id) ON DELETE CASCADE, member_id TEXT NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (opening_id, member_id))',
   'CREATE INDEX IF NOT EXISTS opening_interest_member ON opening_interest(member_id)',
+  ...matchSchema,
 ];
 
 // Columns added to a table after it was first made. A deleted update keeps its row with the text
@@ -241,7 +243,7 @@ const addedColumns = {
 };
 
 // Bump this version whenever the schema or a migration changes.
-export const SCHEMA_VERSION = '3';
+export const SCHEMA_VERSION = '4';
 export async function ensureCatalog(db) {
   try {
     const row = await db.prepare("SELECT value FROM catalog_meta WHERE key = 'schema_version'").first();

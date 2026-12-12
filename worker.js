@@ -7,8 +7,12 @@
 import { ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, storedHide, versionOf } from './public-view.js';
 
 import { readBatch } from './d1-reads.js';
-import { InvalidDirectory, parseDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, selectedMessagesQuery, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
+import { InvalidDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, selectedMessagesQuery, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
+export { MatchRefresher } from './match-refresh.js';
+import { wakeMatches } from './match-refresh.js';
+import { unpackRanking } from './match-matrix.js';
+import { baseDirectory } from './directory-store.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
 import { MAX_SEARCH, changeLaunch, changeLaunchUpdate, createLaunch, launchFeed, launchFor, launchesBy, launchUpdates, profileLaunches, postLaunchUpdate, voteOnLaunch } from './launch-posts.js';
@@ -366,22 +370,6 @@ async function allow(request, env, limiter, what) {
   return { viewer: { id: session.id, username: session.name }, asked };
 }
 
-// Reading the stored directory into memory is most of the work in a request, so the parsed copy
-// is kept only while the stored text is identical. An edit or removal takes effect on the next read.
-let parsedText, parsed;
-
-async function baseDirectory(request, env) {
-  let text = await env.DIRECTORY.get('directory');
-  // Nothing synced yet: fall back to the fictional demo entries.
-  if (text == null) text = await (await env.ASSETS.fetch(new URL('/demo.json', request.url))).text();
-  // The short version sent to browsers is not a collision-proof cache key.
-  if (text !== parsedText) {
-    parsed = { version: versionOf(text), doc: parseDirectory(text) };
-    parsedText = text;
-  }
-  return parsed;
-}
-
 let selectedDirectory;
 async function ownerDirectory(request, env, viewer) {
   const base = await storedDirectory(request, env);
@@ -418,55 +406,76 @@ async function ownerDirectory(request, env, viewer) {
 async function storedDirectory(request, env) {
   const base = await baseDirectory(request, env);
   if (base.doc.demo) return base;
-  const db = await database(env);
-  return mergedDirectory(base, await readBatch(db, directoryQueries(db)));
+  return (await rosterSnapshot(base, await database(env)))[0];
 }
 
 const removalsQuery = "SELECT member_id, hide FROM additions WHERE hide != '[]' OR hide IS NULL";
 
-// Take one D1 snapshot after KV resolves. Never pair a newer roster with
-// choices read before a member's removal, even when the roster is cached.
-async function directoryAndChoices(request, env) {
+// Never pair a newer roster with choices read before a member's removal.
+async function directoryAndChoices(request, env, viewerId) {
   const base = await baseDirectory(request, env);
   if (base.doc.demo) return [base, await hiddenChoices(env)];
   const db = await database(env);
-  const queries = directoryQueries(db);
-  if (!db.batch) {
-    const roster = mergedDirectory(base, await readBatch(db, queries));
-    return [roster, await hiddenChoices(env)];
-  }
-  let rows;
+  if (!db.batch) return [(await rosterSnapshot(base, db))[0], await hiddenChoices(env)];
   try {
-    rows = await readBatch(db, [...queries, db.prepare(removalsQuery)]);
-  } catch {
-    // An unavailable choice table must not turn into consent. Omissions
-    // and all other roster inputs still need to be read successfully.
+    return await rosterSnapshot(base, db, true, viewerId);
+  } catch (error) {
+    if (error instanceof InvalidDirectory) throw error;
+    // Missing choices never mean consent. Every other input still has to succeed.
     console.error('Could not read the directory with removal choices. Hiding removable fields.');
-    return [mergedDirectory(base, await readBatch(db, directoryQueries(db))), null];
+    return [(await rosterSnapshot(base, db, false, viewerId))[0], null];
   }
-  return [mergedDirectory(base, rows), choicesFrom(rows.at(-1))];
 }
 
-function directoryQueries(db) {
-  return [
-    db.prepare(selectedMessagesQuery),
-    db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id'),
-    db.prepare('SELECT member_id, subjects, revision FROM member_subjects ORDER BY member_id'),
-  ];
+// A revision is rotated by the same transaction that changes any input to
+// the merged roster. LIMIT 0 lets SQLite skip the join and sort entirely on
+// a hit. Keep a reference to this exact copy while another request can run.
+async function rosterSnapshot(base, db, choices = false, viewerId = null) {
+  if (!db.batch) {
+    const [messages, omissions, subjects] = await readBatch(db, [
+      db.prepare(selectedMessagesQuery),
+      db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id'),
+      db.prepare('SELECT member_id, subjects, revision FROM member_subjects ORDER BY member_id'),
+    ]);
+    return [mergeRoster(base, messages.results, omissions.results, subjects.results)];
+  }
+  const previous = selectedDirectory?.base === base ? selectedDirectory : null;
+  const skip = " LIMIT CASE WHEN (SELECT value FROM catalog_meta WHERE key = 'roster_revision') = ? THEN 0 ELSE -1 END";
+  const stamp = previous?.stamp ?? '';
+  const header = viewerId ? db.prepare(`SELECT value AS stamp,
+    (SELECT items FROM member_matches WHERE member_id = ? AND directory = ?) AS ranking,
+    (SELECT value FROM catalog_meta WHERE key = 'match_generation') AS generation
+    FROM catalog_meta WHERE key = 'roster_revision'`).bind(viewerId, base.fingerprint)
+    : db.prepare(`SELECT value AS stamp, (SELECT value FROM catalog_meta WHERE key = 'match_generation') AS generation
+      FROM catalog_meta WHERE key = 'roster_revision'`);
+  const [meta, messages, overrides, hidden] = await readBatch(db, [
+    header,
+    db.prepare(selectedMessagesQuery + skip).bind(stamp),
+    db.prepare(`SELECT member_id, subjects, revision, 0 AS omitted FROM member_subjects
+      UNION ALL SELECT member_id, NULL, NULL, 1 FROM catalog_omissions ORDER BY member_id` + skip).bind(stamp),
+    ...(choices ? [db.prepare(removalsQuery)] : []),
+  ]);
+  const row = meta.results[0];
+  if (!/^[a-f0-9]{32}$/.test(row?.stamp)) throw new InvalidDirectory();
+  let value;
+  if (previous && row.stamp === stamp) value = previous.value;
+  else {
+    value = mergeRoster(base, messages.results, overrides.results.filter(r => r.omitted),
+      overrides.results.filter(r => !r.omitted));
+    selectedDirectory = { base, stamp: row.stamp, value };
+  }
+  const version = row.generation ? value.version + '-' + row.generation.slice(0, 12) : value.version;
+  return [{ ...value, version, ranking: row.ranking ? unpackRanking(row.ranking) : null }, hidden && choicesFrom(hidden)];
 }
 
-// Read every override on every request. Only the merged document can be reused.
-function mergedDirectory(base, [{ results }, omissions, chosen]) {
-  if (!results.length && !omissions.results.length && !chosen.results.length) { selectedDirectory = undefined; return base; }
-  if (omissions.results.some(row => !validMemberId(row?.member_id))) throw new InvalidDirectory();
-  const ids = omissions.results.map(row => row.member_id);
-  const records = JSON.stringify([results, ids, chosen.results]);
-  if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
-  const doc = withChosenSubjects(includeMessages(withoutOmissions(base.doc, ids), results), chosenSubjects(chosen.results));
-  const subjectRevisions = new Map(chosen.results.map(row => [row.member_id, Number(row.revision)]));
-  const value = { version: base.version + '-' + versionOf(records), doc, subjectRevisions };
-  selectedDirectory = { base, records, value };
-  return value;
+function mergeRoster(base, messages, omissions, chosen) {
+  if (!messages.length && !omissions.length && !chosen.length) return base;
+  if (omissions.some(row => !validMemberId(row?.member_id))) throw new InvalidDirectory();
+  const ids = omissions.map(row => row.member_id);
+  const doc = withChosenSubjects(includeMessages(withoutOmissions(base.doc, ids), messages), chosenSubjects(chosen));
+  const subjectRevisions = new Map(chosen.map(row => [row.member_id, Number(row.revision)]));
+  const records = JSON.stringify([messages, ids, chosen]);
+  return { version: base.version + '-' + versionOf(records), doc, subjectRevisions };
 }
 
 // ---------- what members add to their own entries ----------
@@ -558,14 +567,14 @@ async function directory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
 
-  const [{ version, doc, subjectRevisions }, choices] = await directoryAndChoices(request, env);
+  const [{ version, doc, subjectRevisions, ranking }, choices] = await directoryAndChoices(request, env, viewer.id);
   const roles = rolesFor(env);
   const list = listView(doc, viewer, {
     q: asked.get('q'),
     subject: asked.get('s'),
     sort: asked.get('sort'),
     page: asked.get('page'),
-  }, choices, roles);
+  }, choices, roles, ranking);
   const ids = [...list.memberIds, ...list.teamIds];
   const db = env.DB;
   const ownId = ownEntryId(doc, viewer);
@@ -1116,6 +1125,9 @@ async function upkeep(env, now = Date.now()) {
     ['stale statuses', "UPDATE member_status SET building = '', looking_for = '', revision = revision + 1 WHERE updated < ? AND (building <> '' OR looking_for <> '')", now - month],
     ['old trips', 'DELETE FROM member_trips WHERE end_day < ?', pacificIsoDay(now - month)],
   ];
+  if (env.MATCH_REFRESH) {
+    try { await wakeMatches(env, true); } catch { console.error('Could not resume automatic matching.'); }
+  }
   await Promise.all(jobs.map(async ([name, sql, cutoff]) => {
     try {
       const result = await db.prepare(sql).bind(cutoff).run();
@@ -1793,7 +1805,7 @@ async function callback(request, url, env) {
   let member;
   try {
     const tokenResponse = await fetch(DISCORD_API + '/oauth2/token', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         client_id: env.DISCORD_CLIENT_ID,
@@ -1809,7 +1821,7 @@ async function callback(request, url, env) {
 
     const memberResponse = await fetch(
       `${DISCORD_API}/users/@me/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/member`,
-      { headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(8000) },
+      { headers: { Authorization: 'Bearer ' + token }, redirect: 'manual', signal: AbortSignal.timeout(8000) },
     );
     if (memberResponse.status === 403 || memberResponse.status === 404) return deny('not_member');
     if (!memberResponse.ok) return deny('failed');
