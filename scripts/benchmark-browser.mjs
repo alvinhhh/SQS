@@ -26,7 +26,7 @@ const executablePath = [process.env.CHROME_PATH, '/Applications/Google Chrome.ap
 assert.ok(executablePath, 'Set CHROME_PATH to the installed Chrome or Chromium executable.');
 const built = new URL('../.wrangler/site/', import.meta.url);
 const assets = existsSync(new URL('index.html', built)) ? built : undefined;
-const sample = await workload({ published: true, bindingMs, assets });
+const sample = await workload({ published: true, storedTrees: process.env.BENCH_REBUILD !== '1', bindingMs, assets });
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 globalThis.caches = { default: { match: async () => new Response(png, { headers: { 'Content-Type': 'image/png' } }) } };
 globalThis.fetch = async () => { throw new Error('Outbound traffic is disabled for benchmarks.'); };
@@ -72,6 +72,7 @@ async function checkActions(page) {
   const visible = selector => page.locator(selector).first().waitFor({ state: 'visible' });
   const fits = async name => assert.equal(await page.evaluate(() =>
     document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, name);
+  assert.ok(await page.locator('#member-tags select option').count() > 40, 'the complete tag picker is available');
   if (width < 600) {
     await page.locator('.nav-menu').click();
     await visible('.nav-panel');
@@ -127,6 +128,38 @@ async function checkActions(page) {
   assert.deepEqual(trace.filter(r => r.path.startsWith('/api/')).map(r => r.path), ['/api/search']);
   assert.equal(await page.locator('#q').inputValue(), 'robotics');
   await fits('search');
+}
+
+// Stop the page module in transit while the user types and opens the
+// menu. The first unfiltered response is already allowed to finish.
+async function checkEarlyInput(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(8000);
+  const gate = Promise.withResolvers();
+  try {
+    await page.route(/\/index\.[a-f0-9]{20}\.js$/, async route => {
+      await gate.promise;
+      await route.continue();
+    });
+    await page.goto(origin + '/', { waitUntil: 'commit' });
+    await page.locator('#q').fill('builder 13');
+    await page.locator('.nav-menu').click();
+    await page.locator('.nav-panel').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#list > li').count(), 0);
+    gate.resolve();
+    await page.waitForFunction(() => document.querySelector('#count').textContent.includes(' of '));
+    assert.equal(await page.locator('#q').inputValue(), 'builder 13');
+    assert.ok(await page.locator('#list h2 mark').count() > 0);
+    await page.locator('.nav-menu').click();
+    await page.locator('.nav-panel').waitFor({ state: 'hidden' });
+    assert.equal(page.url(), origin + '/');
+    assert.deepEqual(errors, []);
+  } finally {
+    gate.resolve();
+    await page.close();
+  }
 }
 
 const browser = await chromium.launch({ executablePath, headless: true, args: [
@@ -200,7 +233,7 @@ try {
           assert.equal(trace.filter(r => /\.(?:css|js)$/.test(r.path)).length, 0, 'code should be cached');
           assert.ok(stats.bytes < 9000, 'repeat directory transfer');
         }
-        if (name === 'Directory') assert.ok(stats.bytes < 31000, 'first directory transfer');
+        if (name === 'Directory') assert.ok(stats.bytes < 28000, 'first directory transfer');
       }
       runs.push({ name, stats, ...(i === 0 && { trace }) });
     }
@@ -210,6 +243,7 @@ try {
     }
     await context.close();
   }
+  if (check) await checkEarlyInput(browser);
 } finally {
   await browser.close();
   server.close();

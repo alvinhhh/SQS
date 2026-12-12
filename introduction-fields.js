@@ -1,4 +1,4 @@
-import { labelFor } from './public-view.js';
+import { labelFor, versionOf } from './public-view.js';
 
 // These are the directory's subject labels. Aliases let someone describe the work in
 // their own words (for example, building a quadcopter) without naming the subject.
@@ -54,6 +54,7 @@ const topics = {
 
 export const MAX_SUBJECTS = 4;
 export const subjectNames = Object.keys(topics);
+export const subjectVersion = versionOf(JSON.stringify(subjectNames));
 
 const knownTopics = Object.entries(topics).map(([name, words]) => ({
   name, words, literal: new RegExp('\\b' + name + '\\b', 'i'),

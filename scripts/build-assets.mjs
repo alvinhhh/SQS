@@ -1,8 +1,9 @@
 // Build only the catalog's known static assets. No directory data or
 // environment values are inputs to the browser build.
-import { transform } from 'esbuild';
+import { build, transform } from 'esbuild';
 import { parseHTML } from 'linkedom';
-import { layoutNav } from '../public/catalog-client.js';
+import { subjectNames, subjectVersion } from '../introduction-fields.js';
+import { connectMenu, layoutNav } from '../public/catalog-client.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,9 +15,9 @@ const output = fileURLToPath(new URL('../.wrangler/site', import.meta.url));
 const read = name => readFileSync(join(source, name), 'utf8');
 const pages = ['index', 'home', 'launches', 'asks', 'profile', 'sunday', 'radar', 'network', 'organizer', 'guests', 'guest', 'login', 'privacy'];
 const styles = ['identity.css', 'nav.css', 'comments.css'];
-const minify = async (code, loader = 'js', format) => (await transform(code, {
-  loader, format, minify: true, charset: 'utf8', legalComments: 'inline', target: ['es2020', 'safari15'],
-})).code.trim();
+const browserOptions = { minify: true, charset: 'utf8', legalComments: 'inline', target: ['es2020', 'safari15'] };
+const minify = async (code, loader = 'js', format, define) =>
+  (await transform(code, { ...browserOptions, loader, format, define })).code.trim();
 
 export async function buildAssets(dest = output) {
   const stage = dest + '-stage-' + process.pid;
@@ -31,9 +32,17 @@ export async function buildAssets(dest = output) {
   try {
     for (const file of ['demo.json', 'embed.png']) save(file, readFileSync(join(source, file)));
     for (const file of styles) save(file, await minify(read(file), 'css'));
-    const shared = hashed('catalog-client', 'js', await minify(read('catalog-client.js'), 'js', 'esm'));
-    // Old tabs can still import the unversioned addresses.
-    save('catalog-client.js', 'export * from "' + shared + '";');
+    const common = hashed('catalog-client', 'css', await minify(
+      ['comments.css', 'identity.css', 'nav.css'].map(read).join('\n'), 'css'));
+    const shared = hashed('catalog-client', 'js', await minify(read('catalog-client.js'), 'js', 'esm',
+      { SQS_STATIC_NAV: 'true' }));
+    const posts = hashed('catalog-posts', 'js', await minify(
+      read('catalog-posts.js').replaceAll('./catalog-client.js', shared), 'js', 'esm'));
+    // Old tabs need the complete client, including the unbuilt navigation fallback.
+    const legacy = await build({ ...browserOptions, format: 'esm', bundle: true, write: false,
+      entryPoints: [join(source, 'catalog-posts.js')] });
+    save('catalog-client.js', legacy.outputFiles[0].contents);
+    save('catalog-posts.js', 'export * from "' + posts + '";');
     for (const page of pages) {
       let html = read(page + '.html');
       const member = !['guest', 'login', 'privacy'].includes(page);
@@ -52,27 +61,47 @@ export async function buildAssets(dest = output) {
       }
       if (module) {
         let code = module[1] ? read(module[1]) : module[2];
-        code = code.replace(/(['"])\.?\/catalog-client\.js\1/g, JSON.stringify(shared));
-        const src = hashed(page, 'js', await minify(code, 'js', 'esm'));
+        const tags = page === 'index' ? { SQS_TAGS: JSON.stringify({ names: subjectNames, version: subjectVersion }) } : undefined;
+        const usesPosts = code.includes('/catalog-posts.js');
+        code = code.replace(/(['"])\.?\/catalog-(client|posts)\.js\1/g,
+          (_, quote, name) => JSON.stringify(name === 'posts' ? posts : shared));
+        const src = hashed(page, 'js', await minify(code, 'js', 'esm', tags));
         if (module[1]) save(module[1], 'import "' + src + '";');
         html = html.replace(module[0], '');
         if (member) {
-          const early = firstRead(page);
-          head.push('<script>' + early + '</script>', '<link rel="modulepreload" href="' + shared + '">');
+          const early = firstRead(page, page === 'index' ? subjectVersion : '');
+          // Restore the theme before the browser waits for page styles.
+          const theme = html.match(/<script>[\s\S]*?<\/script>/)?.[0];
+          if (!theme?.includes('sqs-theme')) throw new Error('Missing theme for ' + page);
+          html = html.replace(theme, '');
+          head.push('<script>' + early + '</script>', theme, '<link rel="modulepreload" href="' + shared + '">');
+          if (usesPosts) head.push('<link rel="modulepreload" href="' + posts + '">');
         }
         head.push('<script type="module" src="' + src + '"></script>');
       }
+      const headerStyle = html.match(/<style data-header>([\s\S]*?)<\/style>/);
+      if (headerStyle) html = html.replace(headerStyle[0], '');
       const css = [];
       html = html.replace(/<link rel="stylesheet" href="\/([\w-]+\.css)">/g, (_, file) => {
         if (!styles.includes(file)) throw new Error('Unknown stylesheet.');
-        css.push(read(file));
+        if (headerStyle && file !== 'nav.css') css.push(read(file));
         return '';
       });
       const style = html.match(/<style>([\s\S]*?)<\/style>/);
       if (style) {
         const content = await minify([...css, style[1]].join('\n'), 'css');
         const link = member ? '<link rel="stylesheet" href="' + hashed(page, 'css', content) + '">' : '<style>' + content + '</style>';
-        html = html.replace(style[0], () => [...head, link].join('\n'));
+        if (headerStyle) {
+          // The directory search box can paint immediately. The normal
+          // stylesheet still precedes all results and works without JS.
+          const header = await minify(read('nav.css') + '\n' + headerStyle[1], 'css');
+          head.unshift(link.replace('rel="stylesheet"', 'rel="preload" as="style"'));
+          head.splice(3, 0, '<style>' + header + '</style>');
+          const menu = '<script>(' + connectMenu.toString() + ')(document.querySelector("nav.topnav"))</script>';
+          html = html.replace('</header>', () => '</header>' + menu + link);
+        } else if (member) head.splice(2, 0, '<link rel="stylesheet" href="' + common + '">', link);
+        else head.push(link);
+        html = html.replace(style[0], () => head.join('\n'));
       } else if (head.length || css.length) throw new Error('Expected a page stylesheet.');
       for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
         const js = await minify(script[1]);

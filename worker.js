@@ -8,7 +8,7 @@ import { ageFor, attachAvatars, indexSnapshot, bylineIdentity, cleanAdditions, c
 
 import { groupedReads, readBatch } from './d1-reads.js';
 import { InvalidDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, selectedMessagesQuery, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
-import { subjectNames } from './introduction-fields.js';
+import { subjectNames, subjectVersion } from './introduction-fields.js';
 export { MatchRefresher } from './match-refresh.js';
 import { wakeMatches } from './match-refresh.js';
 import { unpackRanking } from './match-matrix.js';
@@ -143,10 +143,10 @@ async function route(request, env, ctx) {
   if (url.pathname.startsWith('/gimg/')) return guestImage(request, env, ctx);
   const avatarAsked = AVATAR_ROUTE.exec(url.pathname);
   if (avatarAsked) return avatar(request, env, ctx, avatarAsked[1], avatarAsked[2]);
-  const code = /^\/(catalog-client|guest|index|home|launches|asks|profile|sunday|radar|network|guests|organizer)\.[a-f0-9]{20}\.(css|js)$/.exec(url.pathname);
+  const code = /^\/(catalog-client|catalog-posts|guest|index|home|launches|asks|profile|sunday|radar|network|guests|organizer)\.[a-f0-9]{20}\.(css|js)$/.exec(url.pathname);
   if (code) {
     if (code[1] !== 'guest' && !await readSession(request, env)
-        && (code[1] !== 'catalog-client' || !await liveGuest(request, env))) return new Response(null, { status: 401 });
+        && (!['catalog-client', 'catalog-posts'].includes(code[1]) || !await liveGuest(request, env))) return new Response(null, { status: 401 });
     const asset = await env.ASSETS.fetch(new URL(url.pathname, request.url));
     const type = code[2] === 'js' ? 'text/javascript' : 'text/css';
     return new Response(asset.body, { status: asset.status, headers: {
@@ -191,6 +191,7 @@ async function route(request, env, ctx) {
     case '/guest.js':
       return script(request, env, url.pathname);
     case '/catalog-client.js':
+    case '/catalog-posts.js':
       // The guests' page draws READMEs with it too, for a guest whose session is live.
       if (!await readSession(request, env) && !await liveGuest(request, env)) return new Response(null, { status: 401 });
       return script(request, env, url.pathname);
@@ -661,7 +662,9 @@ async function directory(request, env) {
     if (canEdit && !doc.demo && person.you) person.subjectRevision = subjectRevisions?.get(id) || 0;
   });
   const editProfileUrl = canEdit && !doc.demo ? '/profile#' + identities.byMember.get(ownId) : null;
-  const subjectChoices = canEdit && !doc.demo ? subjectNames : null;
+  // Bundled clients already have this exact list. Older tabs and the
+  // source preview continue to receive the full set from the server.
+  const subjectChoices = canEdit && !doc.demo ? (asked.get('tags') === subjectVersion || subjectNames) : null;
   return pageData(viewer, doc, { version, canEdit, editProfileUrl, subjectChoices, ...(organizing ? { organizer: true, openReports } : {}), ...page });
 }
 

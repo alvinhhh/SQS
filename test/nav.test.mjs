@@ -231,9 +231,9 @@ test('every signed-in page loads nav.css; the Inbox is gone', () => {
 
 test('one list of pages to return to after signing in, in all three places', () => {
   const fromLogin = read('login.html').match(/if \((\/\^\\\/\(\?:profile[^\n]*?\$\/)\.test\(returnTo\)\)/)[1];
-  const fromDirectory = read('index.html').match(/if \((\/\^\\\/\(\?:profile[^\n]*?\$\/)\.test\(returnTo \|\| ''\)\)/)[1];
   assert.equal(fromLogin, String(RETURNABLE));
-  assert.equal(fromDirectory, String(RETURNABLE));
+  assert.match(read('index.html'), /import \{ RETURNABLE, .*from '\/catalog-client\.js'/);
+  assert.ok(read('index.html').includes("if (RETURNABLE.test(returnTo || ''))"));
   const hex = 'c'.repeat(64);
   for (const ok of ['/profile#' + hex, '/launches', '/launches#new', '/launches#new-12', '/launches#7', '/launches#7-comments',
     '/times', '/times#2026-11-29', '/sunday#2026-11-29', '/local', '/local#trips', '/radar#me', '/asks', '/asks#archive',

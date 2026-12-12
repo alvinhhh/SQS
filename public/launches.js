@@ -1,4 +1,4 @@
-import { authorLabel, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { authorLabel, button, commentLabel, commentThread, confirming, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, readLaunches, renderTree, reportControl, requestJSON, sending, setBusy, showMessage, showRetry, voteControl, submitButton, updateComposer, updateItem, wireChrome } from './catalog-posts.js';
 
 // One page, three things it can show, chosen by the part of the address after the #:
 //   nothing      everyone's launches, newest first

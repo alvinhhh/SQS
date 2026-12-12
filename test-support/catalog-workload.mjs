@@ -54,7 +54,7 @@ export function sampleCatalog(count = 169) {
   return { doc: { students, messageMatches, messageMatchReasons, optOut: [] }, saved };
 }
 
-async function populate(sqlite, saved) {
+async function populate(sqlite, saved, storedTrees) {
   const record = sqlite.prepare('INSERT INTO catalog_messages VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (const [i, p] of saved.entries()) {
     const ids = [id(50000 + i)];
@@ -69,8 +69,13 @@ async function populate(sqlite, saved) {
     if (i < 7) sqlite.prepare('INSERT INTO member_subjects VALUES (?, ?, 1)').run(id(i), '["Robotics","Design"]');
     if (i < 6) sqlite.prepare("INSERT INTO additions VALUES (?, '[]', '[]', 1, ?)").run(id(i), i === 3 ? '["location"]' : '[]');
     if (i < 2) {
-      sqlite.prepare("INSERT INTO member_pages(member_id, readme) VALUES (?, '# Example project')").run(id(i));
-      sqlite.prepare("INSERT INTO member_launches(member_id, request_id, day, title, body) VALUES (?, 'one', ?, ?, 'Test release')").run(id(i), day, 'New tool ' + i);
+      // The normal read uses an existing rendered tree. Set BENCH_REBUILD
+      // to exercise older posts whose Markdown needs to be parsed again.
+      const rendered = storedTrees ? 1 : 0;
+      sqlite.prepare('INSERT INTO member_pages(member_id, readme, tree, rendered) VALUES (?, ?, ?, ?)')
+        .run(id(i), i ? '# Example project' : '', i ? '[{"t":"h1","a":{},"c":["Example project"]}]' : '[]', rendered);
+      sqlite.prepare("INSERT INTO member_launches(member_id, request_id, day, title, body, tree, rendered) VALUES (?, 'one', ?, ?, 'Test release', ?, ?)")
+        .run(id(i), day, 'New tool ' + i, '[{"t":"p","a":{},"c":["Test release"]}]', rendered);
       sqlite.prepare("INSERT INTO profile_updates(member_id, request_id, day, body) VALUES (?, 'one', ?, 'Testing the first build')").run(id(i), day);
     }
     if (i < 3) {
@@ -89,12 +94,12 @@ async function populate(sqlite, saved) {
   sqlite.prepare('INSERT INTO follows VALUES (?, ?, ?)').run(id(0), id(1), now);
 }
 
-export async function workload({ count = 169, onRead, bindingMs = 0, published = false, assets = new URL('../public/', import.meta.url) } = {}) {
+export async function workload({ count = 169, onRead, bindingMs = 0, published = false, storedTrees = true, assets = new URL('../public/', import.meta.url) } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   const db = d1Adapter(sqlite);
   await ensureCatalog(db);
   const { doc, saved } = sampleCatalog(count);
-  await populate(sqlite, saved);
+  await populate(sqlite, saved, storedTrees);
   const raw = Buffer.from(JSON.stringify(doc));
   const sha256 = createHash('sha256').update(raw).digest('hex');
   // Keep the same rankings on both sides of a release comparison, but pay

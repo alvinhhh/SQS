@@ -94,6 +94,21 @@
     footer .side { flex-direction: row; gap: 14px; margin-bottom: 8px; }
   }
 .starter {margin-top:20px;padding-top:10px;border-top:3px solid var(--ink);font-size:14px}.starter > a,.starter details {display:block;margin:8px 0}.starter del {color:var(--quiet)}
+  /* A one-line pointer, such as the Feed's to the latest edition of The Sidequest Times. */
+  .dispatch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    max-width: 66ch;
+    margin: 18px 0 0;
+    padding: 8px 0;
+    border-top: 1px solid var(--ink);
+    border-bottom: 1px solid var(--ink);
+    font-size: 14px;
+  }
+  .dispatch .dispatch-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+  .dispatch a { font-weight: 700; }
 </style>
 <script>
   // Apply a remembered light or dark choice before anything is drawn.

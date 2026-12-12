@@ -1,13 +1,14 @@
 // Inline just the current page's first GET ahead of the blocking stylesheet.
 // Never put searches, directory keys or filter values in asset names or URLs.
 const routes = {
-  index: hash => {
+  index: (hash, tags) => {
     if (sessionStorage.getItem('sqs-return')) return;
     const values = new URLSearchParams(hash);
     const query = {};
     if (values.get('s')) query.s = values.get('s');
     const sort = values.get('sort');
     if (['new', 'az', 'you'].includes(sort)) query.sort = sort;
+    if (tags) query.tags = tags;
     return ['directory', query];
   },
   home: hash => {
@@ -53,7 +54,7 @@ function startRead(route) {
   globalThis.sqsFirstRead = { path, params, response, controller, timer, navigation, finish };
 }
 
-export function firstRead(page) {
+export function firstRead(page, tags = '') {
   if (!Object.hasOwn(routes, page)) throw new Error('Missing initial route.');
-  return 'try{(' + startRead.toString() + ')((' + routes[page].toString() + ')(location.hash.slice(1)))}catch{}';
+  return 'try{(' + startRead.toString() + ')((' + routes[page].toString() + ')(location.hash.slice(1),' + JSON.stringify(tags) + '))}catch{}';
 }

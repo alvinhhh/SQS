@@ -27,7 +27,7 @@ intro in full, searchable by subject, with their links and any contact details t
 | `public/index.html` | The directory page. |
 | `public/profile.html`, `public/profile.js` | A member's page: README, projects and updates, with the editors for each. |
 | `public/network.html`, `public/network.js` | Networking at `/network`: who members know, who they want to meet, and private intro requests. |
-| `public/catalog-client.js` | Builds a README from the tree the server sends; shared navigation (`mountNav()`) and API requests. Member content never enters the page as HTML. |
+| `public/catalog-client.js`, `public/catalog-posts.js` | The posts module handles README trees, launch votes and update editors. The smaller client handles shared navigation (`mountNav()`) and API requests. Member content never enters the page as HTML. |
 | `public/nav.css` | Shared styles for the five-place site navigation, global search box, and masthead switchers. |
 | `profiles.js` | Storage and checks for pages, projects and updates. Every write belongs to the signed-in member. |
 | `network.js` | Storage, grouping, wishlist matching and double opt-in intro requests for Networking. |
@@ -469,7 +469,8 @@ Run each command with `-- --json` for machine-readable results.
 | `npm run bench:browser` | Time to first results, paint, layout shift, browser work, heap, requests and compressed body bytes for six navigations |
 
 `BENCH_ROUNDS` controls repetitions. `BENCH_MEMBERS` changes the API and matching
-fixtures. The browser defaults to 390 pixels wide, 70 ms simulated round-trip
+fixtures. Set `BENCH_REBUILD=1` to exercise legacy Markdown records without stored trees.
+The browser defaults to 390 pixels wide, 70 ms simulated round-trip
 delay and 5 ms per storage call. Set `BENCH_WIDTH`, `BENCH_RTT`, `BENCH_DB_MS`,
 `BENCH_CPU` (slowdown factor) and `BENCH_KBPS` to vary those conditions.
 Image responses in the browser use small placeholders. The picture benchmark

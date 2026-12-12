@@ -1,4 +1,4 @@
-import { afterSave, avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, showRetry, submitButton, updateComposer, updateItem, wireChrome } from './catalog-client.js';
+import { afterSave, avatar, button, confirming as confirmingWhile, element, externalLink, field, flair, hiddenNotice, issueLine, pageLink, renderTree, reportControl, requestJSON, sending as sendingWhile, setBusy, showMessage, showRetry, submitButton, updateComposer, updateItem, wireChrome } from './catalog-posts.js';
 
 const byId = (id) => document.getElementById(id);
 const MAX_PROJECTS = 12;

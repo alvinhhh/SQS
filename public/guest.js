@@ -8,7 +8,7 @@ const OPENING_LABELS = { role: 'Role', investing: 'Investing', mentoring: 'Mento
 const STATUS_LABELS = { open: 'Waiting for an answer', accepted: 'Accepted', declined: 'Declined', blocked: 'Declined' };
 const when = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
-let ui = null;          // catalog-client.js, loaded once the guest is signed in
+let ui = null;          // catalog-posts.js, loaded once the guest is signed in
 let loading;
 let shown = null;       // replaced on every route so late answers are dropped
 
@@ -512,7 +512,7 @@ async function start() {
     }
     signInToken = null;
     try {
-      ui = await import('/catalog-client.js');
+      ui = await import('/catalog-posts.js');
     } catch {
       throw new Error('Could not load the page. Reload and try again.');
     }

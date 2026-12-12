@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/comments.css">
 <link rel="stylesheet" href="/identity.css">
 <link rel="stylesheet" href="/nav.css">
-<style>
+<style data-header>
   /* Layout: one two-column register, top to bottom. The narrow left column is the record
      (who they are), the wide right column is their own words. Ink on paper, heavy rules,
      and a single highlighter that marks whatever you are filtering or searching for. */
@@ -88,6 +88,18 @@
   .subject sup { margin-left: 2px; font-size: 0.65em; line-height: 0; color: var(--quiet); }
   .subject[aria-pressed="true"] sup { color: inherit; }
 
+  @media (max-width: 599px) {
+    .page { padding: 32px 18px 72px; }
+    .row { display: block; }
+    .top { padding-bottom: 28px; }
+    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin-bottom: 22px; }
+    h1 { flex: 1 0 100%; font-size: 44px; }
+    #q { font-size: 20px; }
+    .status { margin-top: 12px; }
+    .tools { flex: 1 0 100%; margin-top: 10px; }
+  }
+</style>
+<style>
   /* ---------- the register ---------- */
   #list { margin: 0; padding: 0; list-style: none; }
   .entry, #empty { border-top: 2px solid var(--ink); padding: 16px 0 44px; }
@@ -187,14 +199,6 @@
   footer .side button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 
   @media (max-width: 599px) {
-    .page { padding: 32px 18px 72px; }
-    .row { display: block; }
-    .top { padding-bottom: 28px; }
-    .top .side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; margin-bottom: 22px; }
-    h1 { flex: 1 0 100%; font-size: 44px; }
-    #q { font-size: 20px; }
-    .status { margin-top: 12px; }
-    .tools { flex: 1 0 100%; margin-top: 10px; }
     .entry, #empty { padding-bottom: 32px; }
     .facts { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
     .facts .flair { margin-bottom: 0; }
@@ -269,19 +273,22 @@
 </div>
 
 <script type="module">
-import { avatar, commentThread, externalLink, flair, mountNav, reportControl, requestJSON, showRetry, wireLogout } from '/catalog-client.js';
+import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, reportControl, requestJSON, showRetry, wireLogout } from '/catalog-client.js';
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
-  // Someone who followed a link to a page of the site and had to sign in first is taken on to it. Same list as RETURNABLE in catalog-client.js.
+  // Continue to the original member page after sign-in.
   try {
     var returnTo = sessionStorage.getItem('sqs-return');
-    if (/^\/(?:profile#[0-9a-f]{64}|launches(?:#(?:\d{1,16}(?:-comments)?|new(?:-\d{1,16})?))?|(?:times|sunday)(?:#\d{4}-\d{2}-\d{2})?|(?:local|radar)(?:#(?:cities|trips|me))?|asks(?:#(?:archive|new(?:-\d{1,16})?))?|guests(?:#(?:board|requests|waiting|new|\d{1,16}))?|network(?:#(?:wishlist|requests|add-contact|add-wish))?|(?:feed|home)(?:#(?:following|saved))?|organizer)$/.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
+    if (RETURNABLE.test(returnTo || '')) { sessionStorage.removeItem('sqs-return'); location.replace(returnTo); return; }
   } catch (e) {}
 
   // What the reader has asked for. An empty sort lets the server choose: "For you" when the
   // reader has a ranking of their own, otherwise newest first.
-  var state = { q: '', subject: '', sort: '' };
+  // The search box can be used before the module finishes downloading.
+  var state = { q: $('q').value || '', subject: '', sort: '' };
+  // The asset build replaces this with the current subject names and revision.
+  const bundledTags = typeof SQS_TAGS === 'undefined' ? null : SQS_TAGS;
   // What the server last sent: one or more pages of summaries, plus the totals around them.
   var view = { entries: [], total: 0, matched: 0, more: false, page: 0, version: '', canRank: false,
                listed: true, demo: false, sort: 'new', subjects: [] };
@@ -310,16 +317,18 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
     return node;
   }
 
-  function termsOf(text) { return text.trim().split(/\s+/).filter(Boolean); }
-
-  // Returns the text with search terms wrapped in <mark>. Built from text nodes, never HTML.
-  function highlight(text, terms) {
-    var frag = document.createDocumentFragment();
-    text = String(text || '');
-    if (!terms.length) { frag.append(text); return frag; }
-    var pattern = terms.slice().sort(function (a, b) { return b.length - a.length; })
+  function termsOf(text) {
+    var pattern = text.trim().split(/\s+/).filter(Boolean).sort(function (a, b) { return b.length - a.length; })
       .map(function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|');
-    text.split(new RegExp('(' + pattern + ')', 'gi')).forEach(function (part, i) {
+    return pattern ? new RegExp('(' + pattern + ')', 'gi') : null;
+  }
+
+  // Plain strings are appended as text. Compile one pattern per result page.
+  function highlight(text, terms) {
+    text = String(text || '');
+    if (!terms) return text;
+    var frag = document.createDocumentFragment();
+    text.split(terms).forEach(function (part, i) {
       if (!part) return;
       frag.append(i % 2 ? el('mark', '', part) : part);
     });
@@ -359,6 +368,7 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
     if (state.q.trim()) params.set('q', state.q.trim());
     if (state.subject) params.set('s', state.subject);
     if (state.sort) params.set('sort', state.sort);
+    if (bundledTags) params.set('tags', bundledTags.version);
     if (!fromTheTop) params.set('page', view.page + 1);
     try {
       var data = await requestJSON('/api/directory', {
@@ -366,6 +376,7 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
         validate: value => Array.isArray(value.entries) && Array.isArray(value.subjects) && typeof value.version === 'string',
       });
       if (controller !== listRequest) return false;
+      if (data.subjectChoices === true) data.subjectChoices = bundledTags.names;
       // The roster version does not change when a member deletes contact
       // details. Refresh those too, even when the row keys stayed the same.
       if (fromTheTop || data.version !== view.version) {
@@ -1142,7 +1153,7 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
   var lastSubjects, lastFilter;
   function render(appended) {
     var terms = termsOf(state.q);
-    var filtered = Boolean(terms.length || state.subject);
+    var filtered = Boolean(terms || state.subject);
 
     // The subject index: alphabetical, like the back of a book, with how many people each has.
     var index = $('subjects');

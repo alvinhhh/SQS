@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 import { parseHTML } from 'linkedom';
+import { subjectNames, subjectVersion } from '../introduction-fields.js';
 import { buildAssets } from '../scripts/build-assets.mjs';
 import { firstRead } from '../scripts/first-read.mjs';
 import { requestJSON } from '../public/catalog-client.js';
@@ -53,12 +54,19 @@ test('member HTML ships a usable header, nonced bootstrap and content-addressed 
     assert.ok(html.indexOf('sqsFirstRead') > 0 && html.indexOf('sqsFirstRead') < html.indexOf('rel="stylesheet"'));
     const resources = [...document.querySelectorAll('link[rel="stylesheet"],link[rel="modulepreload"],script[src]')]
       .map(el => el.getAttribute('href') || el.getAttribute('src'));
-    assert.equal(resources.length, 3);
+    const posts = ['/launches', '/profile', '/times'].includes(path);
+    assert.equal(resources.length, path === '/' ? 3 : posts ? 5 : 4);
+    assert.equal(resources.some(url => url.startsWith('/catalog-posts.')), posts);
     for (const resource of resources) assert.ok(hashes.has(resource), resource);
     const bytes = gzipSync(html).length;
     if (path === '/') {
-      assert.ok(bytes < 2300, 'directory markup: ' + bytes);
-      assert.ok(bytes + resources.reduce((sum, url) => sum + hashes.get(url), 0) < 24900, 'directory code and markup');
+      const preload = document.querySelector('link[rel="preload"][as="style"]');
+      assert.equal(preload.getAttribute('href'), document.querySelector('link[rel="stylesheet"]').getAttribute('href'));
+      assert.ok(document.querySelector('head style').textContent.includes('.topnav'));
+      assert.ok(html.indexOf('</header>') < html.indexOf('rel="stylesheet"'));
+      assert.ok(html.indexOf('rel="stylesheet"') < html.indexOf('id="list"'));
+      assert.ok(bytes < 4000, 'directory markup and header CSS: ' + bytes);
+      assert.ok(bytes + resources.reduce((sum, url) => sum + hashes.get(url), 0) < 23000, 'directory code and markup');
     }
     assert.doesNotMatch(await (await anonymous(path)).text(), /sqsFirstRead/);
   }
@@ -68,7 +76,9 @@ test('member HTML ships a usable header, nonced bootstrap and content-addressed 
     assert.doesNotMatch(await response.text(), /sqsFirstRead/);
   }
   assert.equal((await sample.request('/catalog-client.js')).headers.get('Cache-Control'), 'no-store');
-  assert.match(output('catalog-client.js').toString(), /^export \* from "\/catalog-client\./);
+  const legacy = await import('data:text/javascript;base64,' + output('catalog-client.js').toString('base64'));
+  for (const name of ['renderTree', 'voteControl', 'requestJSON', 'layoutNav']) assert.equal(typeof legacy[name], 'function');
+  assert.match(output('catalog-posts.js').toString(), /^export \* from "\/catalog-posts\./);
   assert.equal((await sample.api('/api/directory')).headers.get('Cache-Control'), 'no-store');
 });
 
@@ -85,6 +95,15 @@ function begin(page, hash = '', storage = {}) {
   runInNewContext(firstRead(page), context);
   return { early: context.sqsFirstRead, calls, state: document.documentElement.dataset };
 }
+
+test('only clients with the matching subject revision reuse bundled tag choices', async t => {
+  const sample = await workload({ published: true });
+  t.after(sample.close);
+  const choices = async tags => (await (await sample.api('/api/directory', { tags })).json()).subjectChoices;
+  assert.equal(await choices(subjectVersion), true);
+  assert.deepEqual(await choices('old'), subjectNames);
+  assert.deepEqual(await choices(''), subjectNames);
+});
 
 test('bootstrap fetches only the initial route and puts searches and keys in headers', () => {
   for (const [page, hash, path, query, storage] of [

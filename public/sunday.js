@@ -1,4 +1,4 @@
-import { authorLabel, commentLabel, element, flair, linkedText, pageLink, readLaunches, showMessage, showRetry, voteControl, wireChrome } from './catalog-client.js';
+import { authorLabel, commentLabel, element, flair, linkedText, pageLink, readLaunches, showMessage, showRetry, voteControl, wireChrome } from './catalog-posts.js';
 
 // The Sidequest Times, a weekly edition of what members shipped (at /times; /sunday still works):
 //   #              the latest edition

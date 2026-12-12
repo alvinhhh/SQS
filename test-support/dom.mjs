@@ -1,22 +1,25 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createContext, runInContext } from 'node:vm';
+import { buildSync } from 'esbuild';
+import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 
 // Run the actual shared client in each page's own DOM and network context.
 const pageSource = name => readFileSync(new URL('../public/' + name, import.meta.url), 'utf8');
-const source = pageSource('catalog-client.js');
-const names = [...source.matchAll(/^export (?:async )?(?:function|const|class) (\w+)/gm)].map(match => match[1]);
-const client = '(() => {\n' + source.replace(/^export /gm, '') + '\nreturn {' + names.join(',') + '}; })()';
+const client = buildSync({
+  entryPoints: [fileURLToPath(new URL('../public/catalog-posts.js', import.meta.url))],
+  bundle: true, write: false, format: 'iife', globalName: 'catalog', target: 'es2022',
+}).outputFiles[0].text + '\ncatalog;';
 
 export function runPage(script, globals) {
   const context = createContext({ AbortController, URL, URLSearchParams, crypto, ...globals });
   const api = runInContext(client, context);
   context.client = { ...api };
-  for (const name of names) if (name in globals) context.client[name] = globals[name];
-  runInContext("'use strict';\n" + script.replace(/^import \{ (.+) \} from ['"].*catalog-client\.js['"];$/m,
+  for (const name of Object.keys(api)) if (name in globals) context.client[name] = globals[name];
+  runInContext("'use strict';\n" + script.replace(/^import \{ (.+) \} from ['"].*catalog-(?:client|posts)\.js['"];$/m,
     (_, bindings) => 'const { ' + bindings.replaceAll(' as ', ': ') + ' } = client;')
-    .replace("await import('/catalog-client.js')", 'await Promise.resolve(client)'), context);
+    .replace("await import('/catalog-posts.js')", 'await Promise.resolve(client)'), context);
   return api;
 }
 

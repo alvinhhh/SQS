@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
 import { MAX_IMAGES, MAX_VIDEOS, README_TAGS, renderReadme, videoAddress } from '../readme.js';
 import { imageAddress } from '../image-proxy.js';
-import { linkedText, renderTree } from '../public/catalog-client.js';
+import { linkedText, renderTree } from '../public/catalog-posts.js';
 import { previewBanner, previewRequestAllowed } from '../scripts/preview-http.mjs';
 
 function browser(t) {
