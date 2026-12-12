@@ -89,7 +89,7 @@ async function populate(sqlite, saved) {
   sqlite.prepare('INSERT INTO follows VALUES (?, ?, ?)').run(id(0), id(1), now);
 }
 
-export async function workload({ count = 169, onRead, bindingMs = 0, assets = new URL('../public/', import.meta.url) } = {}) {
+export async function workload({ count = 169, onRead, bindingMs = 0, published = false, assets = new URL('../public/', import.meta.url) } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   const db = d1Adapter(sqlite);
   await ensureCatalog(db);
@@ -97,6 +97,17 @@ export async function workload({ count = 169, onRead, bindingMs = 0, assets = ne
   await populate(sqlite, saved);
   const raw = Buffer.from(JSON.stringify(doc));
   const sha256 = createHash('sha256').update(raw).digest('hex');
+  // Keep the same rankings on both sides of a release comparison, but pay
+  // for reading the signed-in viewer's real overlay when the schema has one.
+  if (published && sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name='member_matches'").get()) {
+    const publish = sqlite.prepare('INSERT INTO member_matches VALUES (?, ?, ?)');
+    for (const member of [...doc.students, ...saved]) {
+      const matches = member.matches || doc.messageMatches[member.id];
+      const reasons = member.matchReasons || doc.messageMatchReasons[member.id];
+      publish.run(member.id, sha256, JSON.stringify(matches.map(peer => [peer, MATCH_REASONS.indexOf(reasons[peer]) + 1])));
+    }
+    sqlite.exec("INSERT INTO catalog_meta VALUES ('match_generation', 'aabbccdd00112233445566778899aabb')");
+  }
   const files = new Map();
   async function query(statements, method, fn) {
     if (bindingMs) await delay(bindingMs);

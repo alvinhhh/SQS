@@ -1,3 +1,4 @@
+import { pacificIsoDay } from './calendar-day.js';
 import { readBatch } from './d1-reads.js';
 // Sunday Ship Log: auto-compiles each Monday-to-Sunday week's existing launches,
 // launch updates, and progress updates into a weekly Sidequest Sundays issue.
@@ -68,14 +69,8 @@ export function sundayWeekOf(date) {
 }
 
 export function pacificTodayDate(now = Date.now()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Los_Angeles',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(now));
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return makeUtcDate(Number(map.year), Number(map.month), Number(map.day));
+  const [year, month, day] = pacificIsoDay(now).split('-').map(Number);
+  return makeUtcDate(year, month, day);
 }
 
 function emptyIssue(meta, totalIssues = 0) {
@@ -102,11 +97,8 @@ function emptyIssue(meta, totalIssues = 0) {
   };
 }
 
-// Compiles the weekly Sunday Ship Log issue and archive index from existing tables.
-export async function sundayIssue(db, ownId, members, byline, { week = '', now = Date.now(), profileUrl = () => null, prepareBylines } = {}) {
-  const who = ownId || '';
-
-  const archive = await readBatch(db, [
+function issueDays(db, who) {
+  return readBatch(db, [
     db.prepare(`SELECT l.member_id AS memberId, l.day, COUNT(*) AS n FROM member_launches l
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')}
        GROUP BY l.member_id, l.day`).bind(who),
@@ -118,6 +110,27 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
        WHERE u.deleted = 0 AND ${SHOWN_UPDATE} AND ${notHidden('update', 'u.seq')}
        GROUP BY u.member_id, u.day`).bind(who),
   ]);
+}
+
+// The home page needs only the date, never the body or images of an issue.
+export async function latestWeekLabel(db, ownId, members) {
+  const archive = await issueDays(db, ownId || '');
+  let latest = null;
+  for (const group of archive) {
+    for (const row of group.results) {
+      if (!members.has(row.memberId)) continue;
+      const day = parseCatalogDay(row.day);
+      if (day && (!latest || day > latest)) latest = day;
+    }
+  }
+  return latest ? sundayWeekOf(latest).weekLabel : null;
+}
+
+// Compiles the weekly Sunday Ship Log issue and archive index from existing tables.
+export async function sundayIssue(db, ownId, members, byline, { week = '', now = Date.now(), profileUrl = () => null, prepareBylines } = {}) {
+  const who = ownId || '';
+
+  const archive = await issueDays(db, who);
   const buckets = new Map();
   const bucketFor = (dayText) => {
     const parsed = parseCatalogDay(dayText);

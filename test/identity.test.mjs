@@ -125,10 +125,11 @@ async function fixture(t) {
     const payload = Buffer.from(JSON.stringify({ id, name: 'user' + id, sid: randomBytes(24).toString('base64url'), guild: 'guild', role: '', exp: Date.now() + 3600000 })).toString('base64url');
     return 'sqs_session=' + payload + '.' + createHmac('sha256', env.SESSION_SECRET).update(payload).digest('base64url');
   };
-  async function request(path, { member = '42', method = 'GET', body, query } = {}) {
+  async function request(path, { member = '42', method = 'GET', body, query, accept } = {}) {
     const response = await worker.fetch(new Request(origin + path, { method, headers: {
       'X-Catalog-Page': '1', 'Sec-Fetch-Site': 'same-origin',
       ...(member ? { Cookie: cookie(member) } : {}),
+      ...(accept ? { Accept: accept } : {}),
       ...(query ? { 'X-Catalog-Query': new URLSearchParams(query).toString() } : {}),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), env, { waitUntil() {} });
@@ -262,4 +263,31 @@ test('launch bylines and comments carry the author\'s flair and picture', async 
   const plain = (await other.json()).comments.at(-1);
   assert.equal(plain.authorFlair, undefined);
   assert.ok(!('member_id' in plain));
+});
+
+test('an avatar negotiates WebP once, falls back to the same PNG, and respects format opt-outs', async t => {
+  const f = await fixture(t);
+  const key = await profileKey('42');
+  const url = '/avatar/' + key + '/' + HASH;
+  await saveAvatar(f.db, '42', key, HASH);
+  let support = true;
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (address, { signal }) => {
+    const webp = address.endsWith('.webp?size=128');
+    requests.push({ webp, signal });
+    if (webp && !support) return new Response(null, { status: 404 });
+    return new Response('picture', { headers: { 'Content-Type': webp ? 'image/webp' : 'image/png' } });
+  });
+  const first = await f.request(url, { accept: 'image/avif,image/webp,*/*' });
+  assert.equal(first.headers.get('Content-Type'), 'image/webp');
+  assert.equal(first.headers.get('Cache-Control'), 'no-store');
+  assert.equal(await first.text(), 'picture');
+  support = false;
+  const next = await f.request(url, { accept: 'image/webp' });
+  assert.equal(next.headers.get('Content-Type'), 'image/png');
+  assert.equal(requests[1].signal, requests[2].signal);
+  await f.request(url, { accept: 'image/webp;q=0, image/png' });
+  await saveAvatar(f.db, '42', key, 'a_' + HASH);
+  await f.request('/avatar/' + key + '/a_' + HASH, { accept: 'image/webp' });
+  assert.deepEqual(requests.map(r => r.webp), [true, true, false, false, false]);
 });

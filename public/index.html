@@ -91,6 +91,11 @@
   /* ---------- the register ---------- */
   #list { margin: 0; padding: 0; list-style: none; }
   .entry, #empty { border-top: 2px solid var(--ink); padding: 16px 0 44px; }
+  /* Let the browser skip distant rows while keeping them in find and tab
+     order. The owner's controls can extend outside their row. */
+  @media screen {
+    #list > .peer { content-visibility: auto; contain-intrinsic-block-size: auto 320px; }
+  }
   .entry:first-child, #list:empty + #empty { border-top-width: 5px; }
   .entry h2 { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; letter-spacing: -0.025em; overflow-wrap: anywhere; }
   .facts { display: flex; flex-direction: column; margin-top: 6px; font-size: 14px; line-height: 1.45; color: var(--quiet); overflow-wrap: anywhere; }
@@ -544,7 +549,7 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
   }
 
   function entry(person, terms) {
-    var li = el('li', 'entry row');
+    var li = el('li', person.you ? 'entry row' : 'entry row peer');
 
     // Left: the record.
     var side = el('div', 'side');
@@ -1134,21 +1139,31 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
     return li;
   }
 
+  var lastSubjects, lastFilter;
   function render(appended) {
     var terms = termsOf(state.q);
     var filtered = Boolean(terms.length || state.subject);
 
     // The subject index: alphabetical, like the back of a book, with how many people each has.
     var index = $('subjects');
-    index.textContent = '';
-    view.subjects.forEach(function (pair) { index.append(subjectButton(pair[0], pair[1])); });
+    var subjects = JSON.stringify(view.subjects);
+    if (subjects !== lastSubjects) {
+      index.replaceChildren(...view.subjects.map(function (pair) { return subjectButton(pair[0], pair[1]); }));
+      lastSubjects = subjects;
+    } else if (state.subject !== lastFilter) {
+      view.subjects.forEach(function (pair, i) {
+        index.children[i].setAttribute('aria-pressed', String(pair[0] === state.subject));
+      });
+    }
+    lastFilter = state.subject;
 
     var list = $('list');
-    if (!appended) {
-      list.textContent = '';
-      if (!filtered && !view.listed && view.total) list.append(notListedRow());
+    var rows = (appended || view.entries).map(function (person) { return entry(person, terms); });
+    if (appended) list.append(...rows);
+    else {
+      if (!filtered && !view.listed && view.total) rows.unshift(notListedRow());
+      list.replaceChildren(...rows);
     }
-    (appended || view.entries).forEach(function (person) { list.append(entry(person, terms)); });
 
     $('pager').hidden = !view.more;
     $('pager-text').textContent = 'Loading more';
@@ -1163,7 +1178,6 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
       button.setAttribute('aria-pressed', String(button.dataset.sort === view.sort));
     });
     $('shot').hidden = !(view.top5 && view.top5.peers && view.top5.peers.length);
-    mountNav($('theme'));   // Once: the shared site links.
     // Academy staff and moderators: the organizer view, with how many reported posts wait.
     $('organizer-link').hidden = !view.organizer;
     $('organizer-link').textContent = 'Organizer' + (view.openReports ? ' (' + view.openReports + (view.openReports === 1 ? ' report)' : ' reports)') : '');
@@ -1205,7 +1219,10 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
     cancelDetails();
     $('pager').hidden = true;
     clearTimeout(typing);
-    typing = setTimeout(update, 250);
+    typing = setTimeout(update, state.q ? 250 : 0);
+  });
+  $('q').addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' && !event.isComposing && typing != null) update();
   });
   $('clear').addEventListener('click', clearFilters);
   $('clear-empty').addEventListener('click', clearFilters);
@@ -1356,7 +1373,10 @@ import { avatar, commentThread, externalLink, flair, mountNav, reportControl, re
 
   readHash();
   writeHash();
-  load(true);
+  // The built page can wire the menu before the first response arrives.
+  var started = Boolean(globalThis.sqsFirstRead);
+  if (started) mountNav($('theme'), { initial: globalThis.sqsFirstRead.navigation });
+  load(true).then(function () { if (!started) mountNav($('theme'), { initial: view.navigation }); });
 })();
 </script>
 </body>

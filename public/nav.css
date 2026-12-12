@@ -3,6 +3,11 @@
    right column (.topnav), leaving the left column (.site-nav) short and calm like main with only
    the reader's own links and page tools. Sub-views (.subnav) sit directly underneath Row 1. */
 
+/* Reserve space for the first results so the footer does not briefly
+   take their place. A short or failed result needs no extra space. */
+:root[data-reading] .page-content { min-height: calc(100vh - 24px); min-height: calc(100svh - 24px); }
+.site-nav #theme:empty::before { content: '\00a0'; }
+
 /* ---------- left column: compact utility links only ---------- */
 nav.site-nav, div.site-nav {
   display: block;
@@ -14,6 +19,7 @@ nav.site-nav, div.site-nav {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
+  min-height: 1.5em;
   font-size: 14px;
 }
 .site-nav .nav-meta > * { display: inline-block; width: auto; margin: 0; color: var(--quiet); font-size: 14px; }
@@ -134,6 +140,7 @@ nav.site-nav, div.site-nav {
 /* ---------- narrow screens: compact search + Menu on one line ---------- */
 @media (max-width: 599px) {
   nav.site-nav, div.site-nav { margin-top: 8px; }
+  .top .side .site-nav:has(#write) { flex-basis: 100%; }
   .site-nav .nav-meta { flex-direction: row; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
   .site-nav .nav-meta > * { font-size: 13px; }
   .topnav { display: block; margin: 0 0 16px; padding-bottom: 12px; }

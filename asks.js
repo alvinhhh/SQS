@@ -1,3 +1,4 @@
+import { catalogDay } from './calendar-day.js';
 // Asks & Offers board: short, auto-expiring (14-day) posts where members ask for feedback,
 // intros or collaborators, or offer ways they can help the cohort.
 // Every write takes the member id from the verified session, never from the browser.
@@ -10,7 +11,6 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
 const conflict = { status: 409, message: 'This changed in another tab. Reload before saving again.' };
 const missing = { status: 404, message: 'That post is unavailable.' };
-const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', year: '2-digit' });
 const changed = (result) => Number(result.meta && result.meta.changes) === 1;
 const wholeNumber = (value, least) => Number.isSafeInteger(value) && value >= least;
 
@@ -67,7 +67,7 @@ function readAskRow(row, now) {
     expires,
     daysLeft,
     expired,
-    ...(Number(row.expires) - ASK_TTL_MS > Number(row.created) ? { renewedDay: pacificDate.format(new Date(Number(row.expires) - ASK_TTL_MS)) } : {}),
+    ...(Number(row.expires) - ASK_TTL_MS > Number(row.created) ? { renewedDay: catalogDay(new Date(Number(row.expires) - ASK_TTL_MS)) } : {}),
     resolved,
     kind: row.kind,
     title: row.title,
@@ -145,7 +145,7 @@ export async function createAsk(db, memberId, input, now = Date.now()) {
     return { status: 400, message: `You can have up to ${MAX_OPEN_ASKS} active posts at once. Resolve or delete one first.` };
   }
 
-  const day = pacificDate.format(new Date(now));
+  const day = catalogDay(new Date(now));
   const expires = now + ASK_TTL_MS;
   await db.prepare(
     `INSERT INTO member_asks (member_id, request_id, day, created, expires, kind, title, body, project_id)

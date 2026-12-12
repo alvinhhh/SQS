@@ -10,13 +10,13 @@
 // member whose page it is can take any vouch off it. A vouch follows the page's switch: on a page
 // set to "Only you" only its owner sees them. Vouches can be reported and hidden like any post.
 
+import { catalogDay } from './calendar-day.js';
 import { notHidden } from './moderation.js';
 
 export const MAX_COAUTHORS = 5;
 export const MAX_VOUCH = 400;
 export const MAX_VOUCHES_GIVEN = 100;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
-const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', year: '2-digit' });
 const missingLaunch = { status: 404, message: 'This launch is unavailable.' };
 
 // ---------- co-authors ----------
@@ -112,7 +112,7 @@ export async function saveVouch(db, voucherId, voucheeId, input, now = Date.now(
   const count = await db.prepare('SELECT COUNT(*) AS n FROM vouches WHERE voucher_id = ?').bind(voucherId).first();
   if (Number(count.n) >= MAX_VOUCHES_GIVEN) return { status: 409, message: `You can vouch for up to ${MAX_VOUCHES_GIVEN} members.` };
   const added = await db.prepare(`INSERT INTO vouches (voucher_id, vouchee_id, body, day, created, updated) SELECT ?, ?, ?, ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED} AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs') AND (SELECT COUNT(*) FROM vouches WHERE voucher_id = ?) < ?
-    ON CONFLICT(voucher_id, vouchee_id) DO NOTHING`).bind(voucherId, voucheeId, body, pacificDate.format(new Date(now)), now, now, voucherId, voucheeId, voucheeId, voucherId, MAX_VOUCHES_GIVEN).run();
+    ON CONFLICT(voucher_id, vouchee_id) DO NOTHING`).bind(voucherId, voucheeId, body, catalogDay(now), now, now, voucherId, voucheeId, voucheeId, voucherId, MAX_VOUCHES_GIVEN).run();
   if (!(added.meta && added.meta.changes)) return { status: 403, message: 'This entry is unavailable.' };
   return { status: 200, saved: true };
 }

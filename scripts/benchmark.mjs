@@ -11,7 +11,7 @@ assert.ok(Number.isInteger(count) && count >= 32 && count <= 5000);
 const round = n => Math.round(n * 1000) / 1000;
 const quantile = (times, p) => round(times.slice().sort((a, b) => a - b)[Math.ceil(times.length * p) - 1]);
 let trace;
-const sample = await workload({ count, onRead(event) {
+const sample = await workload({ published: true, count, onRead(event) {
   if (!trace) return;
   if (event.kv != null) {
     trace.kvBytes += event.kv;

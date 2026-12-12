@@ -1,3 +1,4 @@
+import { catalogDay } from './calendar-day.js';
 // What a member puts on their own page: a README, a list of projects, and the dated updates that
 // sit with their introduction. (Their launches are in launch-posts.js.)
 // Every write names the member from their session; nothing here trusts an id from the browser
@@ -11,7 +12,6 @@ export const MAX_PROJECTS = 12;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
 const conflict = { status: 409, message: 'This changed in another tab. Reload before saving again.' };
-const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', year: '2-digit' });
 const changed = (result) => Number(result.meta && result.meta.changes) === 1;
 const wholeNumber = (value, least) => Number.isSafeInteger(value) && value >= least;
 
@@ -37,7 +37,7 @@ function layoutOf(value) {
 export async function pageFor(db, memberId) {
   const row = await db.prepare('SELECT readme, tree, rendered, visibility, layout, revision FROM member_pages WHERE member_id = ?').bind(memberId).first();
   if (!row) return { readme: '', tree: [], visibility: 'sqs', layout: [...SECTIONS], revision: 0 };
-  const tree = storedTree(row.tree, row.rendered, row.readme);
+  const tree = await storedTree(row.tree, row.rendered, row.readme);
   return { readme: row.readme, tree, visibility: row.visibility === 'sqs' ? 'sqs' : 'private',
     layout: layoutOf(row.layout) || [...SECTIONS], revision: Number(row.revision) };
 }
@@ -56,7 +56,7 @@ export async function savePage(db, memberId, input) {
     ? await db.prepare('SELECT readme, tree, rendered, layout FROM member_pages WHERE member_id = ?').bind(memberId).first() : null;
   // Changing only the order, or who can see the page, keeps the README's tree as it is.
   const tree = stored && stored.readme === readme && Number(stored.rendered) === README_VERSION
-    ? stored.tree : JSON.stringify(renderReadme(readme).tree);
+    ? stored.tree : JSON.stringify((await renderReadme(readme)).tree);
   const layout = (layoutOf(input.layout) || layoutOf(stored && stored.layout) || SECTIONS).join(',');
   const result = input.revision === 0
     ? await db.prepare(`INSERT INTO member_pages (member_id, readme, tree, rendered, visibility, layout)
@@ -177,7 +177,7 @@ export async function postUpdate(db, memberId, input) {
   if (typeof input.requestId !== 'string' || !UUID.test(input.requestId)) return { status: 400, message: 'Reload and try again.' };
   await db.prepare(`INSERT INTO profile_updates (member_id, request_id, day, body)
     SELECT ?, ?, ?, ? WHERE ${NOT_OMITTED} ON CONFLICT(member_id, request_id) DO NOTHING`)
-    .bind(memberId, input.requestId, pacificDate.format(new Date()), body, memberId).run();
+    .bind(memberId, input.requestId, catalogDay(), body, memberId).run();
   const saved = await db.prepare(`${UPDATE} WHERE member_id = ? AND request_id = ?`).bind(memberId, input.requestId).first();
   if (!saved) return { status: 403, message: 'This entry is unavailable.' };
   if (Number(saved.deleted) || saved.body !== body) return { status: 409, message: 'An earlier version was posted. Reload to see it.' };

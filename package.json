@@ -15,8 +15,13 @@
     "data:removals": "node scripts/data.mjs removals",
     "data:forget": "node scripts/forget.mjs",
     "bench": "node --expose-gc scripts/benchmark.mjs",
-    "bench:browser": "node scripts/benchmark-browser.mjs",
-    "test:runtime": "node scripts/worker-smoke.mjs"
+    "bench:startup": "node scripts/benchmark-startup.mjs",
+    "bench:matches": "node --expose-gc scripts/benchmark-matches.mjs",
+    "bench:pictures": "node --expose-gc scripts/benchmark-pictures.mjs",
+    "bench:browser": "npm run build --silent && node scripts/benchmark-browser.mjs",
+    "test:browser": "npm run build --silent && node scripts/benchmark-browser.mjs --check",
+    "test:runtime": "node scripts/worker-smoke.mjs",
+    "build": "node scripts/build-assets.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

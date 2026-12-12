@@ -8,8 +8,13 @@
 
 export const AVATAR_HASH = /^(?:a_)?[0-9a-f]{32}$/;
 
-// Discord's address for a picture. Animated ones ("a_...") are asked for as a still PNG.
-export const avatarAddress = (memberId, hash) => `https://cdn.discordapp.com/avatars/${memberId}/${hash}.png?size=128`;
+// Keep animated pictures as still PNGs. Other pictures may use WebP when
+// explicitly supported, with the same dimensions and a PNG fallback.
+export function avatarAddress(memberId, hash, accept = '') {
+  const webp = !hash.startsWith('a_') && accept.split(',').some(token =>
+    /^image\/webp(?:\s*;\s*q=(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?$/i.test(token.trim()));
+  return `https://cdn.discordapp.com/avatars/${memberId}/${hash}.${webp ? 'webp' : 'png'}?size=128`;
+}
 
 // Keeps the member's current picture, or forgets it when they have none (the default Discord one).
 // profileKey: the member's profile key (profile-identity.js), which the page's address uses.

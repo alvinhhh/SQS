@@ -55,7 +55,7 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 2').get())
     '```',
   ].join('\n');
   sqlite.prepare('INSERT OR REPLACE INTO member_pages (member_id, readme, tree, rendered, visibility) VALUES (?, ?, ?, ?, ?)')
-    .run(first.id, readme, JSON.stringify(renderReadme(readme).tree), README_VERSION, 'sqs');
+    .run(first.id, readme, JSON.stringify((await renderReadme(readme)).tree), README_VERSION, 'sqs');
   const project = sqlite.prepare('INSERT OR IGNORE INTO member_projects (member_id, request_id, title, description, links) VALUES (?, ?, ?, ?, ?)');
   const guide = project.run(first.id, 'preview-guide', 'A visual guide to features', 'Follow a single feature from input to output, step by step.', JSON.stringify([{ label: 'GitHub', url: 'https://github.com/' }, { label: 'Google Docs', url: 'https://docs.google.com/' }])).lastInsertRowid;
   project.run(first.id, 'preview-group', 'Paper-reading group', 'One paper a week, and nobody has to pretend they understood it.', '[]');
@@ -71,11 +71,11 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 2').get())
 if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 3').get()) {
   const projectId = (member, requestId) => sqlite.prepare('SELECT id FROM member_projects WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id ?? null;
   const launch = sqlite.prepare('INSERT OR IGNORE INTO member_launches (member_id, request_id, day, title, tagline, body, tree, rendered, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
-  const post = (member, requestId, day, title, tagline, lines, project) => {
+  const post = async (member, requestId, day, title, tagline, lines, project) => {
     const body = lines.join('\n');
-    launch.run(member, requestId, day, title, tagline, body, JSON.stringify(renderReadme(body).tree), README_VERSION, project);
+    launch.run(member, requestId, day, title, tagline, body, JSON.stringify((await renderReadme(body)).tree), README_VERSION, project);
   };
-  post(second.id, 'preview-launch-sky', '11/27/26', 'Backyard Window: deep-sky photos for under $300',
+  await post(second.id, 'preview-launch-sky', '11/27/26', 'Backyard Window: deep-sky photos for under $300',
     'A parts list, a build log and the first clear-night results.', [
       'I wanted to photograph a galaxy without a telescope that costs more than a car. This is what it took.',
       '',
@@ -94,7 +94,7 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 3').get())
       '- Someone who knows stepper motors',
       '- Dark-sky spots within an hour of the city',
     ], projectId(second.id, 'preview-sky'));
-  post(first.id, 'preview-launch-guide', '11/28/26', 'Feature Tracer: watch one idea move through a neural network',
+  await post(first.id, 'preview-launch-guide', '11/28/26', 'Feature Tracer: watch one idea move through a neural network',
     'An interactive guide for people who have not read the paper yet.', [
       '<p align="center"><img src="https://img.shields.io/badge/prototype-live-ffe500" alt="prototype: live"></p>',
       '',
@@ -136,7 +136,7 @@ if (!sqlite.prepare('SELECT version FROM preview_seed WHERE version = 4').get())
   ].join('\n');
   sqlite.prepare('INSERT OR IGNORE INTO member_launches (member_id, request_id, day, title, tagline, body, tree, rendered) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(fourth.id, 'preview-launch-walker', '11/29/26', 'Walker Mk IV: it takes six steps now', 'A small walking robot, and a video of it not falling over.',
-      body, JSON.stringify(renderReadme(body, { videos: true }).tree), README_VERSION);
+      body, JSON.stringify((await renderReadme(body, { videos: true })).tree), README_VERSION);
   const launchId = (member, requestId) => sqlite.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').get(member, requestId)?.id;
   const sky = launchId(second.id, 'preview-launch-sky'), guide = launchId(first.id, 'preview-launch-guide'), walker = launchId(fourth.id, 'preview-launch-walker');
   if (sky) {

@@ -1,3 +1,4 @@
+import { catalogDay } from './calendar-day.js';
 // Warm-intro network graph: people and organizations members can introduce others to,
 // who members want to meet (wishlist), and private double opt-in intro requests and offers.
 // Every write takes the member id from the verified session, never from the browser.
@@ -7,7 +8,6 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
 const conflict = { status: 409, message: 'This changed in another tab. Reload before saving again.' };
 const missing = { status: 404, message: 'That item is unavailable.' };
-const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', year: '2-digit' });
 const changed = (result) => Number(result.meta && result.meta.changes) === 1;
 const wholeNumber = (value, least) => Number.isSafeInteger(value) && value >= least;
 
@@ -377,7 +377,7 @@ export async function createContact(db, memberId, input) {
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE ${NOT_OMITTED} AND (SELECT COUNT(*) FROM network_contacts WHERE member_id = ?) < ?
      ON CONFLICT(member_id, request_id) DO NOTHING`
-  ).bind(memberId, input.requestId, pacificDate.format(new Date()), c.name, c.handle, c.org, c.role, c.category, c.warmth, c.url, c.note, memberId, memberId, MAX_CONTACTS).run();
+  ).bind(memberId, input.requestId, catalogDay(), c.name, c.handle, c.org, c.role, c.category, c.warmth, c.url, c.note, memberId, memberId, MAX_CONTACTS).run();
   const saved = await db.prepare('SELECT * FROM network_contacts WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `You can list up to ${MAX_CONTACTS} contacts in your network.` };
   return { status: 200, contact: readContactRow(saved) };
@@ -415,7 +415,7 @@ export async function createWish(db, memberId, input) {
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0
      WHERE ${NOT_OMITTED} AND (SELECT COUNT(*) FROM network_wishlist WHERE member_id = ?) < ?
      ON CONFLICT(member_id, request_id) DO NOTHING`
-  ).bind(memberId, input.requestId, pacificDate.format(new Date()), w.target, w.handle, w.org, w.category, w.why, memberId, memberId, MAX_WISHLIST).run();
+  ).bind(memberId, input.requestId, catalogDay(), w.target, w.handle, w.org, w.category, w.why, memberId, memberId, MAX_WISHLIST).run();
   const saved = await db.prepare('SELECT * FROM network_wishlist WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `You can list up to ${MAX_WISHLIST} people you want to meet.` };
   return { status: 200, wish: readWishRow(saved) };
@@ -510,7 +510,7 @@ export async function createIntroRequest(db, memberId, members, input) {
     return { status: 400, message: `You can have up to ${MAX_OPEN_REQUESTS} pending intro requests at once.` };
   }
 
-  const today = pacificDate.format(new Date());
+  const today = catalogDay();
   await db.prepare(
     `INSERT INTO intro_requests (request_id, day, updated_day, requester_id, connector_id, initiated_by, contact_id, wishlist_id, target_label, blurb)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
@@ -560,7 +560,7 @@ export async function updateIntroRequest(db, memberId, id, input, members = null
      WHERE id = ? AND status = 'pending' AND revision = ? AND ${NOT_OMITTED}
      AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id IN (requester_id, connector_id))
      AND (? = 'withdrawn' OR NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id IN (requester_id, connector_id) AND visibility IS NOT 'sqs'))`
-  ).bind(nextStatus, nextStatus === 'withdrawn' ? '' : responseNote, pacificDate.format(new Date()), reqId, input.revision, memberId, nextStatus).run();
+  ).bind(nextStatus, nextStatus === 'withdrawn' ? '' : responseNote, catalogDay(), reqId, input.revision, memberId, nextStatus).run();
   if (!changed(saved)) return conflict;
   const updated = await db.prepare('SELECT * FROM intro_requests WHERE id = ?').bind(reqId).first();
   return { status: 200, request: readRequestRow(updated) };

@@ -1610,3 +1610,28 @@ test('a removal made while KV is pending takes effect on this read and malformed
     assert.equal((await get(env, '/api/directory', cookies)).status, 503);
   }
 });
+
+test('a cached picture stays a stream with fresh response headers and downstream cancellation', async t => {
+  const old = globalThis.caches;
+  t.after(() => { if (old === undefined) delete globalThis.caches; else globalThis.caches = old; });
+  const request = new Request(ORIGIN + '/img/test');
+  let pulls = 0, cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) { if (++pulls > 2) controller.close(); else controller.enqueue(new Uint8Array([1, 2, 3])); },
+    cancel() { cancelled = true; },
+  }, { highWaterMark: 0 });
+  globalThis.caches = { default: { match: async () => new Response(stream, { headers: {
+    'Content-Type': 'image/webp', 'Cache-Control': 'public, max-age=86400', 'X-Origin': 'discard',
+  } }) } };
+  const picture = await servePicture(request, 'https://cdn.example.org/picture', { cacheControl: 'no-store' });
+  assert.equal(pulls, 0);
+  assert.equal(picture.headers.get('Content-Type'), 'image/webp');
+  assert.equal(picture.headers.get('Cache-Control'), 'no-store');
+  assert.equal(picture.headers.get('X-Origin'), null);
+  assert.match(picture.headers.get('Content-Security-Policy'), /sandbox/);
+  const reader = picture.body.getReader();
+  assert.deepEqual([...(await reader.read()).value], [1, 2, 3]);
+  assert.equal(pulls, 1);
+  await reader.cancel();
+  assert.equal(cancelled, true);
+});

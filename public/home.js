@@ -204,6 +204,7 @@ async function loadFeed(more = false) {
     if (!canFollow && scope !== 'all') { scope = 'all'; return loadFeed(); }
     paintScopes();
     if (!more) showStarter(view.starter);
+    if (!more) updateTimes(view);
     byId('loading').hidden = true;
     byId('feed').append(...view.items.map(postRow));
     next = view.next;
@@ -232,13 +233,17 @@ async function runSearch(words) {
   const signal = beginRead();
   byId('feed').hidden = byId('results').hidden = true;
   try {
-    // The optional following count must not hold up search results.
-    if (canFollow === undefined) loadFeedQuietly(signal);
     const view = await requestJSON('/api/search', {
       signal, query: { q: words },
       validate: result => ['members', 'launches', 'asks', 'updates', 'projects'].every(key => Array.isArray(result[key])),
     });
     if (signal.aborted) return;
+    if (typeof view.canFollow === 'boolean') {
+      canFollow = view.canFollow;
+      following = Math.max(0, Number(view.following) || 0);
+      paintScopeButtons();
+    } else if (canFollow === undefined) loadFeedQuietly(signal);
+    updateTimes(view);
     byId('loading').hidden = true;
     byId('feed').hidden = true;
     byId('more').hidden = true;
@@ -322,17 +327,28 @@ document.addEventListener('keydown', (event) => {
 });
 
 // The latest edition of The Sidequest Times, named by its dates. The line works without it.
+function showTimesLabel(label) {
+  if (typeof label === 'string' && label) byId('times-label').textContent = 'Latest edition: ' + label + '.';
+}
+
 async function paintTimesLine() {
   try {
     const view = await requestJSON('/api/sunday');
     if (!view || !Array.isArray(view.issues) || !view.issues.length) return;
     const label = view.issue && (view.issue.weekLabel || view.issue.label);
-    if (typeof label === 'string' && label) byId('times-label').textContent = 'Latest edition: ' + label + '.';
+    showTimesLabel(label);
   } catch { /* The plain link stays. */ }
 }
 
+let timesLoaded = false;
+function updateTimes(view) {
+  if (timesLoaded) return;
+  timesLoaded = true;
+  if ('latest' in view) showTimesLabel(view.latest);
+  else paintTimesLine();
+}
+
 if (!takeSearchHandoff()) loadFeed();
-paintTimesLine();
 
 // After a search from the address, the scopes still need to know who can follow.
 async function loadFeedQuietly(signal) {

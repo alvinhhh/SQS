@@ -1,3 +1,4 @@
+import { pacificIsoDay } from './calendar-day.js';
 import { readBatch } from './d1-reads.js';
 // Live "Now" status and City / Travel Radar:
 // - Opt-in 1-line "what I'm building" / "what I'm looking for" status
@@ -78,16 +79,7 @@ export function normalizeCityKey(city) {
 }
 
 // Current Pacific calendar date as YYYY-MM-DD so trip active/upcoming cutoffs match SQS day labels.
-export function pacificIsoDay(now = Date.now()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Los_Angeles',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date(now));
-  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
-  return `${map.year}-${map.month}-${map.day}`;
-}
+export { pacificIsoDay };
 
 export function validIsoDay(value) {
   if (typeof value !== 'string') return false;

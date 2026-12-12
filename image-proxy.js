@@ -81,9 +81,8 @@ export async function memberImageRequest(pathname, secret, now = Date.now()) {
 
 const refused = (status) => new Response(null, { status });
 
-async function fetchPicture(address, ownHost) {
+async function fetchPicture(address, ownHost, signal) {
   let url = imageAddress(address, ownHost);
-  const signal = AbortSignal.timeout(10000); // One deadline for all redirects and the body.
   for (let hop = 0; url && hop <= MAX_HOPS; hop += 1) {
     const response = await fetch(url.href, {
       redirect: 'manual',
@@ -115,16 +114,15 @@ async function fetchPicture(address, ownHost) {
       if (length > MAX_BYTES) { await reader.cancel().catch(() => {}); return null; }
       chunks.push(value);
     }
-    const bytes = new Uint8Array(length);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    return { type, bytes };
+    // Finish checking the size before serving any untrusted origin bytes.
+    // One immutable body can back both the cache write and the response.
+    return { type, body: new Blob(chunks, { type }) };
   }
   return null;
 }
 
-function pictureResponse({ type, bytes }, cacheControl) {
-  return new Response(bytes, { headers: {
+function pictureResponse({ type, body }, cacheControl) {
+  return new Response(body, { headers: {
     'Content-Type': type,
     'Cache-Control': cacheControl,
     // A picture can be an SVG, which is a document. Opened on its own it runs nothing and can
@@ -187,7 +185,7 @@ export async function guestImageRequest(pathname, secret, now = Date.now()) {
 }
 
 // Fetches (or finds at the edge) the picture at `address` and answers with it.
-export async function servePicture(request, address, { limit, ctx, cacheControl = 'private, max-age=86400' } = {}) {
+export async function servePicture(request, address, { limit, ctx, signal, cacheControl = 'private, max-age=86400' } = {}) {
   const url = new URL(request.url);
 
   // One copy is kept at Cloudflare's edge for a day so a popular page is not fetched again for
@@ -197,13 +195,15 @@ export async function servePicture(request, address, { limit, ctx, cacheControl 
   if (store) {
     try {
       const kept = await store.match(cacheKey);
-      if (kept) return pictureResponse({ type: kept.headers.get('Content-Type'), bytes: await kept.arrayBuffer() }, cacheControl);
+      // Only validated pictures enter this cache. Pass the stream through
+      // with fresh per-request headers instead of copying up to 5 MiB.
+      if (kept?.ok && kept.body) return pictureResponse({ type: kept.headers.get('Content-Type'), body: kept.body }, cacheControl);
     } catch { /* the edge copy is a convenience: fetch instead */ }
   }
   if (limit && !(await limit())) return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
 
   let picture;
-  try { picture = await fetchPicture(address, url.hostname); } catch { picture = null; }
+  try { picture = await fetchPicture(address, url.hostname, signal || AbortSignal.timeout(10000)); } catch { picture = null; }
   if (!picture) return refused(502);
   if (store) {
     const keeping = store.put(cacheKey, pictureResponse(picture, 'public, max-age=86400')).catch(() => {});

@@ -287,7 +287,7 @@ function paintUpdates(launch) {
   return at;
 }
 
-function paintOne(launch, projects, onlyYou, canVote) {
+function paintOne(launch, projects, onlyYou, canVote, discussion) {
   const current = shown;
   // Anyone who can upvote, or who wrote this, has an entry of their own.
   canWrite = Boolean(launch.you || canVote);
@@ -312,7 +312,7 @@ function paintOne(launch, projects, onlyYou, canVote) {
   byId('only-you').hidden = !onlyYou;
   byId('post').replaceChildren(...(launch.hidden ? [hiddenNotice()] : []), renderTree(launch.tree),
     ...(launch.you ? [] : [reportControl('launch', launch.id)]));
-  byId('launch-discussion').replaceChildren(commentThread('launch', launch, true));
+  byId('launch-discussion').replaceChildren(commentThread('launch', launch, true, discussion));
   const restore = () => paintOne(launch, projects, onlyYou, canVote);
   const at = paintUpdates(launch);
 
@@ -340,9 +340,9 @@ function paintOne(launch, projects, onlyYou, canVote) {
 }
 
 async function showOne(id, current, signal) {
-  const result = await readLaunches('/api/launch', { query: { id }, signal, validate: result => Array.isArray(result.launch?.tree) });
+  const result = await readLaunches('/api/launch', { query: { id, discussion: 1 }, signal, validate: result => Array.isArray(result.launch?.tree) });
   if (shown !== current) return;
-  paintOne(result.launch, result.projects || [], Boolean(result.onlyYou), Boolean(result.canVote));
+  paintOne(result.launch, result.projects || [], Boolean(result.onlyYou), Boolean(result.canVote), result.discussion);
 }
 
 // ---------- writing one ----------

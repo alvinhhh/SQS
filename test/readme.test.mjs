@@ -26,8 +26,8 @@ function census(tree, found = { tags: new Set(), attributes: new Set(), values: 
 }
 const words = (tree) => tree.map((node) => (typeof node === 'string' ? node : words(node.c))).join('');
 
-test('markdown becomes the tree a GitHub README would: headings, lists, tables, code, tasks', () => {
-  const { tree, images } = renderReadme([
+test('markdown becomes the tree a GitHub README would: headings, lists, tables, code, tasks', async () => {
+  const { tree, images } = await renderReadme([
     '# Title', '', 'Some **bold**, _italic_, ~~struck~~ and `code`.', '',
     '- [x] done', '- [ ] to do', '', '1. one', '2. two', '',
     '| a | b |', '| --- | :-: |', '| 1 | 2 |', '', '> quoted', '', '```js', "const tag = '<b>';", '```', '',
@@ -45,8 +45,8 @@ test('markdown becomes the tree a GitHub README would: headings, lists, tables, 
   assert.match(JSON.stringify(tree), /"href":"https:\/\/auto\.example\/link"/);
 });
 
-test('the HTML a GitHub README leans on is kept: alignment, picture sizes, details, kbd', () => {
-  const { tree } = renderReadme('<h1 align="center">Hi</h1>\n<p align="center"><img src="https://pics.example/b.png" width="120" height="40" align="right"></p>\n<details open><summary>More</summary>\n\nInside <kbd>Ctrl</kbd> <sub>2</sub><sup>3</sup>\n\n</details>\n<center>mid</center>');
+test('the HTML a GitHub README leans on is kept: alignment, picture sizes, details, kbd', async () => {
+  const { tree } = await renderReadme('<h1 align="center">Hi</h1>\n<p align="center"><img src="https://pics.example/b.png" width="120" height="40" align="right"></p>\n<details open><summary>More</summary>\n\nInside <kbd>Ctrl</kbd> <sub>2</sub><sup>3</sup>\n\n</details>\n<center>mid</center>');
   assert.deepEqual(tree[0], { t: 'h1', a: { align: 'center' }, c: ['Hi'] });
   assert.deepEqual(tree[1].c[0].a, { align: 'right', src: 'https://pics.example/b.png', width: '120', height: '40' });
   assert.equal(tree[2].t, 'details');
@@ -55,7 +55,7 @@ test('the HTML a GitHub README leans on is kept: alignment, picture sizes, detai
   assert.deepEqual(tree.at(-1), { t: 'div', a: { align: 'center' }, c: ['mid'] });
 });
 
-test('nothing outside the short list of tags and attributes survives, whatever is typed', () => {
+test('nothing outside the short list of tags and attributes survives, whatever is typed', async () => {
   const hostile = [
     '<script>alert(1)</script>', '<img src=x onerror=alert(1)>', '<svg onload=alert(1)><script>alert(2)</script></svg>',
     '<iframe src="https://evil.example"></iframe>', '<style>body{display:none}</style>', '<a href="javascript:alert(1)">js</a>',
@@ -69,7 +69,7 @@ test('nothing outside the short list of tags and attributes survives, whatever i
     '<div><div><div>'.repeat(40) + 'deep', '<img src="https://pics.example/ok.png" width="99999" height="10em">',
     '<td colspan="5000">cell</td>', '<ol start="-5"><li>x</li></ol>', '<details ontoggle=alert(1)><summary>s</summary>x</details>',
   ].join('\n\n');
-  const { tree } = renderReadme(hostile);
+  const { tree } = await renderReadme(hostile);
   const found = census(tree);
   for (const tag of found.tags) assert.ok(README_TAGS.includes(tag), 'unexpected tag ' + tag);
   for (const name of found.attributes) assert.ok(['align', 'href', 'src', 'alt', 'title', 'width', 'height', 'start', 'colspan', 'rowspan', 'open', 'checked'].includes(name), 'unexpected attribute ' + name);
@@ -80,7 +80,7 @@ test('nothing outside the short list of tags and attributes survives, whatever i
   assert.match(words(tree), /deep/);
 });
 
-test('pictures must be ordinary public https addresses, and a README has a limit of them', () => {
+test('pictures must be ordinary public https addresses, and a README has a limit of them', async () => {
   for (const bad of ['http://pics.example/a.png', 'https://127.0.0.1/a.png', 'https://[::1]/a.png', 'https://localhost/a.png', 'https://intranet/a.png',
     'https://printer.local/a.png', 'https://db.internal/a.png', 'https://user:pw@pics.example/a.png', 'https://pics.example:8443/a.png',
     'data:image/png;base64,AAAA', 'file:///etc/passwd', '/img/1/x/y', '//pics.example/a.png', 'javascript:alert(1)', '', null, 'x'.repeat(3000)]) {
@@ -88,16 +88,16 @@ test('pictures must be ordinary public https addresses, and a README has a limit
   }
   assert.equal(imageAddress('https://sqs.example/embed.png', 'sqs.example'), null); // never this site itself
   assert.equal(imageAddress('https://Pics.Example/a.png#frag').href, 'https://pics.example/a.png');
-  const refused = renderReadme('![kept words](http://pics.example/a.png) ![](https://10.0.0.1/a.png)');
+  const refused = await renderReadme('![kept words](http://pics.example/a.png) ![](https://10.0.0.1/a.png)');
   assert.equal(refused.images, 0);
   assert.equal(words(refused.tree).trim(), 'kept words');
 
-  const many = renderReadme(Array.from({ length: MAX_IMAGES + 5 }, (_, n) => `![p${n}](https://pics.example/${n}.png)`).join(' '));
+  const many = await renderReadme(Array.from({ length: MAX_IMAGES + 5 }, (_, n) => `![p${n}](https://pics.example/${n}.png)`).join(' '));
   assert.equal(many.images, MAX_IMAGES);
   assert.match(words(many.tree), new RegExp('p' + (MAX_IMAGES + 4)));
-  assert.equal(renderReadme('').tree.length, 0);
-  assert.equal(renderReadme('   \n').tree.length, 0);
-  assert.ok(JSON.stringify(renderReadme('> '.repeat(500) + 'x').tree).length < 5000);
+  assert.equal((await renderReadme('')).tree.length, 0);
+  assert.equal((await renderReadme('   \n')).tree.length, 0);
+  assert.ok(JSON.stringify((await renderReadme('> '.repeat(500) + 'x')).tree).length < 5000);
 });
 
 test('the page builds a README from the tree and from nothing else', (t) => {
@@ -137,7 +137,7 @@ test('the page builds a README from the tree and from nothing else', (t) => {
   assert.equal(renderTree('not a tree').childNodes.length, 0);
 });
 
-test('only YouTube videos and Google Drive files are videos, and a launch has a limit of them', () => {
+test('only YouTube videos and Google Drive files are videos, and a launch has a limit of them', async () => {
   const kinds = (address) => { const video = videoAddress(address); return video ? video.kind + ':' + video.id + (video.start ? '@' + video.start : '') : null; };
   assert.equal(kinds('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'youtube:dQw4w9WgXcQ');
   assert.equal(kinds('https://youtu.be/dQw4w9WgXcQ?t=45'), 'youtube:dQw4w9WgXcQ@45');
@@ -150,7 +150,7 @@ test('only YouTube videos and Google Drive files are videos, and a launch has a 
     'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz', 'javascript:alert(1)', '', null]) {
     assert.equal(videoAddress(address), null, String(address));
   }
-  const many = renderReadme(Array(8).fill('https://youtu.be/dQw4w9WgXcQ').join('\n\n'), { videos: true }).tree;
+  const many = (await renderReadme(Array(8).fill('https://youtu.be/dQw4w9WgXcQ').join('\n\n'), { videos: true })).tree;
   assert.deepEqual(many.map((node) => node.t), [...Array(MAX_VIDEOS).fill('video'), 'p', 'p']); // the rest stay links
 });
 

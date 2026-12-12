@@ -1,6 +1,8 @@
 {
   "name": "sqs-catalog",
   "main": "worker.js",
+  "minify": true,
+  "build": { "command": "node scripts/build-assets.mjs", "watch_dir": ["public", "scripts/build-assets.mjs", "scripts/first-read.mjs"] },
   "compatibility_date": "2025-09-01",
 
   // The one public address. The domain has to be on the same Cloudflare account, and
@@ -16,7 +18,7 @@
 
   // Every request goes through worker.js first, so nothing in public/ is reachable without signing in.
   "assets": {
-    "directory": "./public",
+    "directory": "./.wrangler/site",
     "binding": "ASSETS",
     "run_worker_first": true,
     "html_handling": "none"
@@ -47,7 +49,7 @@
   "durable_objects": { "bindings": [{ "name": "MATCH_REFRESH", "class_name": "MatchRefresher" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRefresher"] }],
 
-  // Scheduled upkeep prunes stale Local statuses and trips every hour.
+  // Hourly upkeep prunes old records and retries a missed Jev wake.
   "triggers": { "crons": ["0 * * * *"] },
 
   // Keeps only the lines the Worker writes itself (the sign-in redirect address, rate limit hits).
@@ -61,6 +63,6 @@
     "DISCORD_ROLE_ID": "1562547362524831805,1578407771467153529" // Sidequester, Rogue
   }
 
-  // Secrets (never committed): DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, SESSION_SECRET.
+  // Set the sign-in and matching secrets shown in .dev.vars.example.
   // Locally they live in .dev.vars; in production set each with: npx wrangler secret put NAME
 }

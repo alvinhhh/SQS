@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../worker.js';
-import { readBatch } from '../d1-reads.js';
+import { groupedReads, readBatch } from '../d1-reads.js';
 import { ensureCatalog } from '../catalog-storage.js';
 import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
 import { profileKey } from '../profile-identity.js';
 import { memberImagePath } from '../image-proxy.js';
+import { workload } from '../test-support/catalog-workload.mjs';
+import { baseDirectory } from '../directory-store.js';
+import { digest } from '../match-matrix.js';
 
 // Resolve all calls issued before the next turn together. A dependent query must wait
 // for another turn. Count SQL statements separately from D1 calls (a batch is one call).
@@ -105,24 +108,24 @@ test('hot route D1 read budgets, including session checks and directory override
   const picture = await memberImagePath('https://example.org/image.png', { owner: key, kind: 'page' }, env.SESSION_SECRET);
   // Previous SQL/rounds at 9f69247, then current ceilings (SQL, calls, rounds, avatar rows).
   const routes = [
-    ['/api/directory', {}, 14, 14, 13, 11, 3, 20],
-    ['/api/entry', { key: directory.entries[0].key, v: directory.version }, 7, 7, 7, 5, 3, 0],
-    ['/api/profile', { key }, 29, 27, 22, 19, 6, 3],
-    ['/api/launches', {}, 11, 11, 10, 8, 5, 3],
-    ['/api/launch', { id: 1 }, 12, 12, 11, 9, 5, 2],
-    ['/api/home', {}, 13, 10, 13, 8, 4, 2],
-    ['/api/search', { q: 'Builder' }, 11, 8, 11, 9, 4, 8],
-    ['/api/network', {}, 11, 11, 11, 9, 4, 2],
-    ['/api/network/wishlist', {}, 10, 10, 10, 8, 4, 1],
-    ['/api/network/requests', {}, 9, 9, 8, 6, 4, 1],
-    ['/api/asks', {}, 9, 9, 7, 5, 3, 0],
-    ['/api/radar', {}, 11, 11, 9, 5, 4, 0],
-    ['/api/sunday', {}, 13, 9, 13, 7, 5, 2],
-    ['/api/organizer', {}, 18, 18, 17, 7, 3, 0],
-    ['/api/me/nav', {}, 6, 6, 6, 4, 3, 0],
-    ['/api/guests', {}, 16, 16, 11, 9, 3, 0],
-    ['/api/guest/view', { tab: 'mine' }, 7, 7, 7, 5, 3, 0],
-    [picture, {}, 6, 6, 6, 4, 3, 0],
+    ['/api/directory', {}, 14, 14, 11, 3, 3, 20],
+    ['/api/entry', { key: directory.entries[0].key, v: directory.version }, 7, 7, 5, 3, 3, 0],
+    ['/api/profile', { key }, 29, 27, 20, 7, 6, 3],
+    ['/api/launches', {}, 11, 11, 8, 5, 5, 3],
+    ['/api/launch', { id: 1 }, 12, 12, 9, 5, 5, 2],
+    ['/api/home', {}, 13, 10, 11, 5, 4, 2],
+    ['/api/search', { q: 'Builder' }, 11, 8, 9, 4, 4, 8],
+    ['/api/network', {}, 11, 11, 9, 4, 4, 2],
+    ['/api/network/wishlist', {}, 10, 10, 8, 4, 4, 1],
+    ['/api/network/requests', {}, 9, 9, 6, 4, 4, 1],
+    ['/api/asks', {}, 9, 9, 5, 3, 3, 0],
+    ['/api/radar', {}, 11, 11, 7, 5, 4, 0],
+    ['/api/sunday', {}, 13, 9, 11, 6, 5, 2],
+    ['/api/organizer', {}, 18, 18, 15, 7, 3, 0],
+    ['/api/me/nav', {}, 6, 6, 4, 4, 3, 0],
+    ['/api/guests', {}, 16, 16, 9, 3, 3, 0],
+    ['/api/guest/view', { tab: 'mine' }, 7, 7, 5, 5, 3, 0],
+    [picture, {}, 6, 6, 4, 4, 3, 0],
   ];
   for (const [path, query, oldSql, oldRounds, maxSql, maxCalls, maxRounds, maxAvatars] of routes) {
     const { sql, calls, rounds, avatars, body } = await request(path, query);
@@ -130,7 +133,8 @@ test('hot route D1 read budgets, including session checks and directory override
     t.diagnostic(`${label} SQL ${oldSql}→${sql.length}, calls ${calls}, rounds ${oldRounds}→${rounds}, avatar rows ${avatars.length}`);
     assert.ok(sql.length <= maxSql && calls <= maxCalls && rounds <= maxRounds && avatars.length <= maxAvatars, label);
     assert.ok(rounds < oldRounds && sql.length <= oldSql, label);
-    assert.equal(sql.filter(q => q.sql.includes('FROM catalog_messages')).length, 1, label);
+    assert.equal(sql.filter(q => q.sql.includes('roster_revision')).length, 1, label);
+    assert.equal(sql.filter(q => q.sql.includes('FROM catalog_messages')).length, 0, label);
     if (label === '/api/directory') {
       assert.equal(body.entries[0].subjectRevision, 3);
       assert.ok(body.entries.every(entry => entry.avatar));
@@ -273,4 +277,115 @@ test('only authors on the current board or profile need avatar rows', async t =>
   assert.deepEqual(hidden.avatars, ['2']);
   assert.deepEqual(hidden.body.launches, []);
   assert.ok(!hidden.sql.some(q => q.sql.includes('FROM member_launches')));
+});
+
+test('verified KV bodies are consumed once and updated choices still reload between matching searches', async t => {
+  const reads = [];
+  const sample = await workload({ count: 83, onRead: event => reads.push(event) });
+  t.after(sample.close);
+  const search = async () => (await sample.api('/api/directory', { q: 'member0 city' })).json();
+  const first = await search();
+  assert.ok(first.entries.some(e => e.discord === 'member0' && e.location === 'City 0'));
+  assert.equal(reads.filter(r => r.body).length, 1);
+  reads.length = 0;
+  assert.deepEqual(await search(), first);
+  const sql = reads.flatMap(r => r.statements || []);
+  assert.equal(reads.filter(r => r.kv === 0).length, 1);
+  assert.equal(reads.filter(r => r.body).length, 0);
+  assert.equal(sql.filter(query => query.includes('FROM catalog_messages')).length, 0);
+  assert.ok(sql.some(query => query.includes('revoked_sessions')));
+  assert.ok(sql.some(query => query.includes('member_id, hide FROM additions')));
+  assert.ok(reads.filter(r => r.result).reduce((sum, r) => sum + JSON.stringify(r.result).length, 0) < 4096);
+  const id = JSON.parse(sample.raw).students[0].id;
+  sample.sqlite.prepare('UPDATE additions SET hide=? WHERE member_id=?').run('["location"]', id);
+  reads.length = 0;
+  const changed = await search();
+  assert.ok(!changed.entries.some(e => e.discord === 'member0'));
+  assert.equal(reads.filter(r => r.body).length, 0);
+  assert.equal(reads.filter(r => r.statements?.some(sql => sql.includes('FROM catalog_messages'))).length, 1);
+});
+
+test('a changed KV base discards the concurrent D1 read, including earlier privacy choices', async t => {
+  let resolve;
+  const firstSnapshot = new Promise(done => { resolve = done; });
+  let waiting = false, snapshots = 0;
+  const sample = await workload({ count: 83, published: true, onRead(event) {
+    if (waiting && event.statements?.some(sql => sql.includes('roster_revision'))) {
+      snapshots++;
+      resolve();
+    }
+  } });
+  t.after(sample.close);
+  const list = async () => (await sample.api('/api/directory')).json();
+  const original = await list();
+  assert.equal(original.entries[0].location, 'City 0');
+  const doc = JSON.parse(sample.raw);
+  doc.students[0].name = 'Updated roster';
+  const text = JSON.stringify(doc), sha256 = await digest(text);
+  sample.env.DIRECTORY.getWithMetadata = async () => {
+    // Hold the KV change until D1 has returned the warm snapshot.
+    await firstSnapshot;
+    sample.sqlite.prepare('UPDATE additions SET hide=? WHERE member_id=?').run('["location"]', doc.students[0].id);
+    return { metadata: { sha256 }, value: new Response(text).body };
+  };
+  waiting = true;
+  const next = await list();
+  assert.equal(snapshots, 2);
+  assert.notEqual(next.version, original.version);
+  assert.equal(next.entries[0].name, 'Updated roster');
+  assert.ok(!JSON.stringify(next.entries[0]).includes('City 0'));
+});
+
+test('a changed KV digest must verify, outages never serve the previous roster and legacy values stay readable', async () => {
+  const doc = { students: [{ id: 'test', name: 'First' }] };
+  let sha256 = await digest(JSON.stringify(doc));
+  const env = { DIRECTORY: { async getWithMetadata() {
+    return { metadata: sha256 ? { sha256 } : null, value: new Response(JSON.stringify(doc)).body };
+  } } };
+  const first = await baseDirectory(null, env);
+  assert.equal(first.doc.students[0].name, 'First');
+  doc.students[0].name = 'Second';
+  sha256 = 'a'.repeat(64);
+  await assert.rejects(baseDirectory(null, env));
+  sha256 = await digest(JSON.stringify(doc));
+  const second = await baseDirectory(null, env);
+  assert.notEqual(first.version, second.version);
+  assert.equal(second.doc.students[0].name, 'Second');
+  sha256 = null;
+  doc.students[0].name = 'Legacy';
+  assert.equal((await baseDirectory(null, env)).doc.students[0].name, 'Legacy');
+  env.DIRECTORY.getWithMetadata = async () => { throw new Error('Offline'); };
+  await assert.rejects(baseDirectory(null, env), /Offline/);
+});
+
+test('independent reads share one batch and optional failures do not mask required results', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  const db = d1Adapter(sqlite), batch = t.mock.method(db, 'batch');
+  const reads = groupedReads(db);
+  const [a, b] = await Promise.all([reads.prepare('SELECT ? AS a').bind(4).first(), reads.prepare('SELECT ? AS b').bind(2).all()]);
+  assert.equal(batch.mock.callCount(), 1);
+  assert.equal(a.a + b.results[0].b, 6);
+  const [optional, required] = await Promise.allSettled([
+    reads.prepare('SELECT * FROM missing').all(), reads.prepare('SELECT 7 AS n').first(),
+  ]);
+  assert.equal(optional.status, 'rejected');
+  assert.equal(required.value.n, 7);
+  assert.throws(() => reads.prepare('DELETE FROM missing'), /read query/);
+});
+
+test('launch discussion matches the standalone read, including identity and moderation changes', async t => {
+  const sample = await workload({ count: 43 });
+  t.after(sample.close);
+  const discussion = async () => (await (await sample.api('/api/launch', { id: 1, discussion: 1 })).json()).discussion;
+  const first = await discussion();
+  const standalone = await (await sample.api('/api/comments', { id: 1, kind: 'launch' })).json();
+  assert.deepEqual(first, { status: 200, ...standalone });
+  assert.equal(first.comments.length, 3);
+  assert.ok(first.comments.every(row => row.authorAvatar && !row.member_id));
+  sample.sqlite.exec("UPDATE comments SET body = '' WHERE id = 1; DELETE FROM member_avatars");
+  const changed = await discussion();
+  assert.equal(changed.count, 2);
+  assert.ok(changed.comments.every(row => !row.authorAvatar));
+  assert.equal((await (await sample.api('/api/launch', { id: 1 })).json()).discussion, undefined);
 });

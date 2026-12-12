@@ -5,12 +5,6 @@
 // sent as data; the page builds its own elements from that. Pictures are never loaded from where
 // the member said: every address is swapped for one on this site (see image-proxy.js).
 
-import { unified } from 'unified';
-import remarkParse from 'remark-parse';
-import remarkGfm from 'remark-gfm';
-import remarkRehype from 'remark-rehype';
-import rehypeRaw from 'rehype-raw';
-import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import { imageAddress } from './image-proxy.js';
 
 // Stored trees carry this number. Raise it when the rules below change, and older trees are
@@ -37,8 +31,9 @@ const DISCARD = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 
 // Line breaks between these are layout in the markdown, not words.
 const NO_LOOSE_TEXT = new Set(['ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'details']);
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype, { allowDangerousHtml: true })
-  .use(rehypeRaw).use(rehypeSanitize, { ...defaultSchema, tagNames: [...defaultSchema.tagNames, 'center'], strip: [...DISCARD] });
+// Most reads use a validated stored tree. Load the Markdown libraries only
+// when an edit, preview, or old record needs a fresh parse.
+let parser;
 
 export function linkAddress(value) {
   if (typeof value !== 'string' || value.length > 2048) return null;
@@ -80,9 +75,13 @@ const text = (node) => (node.type === 'text' ? node.value : (node.children || []
 // { tree, images }: the tree is a list of nodes, each either a string or { t: tag, a: attributes, c: children }.
 // With `videos`, the address of a YouTube video or a Google Drive file on a line of its own becomes
 // a player, as a bare video address does in a GitHub README.
-export function renderReadme(markdown, { videos = false } = {}) {
+export async function renderReadme(markdown, { videos = false } = {}) {
   const source = String(markdown || '');
   if (!source.trim()) return { tree: [], images: 0 };
+  if (!parser) {
+    const { createParser } = await import('./readme-parser.js');
+    parser ??= createParser(DISCARD);
+  }
   const root = parser.runSync(parser.parse(source));
   const count = { nodes: 0, images: 0, videos: 0 };
 
@@ -196,7 +195,7 @@ function validTree(tree, videos) {
   return valid(tree, 0);
 }
 
-export function storedTree(text, version, markdown, { videos = false } = {}) {
+export async function storedTree(text, version, markdown, { videos = false } = {}) {
   if (Number(version) === README_VERSION) {
     try {
       const tree = JSON.parse(text);
@@ -204,7 +203,7 @@ export function storedTree(text, version, markdown, { videos = false } = {}) {
     } catch { /* rebuild from markdown */ }
   }
   if (typeof markdown !== 'string' || markdown.length > MAX_README) return [];
-  try { return renderReadme(markdown, { videos }).tree; } catch { return []; }
+  try { return (await renderReadme(markdown, { videos })).tree; } catch { return []; }
 }
 
 // The same tree with each picture's address replaced by this site's own address for it.

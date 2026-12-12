@@ -171,15 +171,26 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
   const headers = { 'X-Catalog-Page': '1' };
   if (query) headers['X-Catalog-Query'] = new URLSearchParams(query).toString();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const request = new AbortController();
-  const cancel = () => request.abort();
   signal?.throwIfAborted();
+  const early = globalThis.sqsFirstRead;
+  const reuse = method === 'GET' && body === undefined && early?.path === path
+    && early.params === (headers['X-Catalog-Query'] || '');
+  if (early && path !== '/api/me/nav') {
+    delete globalThis.sqsFirstRead;
+    if (!reuse) {
+      early.finish(null);
+      early.controller.abort();
+      clearTimeout(early.timer);
+    }
+  }
+  const request = reuse ? early.controller : new AbortController();
+  const cancel = () => request.abort();
   signal?.addEventListener('abort', cancel, { once: true });
   // Cover both the connection and reading the body. A timed-out write may
   // already have been saved, so never replay it automatically.
-  const timer = setTimeout(cancel, 20000);
+  const timer = reuse ? early.timer : setTimeout(cancel, 20000);
   try {
-    const response = await fetch(path, {
+    const response = reuse ? await early.response : await fetch(path, {
       method, headers, signal: request.signal, credentials: 'same-origin', redirect: 'error',
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -210,6 +221,7 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
     if (!result || typeof result !== 'object' || Array.isArray(result) || (validate && !validate(result))) {
       throw new RequestError('The server sent an unreadable response. Try again.', status);
     }
+    if (reuse) early.finish(result.navigation);
     return result;
   } catch (error) {
     signal?.throwIfAborted();
@@ -217,6 +229,7 @@ export async function requestJSON(path, { method = 'GET', query, body, signal, v
     if (error instanceof RequestError) throw error;
     throw new Error('Check your connection and try again.');
   } finally {
+    if (reuse) early.finish(null);
     clearTimeout(timer);
     signal?.removeEventListener('abort', cancel);
   }
@@ -438,7 +451,7 @@ export function wireChrome(theme, logout, notice) {
   });
   systemDark.addEventListener('change', labelTheme);
   labelTheme();
-  mountNav(theme);
+  mountNav(theme, { initial: globalThis.sqsFirstRead?.navigation });
 
   wireLogout(logout, notice);
 }
@@ -500,10 +513,15 @@ export function handoffSearch(words) {
 
 const typingInto = (target) => target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select')));
 
-export async function mountNav(theme, { linkClass = '' } = {}) {
-  const nav = theme && theme.parentElement;
-  if (!nav || nav.dataset.mounted || theme.closest('[data-mounted="1"]') || document.querySelector('nav.topnav')) return;
-  nav.dataset.mounted = '1';
+// Assemble the fixed links at build time so search and the page heading
+// stay in place while data loads. Unbuilt development pages use the same markup.
+export function layoutNav(nav, path, linkClass = '') {
+  const make = (tag, className, text) => {
+    const node = nav.ownerDocument.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
   nav.classList.add('site-nav');
   if (nav.tagName !== 'NAV') nav.setAttribute('role', 'navigation');
   nav.setAttribute('aria-label', 'Tools');
@@ -512,16 +530,15 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   const byId = new Map(kept.map((node) => [node.id, node]));
   const placed = new Set();
   const take = (id) => { const node = byId.get(id); if (node) placed.add(node); return node; };
-  const path = location.pathname;
   const link = (href, text, id = '') => {
-    const node = element('a', linkClass, text);
+    const node = make('a', linkClass, text);
     if (id) node.id = id;
     if (href) node.href = href;
     return node;
   };
 
   // Row 1: five primary destinations, mounted horizontally across the top of the right column.
-  const primary = element('div', 'nav-primary');
+  const primary = make('div', 'nav-primary');
   const section = sectionOf(path);
   for (const [href, text] of PRIMARY_LINKS) {
     const node = link(href, text);
@@ -530,7 +547,7 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   }
 
   // Left column: compact personal and page utility links, keeping the sidebar short like main.
-  const meta = element('div', 'nav-meta');
+  const meta = make('div', 'nav-meta');
   // The directory has its own "Edit my profile" link, which goes to the same page.
   const editProfile = take('edit-profile');
   let mine = take('my-page') || null;
@@ -552,50 +569,33 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   // Everything else the page put there (the theme button, page tools) keeps its order, after.
   meta.append(...kept.filter((node) => !placed.has(node)));
 
-  const bar = element('div', 'nav-bar');
+  const bar = make('div', 'nav-bar');
   if (!OWN_SEARCH_PATHS.includes(path)) {
-    const form = element('form', 'nav-search');
+    const form = make('form', 'nav-search');
     form.setAttribute('role', 'search');
-    const input = element('input');
+    const input = make('input');
     input.type = 'search';
     input.id = 'nav-q';
-    input.name = 'q';
     input.maxLength = 80;
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.placeholder = 'Search';
     input.setAttribute('aria-label', 'Search the whole catalog');
     input.setAttribute('aria-keyshortcuts', '/');
-    const hint = element('kbd', 'nav-key', '/');
+    const hint = make('kbd', 'nav-key', '/');
     hint.setAttribute('aria-hidden', 'true');
     form.append(input, hint);
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      const words = input.value.trim();
-      if (words) location.assign(handoffSearch(words));
-    });
     bar.append(form);
-    // "/" anywhere outside a field. On the window, so a page's own "/" (the directory's search,
-    // Local's) is handled first and wins.
-    window.addEventListener('keydown', (event) => {
-      if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (typingInto(event.target)) return;
-      event.preventDefault();
-      input.focus();
-    });
   }
 
-  const topnav = element('nav', 'topnav');
+  const topnav = make('nav', 'topnav');
   topnav.setAttribute('aria-label', 'Site');
-  const panel = element('div', 'nav-panel');
+  const panel = make('div', 'nav-panel');
   panel.id = 'nav-panel';
   panel.append(primary);
   // On a narrow screen the five links fold behind one button, beside the search box.
-  const menu = button('Menu', () => {
-    const open = !topnav.classList.contains('open');
-    topnav.classList.toggle('open', open);
-    menu.setAttribute('aria-expanded', String(open));
-  }, 'nav-menu');
+  const menu = make('button', 'nav-menu', 'Menu');
+  menu.type = 'button';
   menu.setAttribute('aria-expanded', 'false');
   menu.setAttribute('aria-controls', panel.id);
   bar.append(menu);
@@ -605,9 +605,44 @@ export async function mountNav(theme, { linkClass = '' } = {}) {
   const headerMain = nav.closest('header.top')?.querySelector(':scope > .main');
   if (headerMain) headerMain.prepend(topnav);
   else nav.prepend(topnav);
+  return topnav;
+}
+
+export async function mountNav(theme, { linkClass = '', initial } = {}) {
+  const nav = theme?.closest('.site-nav') || theme?.parentElement;
+  if (!nav || nav.dataset.mounted) return;
+  nav.dataset.mounted = '1';
+  const path = location.pathname;
+  const topnav = document.querySelector('nav.topnav') || layoutNav(nav, path, linkClass);
+  const menu = topnav.querySelector('.nav-menu');
+  const mine = nav.querySelector('#my-page');
+  const organizer = nav.querySelector('#organizer-link');
+  menu.addEventListener('click', () => {
+    const open = !topnav.classList.contains('open');
+    topnav.classList.toggle('open', open);
+    menu.setAttribute('aria-expanded', String(open));
+  });
+  const form = topnav.querySelector('.nav-search');
+  if (form) {
+    const input = form.querySelector('input');
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const words = input.value.trim();
+      if (words) location.assign(handoffSearch(words));
+    });
+    // "/" anywhere outside a field. On the window, so a page's own "/" (the directory's search,
+    // Local's) is handled first and wins.
+    window.addEventListener('keydown', (event) => {
+      if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (typingInto(event.target)) return;
+      event.preventDefault();
+      input.focus();
+    });
+
+  }
 
   try {
-    const view = await requestJSON('/api/me/nav');
+    const view = (initial && await initial) || await requestJSON('/api/me/nav');
     if (mine && typeof view.myPage === 'string' && MY_PAGE.test(view.myPage)) {
       // The real address first, then the link: it is never shown pointing anywhere else.
       mine.href = view.myPage;
@@ -823,7 +858,7 @@ const commentTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'n
 
 // Each disclosure owns its draft and loads only when opened. The same update in the
 // directory and on the profile uses the same kind and ID to reach its discussion.
-export function commentThread(kind, parent, expanded = false) {
+export function commentThread(kind, parent, expanded = false, initial = null) {
   const root = element('details', 'discussion');
   const summary = element('summary', '', commentLabel(parent.commentCount));
   const panel = element('div');
@@ -947,6 +982,7 @@ export function commentThread(kind, parent, expanded = false) {
     }
   });
   root.addEventListener('toggle', () => { if (root.open && !loaded) load(false); });
+  if (initial && validThread(initial)) accept(initial, false);
   root.open = expanded;
   return root;
 }

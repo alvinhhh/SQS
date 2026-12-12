@@ -6,6 +6,7 @@
 // The body goes through readme.js exactly as a README does: parsed once when it is saved, kept as
 // a tree of plain data, never sent to a browser as HTML.
 
+import { catalogDay } from './calendar-day.js';
 import { coauthorsOf } from './collab.js';
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
@@ -22,11 +23,10 @@ const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const NOT_OMITTED = 'NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)';
 const conflict = { status: 409, message: 'This changed in another tab. Reload before saving again.' };
 const missing = { status: 404, message: 'This launch is unavailable.' };
-const pacificDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', month: 'numeric', day: 'numeric', year: '2-digit' });
 const changed = (result) => Number(result.meta && result.meta.changes) === 1;
 const wholeNumber = (value, least) => Number.isSafeInteger(value) && value >= least;
 // A launch's body may hold videos; a README may not.
-const treeOf = (body) => renderReadme(body, { videos: true }).tree;
+const treeOf = async (body) => (await renderReadme(body, { videos: true })).tree;
 
 // Every read of a launch names the reader twice: once to say whether they upvoted it (the first ?
 // of SELECTED), once to decide whether they may see it (the ? of SHOWN). A page set to "only me"
@@ -138,7 +138,7 @@ export async function launchFor(db, id, readerId, { includeUpdates = true } = {}
   const { body, tree: stored, rendered, projectLinks, ...line } = row;
   // The links of the project it is about: where to find the thing itself.
   const links = projectLinksFrom(projectLinks);
-  const tree = storedTree(stored, rendered, body, { videos: true });
+  const tree = await storedTree(stored, rendered, body, { videos: true });
   return { ...readLine(line), body, tree, links, updates: includeUpdates ? await launchUpdates(db, launchId, readerId) : [] };
 }
 
@@ -169,8 +169,8 @@ export async function createLaunch(db, memberId, input) {
   await db.prepare(`INSERT INTO member_launches (member_id, request_id, day, title, tagline, body, tree, rendered, project_id)
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${NOT_OMITTED} AND (SELECT COUNT(*) FROM member_launches WHERE member_id = ?) < ?
     ON CONFLICT(member_id, request_id) DO NOTHING`)
-    .bind(memberId, input.requestId, pacificDate.format(new Date()), launch.title, launch.tagline, launch.body,
-      JSON.stringify(treeOf(launch.body)), README_VERSION, launch.projectId, memberId, memberId, MAX_LAUNCHES).run();
+    .bind(memberId, input.requestId, catalogDay(), launch.title, launch.tagline, launch.body,
+      JSON.stringify(await treeOf(launch.body)), README_VERSION, launch.projectId, memberId, memberId, MAX_LAUNCHES).run();
   const saved = await db.prepare('SELECT id FROM member_launches WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `A page can hold up to ${MAX_LAUNCHES} launches. Delete one to post another.` };
   return { status: 200, launch: await launchFor(db, saved.id, memberId) };
@@ -198,7 +198,7 @@ export async function changeLaunch(db, memberId, id, input, deleting) {
   // Its posting date stays as it was: an edited launch does not move to the top of the list.
   const saved = await db.prepare(`UPDATE member_launches SET title = ?, tagline = ?, body = ?, tree = ?, rendered = ?, project_id = ?, revision = revision + 1
     WHERE id = ? AND member_id = ? AND revision = ? AND ${NOT_OMITTED}`)
-    .bind(launch.title, launch.tagline, launch.body, JSON.stringify(treeOf(launch.body)), README_VERSION, launch.projectId,
+    .bind(launch.title, launch.tagline, launch.body, JSON.stringify(await treeOf(launch.body)), README_VERSION, launch.projectId,
       launchId, memberId, input.revision, memberId).run();
   if (!changed(saved)) return conflict;
   return { status: 200, launch: await launchFor(db, launchId, memberId) };
@@ -254,7 +254,7 @@ export async function postLaunchUpdate(db, memberId, id, input) {
   await db.prepare(`INSERT INTO launch_updates (launch_id, member_id, request_id, day, body)
     SELECT ?, ?, ?, ?, ? WHERE ${NOT_OMITTED} AND (SELECT COUNT(*) FROM launch_updates WHERE launch_id = ?) < ?
     ON CONFLICT(member_id, request_id) DO NOTHING`)
-    .bind(launchId, memberId, input.requestId, pacificDate.format(new Date()), body, memberId, launchId, MAX_LAUNCH_UPDATES).run();
+    .bind(launchId, memberId, input.requestId, catalogDay(), body, memberId, launchId, MAX_LAUNCH_UPDATES).run();
   const saved = await db.prepare('SELECT launch_id AS launchId, body FROM launch_updates WHERE member_id = ? AND request_id = ?').bind(memberId, input.requestId).first();
   if (!saved) return { status: 400, message: `A launch can have up to ${MAX_LAUNCH_UPDATES} updates.` };
   if (saved.launchId !== launchId || saved.body !== body) return { status: 409, message: 'An earlier version was posted. Reload to see it.' };

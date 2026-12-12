@@ -15,8 +15,8 @@ intro in full, searchable by subject, with their links and any contact details t
 - **The data is not in this repository.** The directory is one JSON document in Cloudflare Workers KV,
   and the links and contact details members add to their own entries are in a small D1 database.
   This repo holds only the code and a set of fictional demo entries.
-- **Small.** One Worker (`worker.js`), plain HTML pages, no framework and no build step. Runs on
-  Cloudflare's free plan.
+- **Delivery.** One Worker serves the plain HTML pages. Wrangler runs `npm run build` to
+  produce the static assets in `.wrangler/site/`. A private Durable Object runs Jev matching.
 
 ## How it fits together
 
@@ -117,7 +117,7 @@ any vouch off; vouches follow the page's "Only you" switch and can be reported a
 
 The Worker's `scheduled` handler runs hourly (`0 * * * *` in `wrangler.jsonc`). It removes expired
 signed-out sessions, clears Local "Now" lines untouched for 30 days, and removes trips that ended more
-than 30 days ago. In the local preview, open `/__preview/upkeep` to run it once.
+than 30 days ago. It also wakes any pending Jev job that missed its initial alarm. In the local preview, open `/__preview/upkeep` to run it once.
 
 ## Against scraping
 
@@ -180,7 +180,7 @@ interrupted operation. D1’s do-not-list records also apply to reads, working c
 
 ## Setup
 
-You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and Node 20+.
+Use a [Cloudflare](https://dash.cloudflare.com/sign-up) account and Node 22.13+ with built-in SQLite.
 
 1. **Create a Discord application** at <https://discord.com/developers/applications>. Under **OAuth2**,
    copy the Client ID, reset and copy the Client Secret, and add two redirects:
@@ -193,7 +193,7 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and No
    Worker logs the exact address it sent each time someone starts signing in.
 2. **Install and sign in to Cloudflare.**
    ```sh
-   npm install
+   npm ci
    npx wrangler login
    ```
 3. **Create the private data stores** and paste the ids they print into `wrangler.jsonc`.
@@ -201,8 +201,8 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and No
    npx wrangler kv namespace create DIRECTORY     # the directory itself
    npx wrangler d1 create sqs-catalog             # what members add to their own entries
    ```
-   The table inside the database is made on first use. Without the database the site still works;
-   members just are not offered a way to add to their entries.
+   D1 stores the introductions saved through Discord, member edits, session revocations,
+   and the derived scores and rankings for automatic matching.
 4. **Set the server and the address.** In `wrangler.jsonc`, put your Discord server id in
    `DISCORD_GUILD_ID`, optionally one or more comma-separated required role ids in `DISCORD_ROLE_ID` (delete the line to let in
    every member), and your own domain in `routes`. The domain has to be on your Cloudflare account
@@ -216,6 +216,7 @@ You need a free [Cloudflare](https://dash.cloudflare.com/sign-up) account and No
    npx wrangler secret put DISCORD_CLIENT_SECRET
    npx wrangler secret put SESSION_SECRET      # any random string, 32+ characters: openssl rand -hex 32
    npx wrangler secret put CATALOG_ROLES       # JSON map of Discord ID -> { flair, group: "mod"|"staff" }
+   npx wrangler secret put TYPESAFE_API_KEY   # Jev for Save to catalog
    npm run deploy
    ```
 
@@ -235,7 +236,7 @@ operator can save. The catalog groups selected messages by author and files thei
 location, links and contact details. It uses the Discord display name when the text does not identify
 a first name. Topic names and related terms in the introduction feed the same subject filters as
 the bulk directory. The Worker reads the saved text locally, so older selections get the same
-treatment. A catalog update reviews each new or changed selection for its strongest subject tags and saves those labels with the selection. Curated identity fields
+treatment. After each save, Jev reviews any untagged selections and ranks the updated catalog. Curated identity fields
 on an existing entry take precedence. Selections from an author with a recorded privacy choice are
 declined. The matching job includes members added through this command using their subject tags. Selected introduction text is included unless the member has removed a privacy field.
 
@@ -254,7 +255,7 @@ reports the save and the queue separately. Rapid saves can share one refresh.
 Jev suggests up to four initial subjects on pending introductions. Member choices
 (including an empty set) and previous reviews take precedence. The job scores changed
 pairs in groups of at most 24, saves completed work across retries, and recalculates
-all members’ lists using the same ranking function as `data:mesh`. It publishes the
+all members’ lists using the same ranking function as `data:mesh`. It writes only changed rankings and publishes the
 lists in one transaction after checking the roster revision and maintenance lock.
 The reader only uses the requesting member's row for the exact bulk snapshot.
 Pulls and coverage checks include published matches. Manual pushes still use the
@@ -440,3 +441,43 @@ custom hooks, call `node scripts/check-publication.mjs` from your existing pre-c
 ```sh
 npm test
 ```
+
+The browser fixtures use a temporary local HTTP server, fictional data and an isolated
+Chromium profile. Set `CHROME_PATH` if Chrome or Chromium is installed elsewhere.
+The Worker smoke test uses workerd, SQLite, signed test interactions and simulated
+outbound services. The scale run adds one person to a 169-member catalog and
+checks the published lists and a repeated save. Neither test needs live credentials.
+
+```sh
+npm run test:runtime
+npm run test:runtime -- --scale
+npm run test:browser
+BENCH_WIDTH=320 BENCH_CPU=3 BENCH_KBPS=1800 npm run test:browser
+```
+
+### Performance measurements
+
+Use the same Node and browser versions and run one measurement at a time.
+Run each command with `-- --json` for machine-readable results.
+
+| Command | Measurement |
+| --- | --- |
+| `npm run bench` | API p50/p95, CPU, memory, database calls, bytes consumed from the KV fixture and compressed JSON sizes |
+| `npm run bench:startup` | Initialization of a minified Worker bundle in fresh Node processes |
+| `npm run bench:matches` | Ranking time, score cache size, exact agreement and comparisons needed for one new member |
+| `npm run bench:pictures` | Cached image response latency, bytes consumed before headers and memory while streaming |
+| `npm run bench:browser` | Time to first results, paint, layout shift, browser work, heap, requests and compressed body bytes for six navigations |
+
+`BENCH_ROUNDS` controls repetitions. `BENCH_MEMBERS` changes the API and matching
+fixtures. The browser defaults to 390 pixels wide, 70 ms simulated round-trip
+delay and 5 ms per storage call. Set `BENCH_WIDTH`, `BENCH_RTT`, `BENCH_DB_MS`,
+`BENCH_CPU` (slowdown factor) and `BENCH_KBPS` to vary those conditions.
+Image responses in the browser use small placeholders. The picture benchmark
+measures larger bodies separately. These local measurements exclude live
+Cloudflare routing, billing, real Discord image sizes and Jev service latency.
+
+Only versioned code and styles have a long browser cache lifetime. HTML and member
+responses use `no-store`. A warm Worker still checks the KV digest and D1 revision
+on each directory read. If either changes it reloads the full snapshot, including
+the current privacy choices. A KV value from before digest metadata was introduced
+remains readable, with the full body read until the next directory publish.
