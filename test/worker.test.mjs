@@ -687,7 +687,8 @@ test('the viewer gets the list in their own ranking, and nobody else can', async
       { id: '8', name: 'Best', intro: 'x', posted: '2026-01-03', matches: ['7'] },
       { id: '9', name: 'Opted Out', intro: 'x', posted: '2026-01-02' },
       // Ranked best first. Entries that point at an opted-out person, at themselves or at nobody are dropped.
-      { id: '42', name: 'Maya', intro: 'x', posted: '2026-01-01', matchReasons: { '8': 'Same narrow focus' }, matches: ['9', '8', '42', 'nobody', '7'] },
+      { id: '42', name: 'Maya', intro: 'x', posted: '2026-01-01',
+        matchReasons: { '8': 'Same narrow focus', '7': 'Fits who you want to meet' }, matches: ['9', '8', '42', 'nobody', '7'] },
     ],
   };
   const env = makeEnv({ DIRECTORY: { get: async () => JSON.stringify(doc) } });

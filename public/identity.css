@@ -1,6 +1,24 @@
 /* Who someone is, wherever their name is shown: their Discord profile picture (or initials when
    they have none) and, for people with a role, a short flair as on a forum. Set in the catalog's
    register: square corners, a hairline edge, ink on paper, the one yellow kept for moderators. */
+.name-line { display: flex; align-items: flex-start; gap: 8px; }
+.name-line > :is(h1, h2) { min-width: 0; }
+.name-line .follow {
+  position: relative;
+  flex: none;
+  min-height: 22px;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  color: var(--ink);
+  font: 600 12px/1.25 var(--sans);
+}
+/* Keep a larger hit area around the compact control. */
+.name-line .follow::after { content: ""; position: absolute; inset: -3px 0; }
+.name-line .follow[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); }
+@media (hover: hover) {
+  .name-line .follow:hover { background: var(--mark); color: var(--on-mark); }
+}
 .avatar {
   display: inline-flex;
   flex: none;

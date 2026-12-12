@@ -129,7 +129,11 @@ test('directory Follow toggles in both directions', async () => {
   const page = await catalog();
   assert.equal(page.rows()[0].querySelector('.directory-follow'), null);
   const button = page.rows()[1].querySelector('.directory-follow');
+  assert.equal(button, page.rows()[1].querySelector('.name-line > h2 + button'));
+  const name = page.rows()[1].querySelector('h2').textContent;
+  assert.equal(button.getAttribute('aria-label'), 'Follow ' + name);
   for (const following of [false, true, false]) {
+    assert.equal(page.rows()[1].querySelector('h2').textContent, name);
     assert.equal(button.textContent, following ? 'Following' : 'Follow');
     assert.equal(button.getAttribute('aria-pressed'), String(following));
     if (page.requests.filter(r => r.path === '/api/me/follows').length === 2) break;

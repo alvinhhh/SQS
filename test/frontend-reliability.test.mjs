@@ -296,11 +296,24 @@ test('a title edit preserves stored project links while explicitly clearing the 
   assert.deepEqual(JSON.parse(page.last('/api/me/projects/3').body).links, []);
 });
 
+test('switching from a peer to your own profile replaces Follow with private counts in facts', async () => {
+  const page = openPage('profile', { hash: '#' + 'a'.repeat(64) });
+  await page.answer('/api/profile', profile('First'));
+  assert.equal(page.button('Follow'), page.find('.name-line > .follow'));
+  page.go('#' + 'b'.repeat(64));
+  await page.answer('/api/profile', profile('Second', { followers: 3, followingCount: 1 }));
+  assert.equal(page.find('.name-line').textContent, 'Second');
+  assert.equal(page.find('#facts .followers').textContent, '3 followers · 1 following');
+  assert.equal(page.find('#facts .followers a').getAttribute('href'), '/feed#following');
+});
+
 test('a failed follow or vouch dismissal cannot change the newly selected profile', async () => {
   const page = openPage('profile', { hash: '#' + 'a'.repeat(64) });
   const vouch = { id: 4, author: 'Sample', text: 'Remark', day: '12/1/26' };
   await page.answer('/api/profile', profile('First'));
   const follow = page.button('Follow');
+  assert.equal(page.find('.name-line > #name + button'), follow);
+  assert.equal(follow.getAttribute('aria-label'), 'Follow First');
   follow.click(); follow.click();
   assert.equal(page.requests('/api/me/follows').length, 1);
   await page.answer('/api/me/follows', {}, 429);

@@ -151,10 +151,7 @@
 
   /* Your own entry leads the register. A badge is a label given to an entry, such as staff. */
   .you, .badge { display: inline-block; margin: 0 6px 6px 0; padding: 1px 6px; font-size: 13px; font-weight: 700; }
-  .follow-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 8px; }
-  .directory-follow { font: inherit; font-size: .85rem; background: transparent; color: inherit; border: 1px solid currentColor; padding: .25em .65em; cursor: pointer; }
-  .directory-follow[aria-pressed="true"] { background: var(--mark); color: var(--on-mark); }
-  .follow-feedback { font-size: 13px; color: var(--quiet); }
+  .follow-feedback { display: block; font-size: 13px; color: var(--quiet); overflow-wrap: anywhere; }
   .local-prompt { margin: 12px 0 0; font-size: 14px; }
   .you { background: var(--mark); color: var(--on-mark); }
   .badge { background: var(--ink); color: var(--paper); }
@@ -576,7 +573,6 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
     } else {
       name.append(nameText);
     }
-    side.append(name);
     function syncFollowUI(profileKey) {
       var pending = followPending.has(profileKey);
       var hasKnown = followState.has(profileKey);
@@ -593,7 +589,7 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
         btn.textContent = active ? 'Following' : 'Follow';
         btn.setAttribute('aria-pressed', String(active));
         btn.disabled = pending;
-        var note = btn.parentElement && btn.parentElement.querySelector('.follow-feedback');
+        var note = btn.closest('.side')?.querySelector('.follow-feedback');
         if (note) note.textContent = err;
       });
     }
@@ -601,9 +597,10 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
       var profileKey = person.profileKey;
       var activeFollow = followState.has(profileKey) ? followState.get(profileKey) : Boolean(person.following);
       person.following = activeFollow;
-      var followRow = el('div', 'follow-row');
-      var follow = el('button', 'directory-follow', activeFollow ? 'Following' : 'Follow');
+      var followRow = el('div', 'name-line');
+      var follow = el('button', 'directory-follow follow', activeFollow ? 'Following' : 'Follow');
       follow.type = 'button';
+      follow.setAttribute('aria-label', 'Follow ' + person.name);
       follow.dataset.profileKey = profileKey;
       follow.setAttribute('aria-pressed', String(activeFollow));
       follow.disabled = followPending.has(profileKey);
@@ -626,9 +623,9 @@ import { RETURNABLE, avatar, commentThread, externalLink, flair, mountNav, repor
           syncFollowUI(profileKey);
         }
       });
-      followRow.append(follow, feedback);
-      side.append(followRow);
-    }
+      followRow.append(name, follow);
+      side.append(followRow, feedback);
+    } else side.append(name);
 
     var facts = el('div', 'facts');
     var role = flair(person);

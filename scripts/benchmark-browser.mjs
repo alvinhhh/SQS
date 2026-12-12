@@ -126,7 +126,22 @@ async function checkActions(page) {
   const visible = selector => page.locator(selector).first().waitFor({ state: 'visible' });
   const fits = async name => assert.equal(await page.evaluate(() =>
     document.documentElement.scrollWidth - document.documentElement.clientWidth), 0, name);
+  const checkFollow = async () => {
+    const follow = page.locator('.name-line > .follow').first();
+    await follow.scrollIntoViewIfNeeded();
+    const metrics = await follow.evaluate(button => {
+      const name = button.previousElementSibling;
+      const title = name.getBoundingClientRect();
+      const box = button.getBoundingClientRect();
+      const firstLine = title.top + parseFloat(getComputedStyle(name).lineHeight) / 2;
+      return { gap: box.left - title.right, offset: Math.abs(box.top + box.height / 2 - firstLine),
+        height: box.height, size: parseFloat(getComputedStyle(button).fontSize) };
+    });
+    assert.ok(metrics.gap >= 4 && metrics.gap <= 12 && metrics.offset <= 4, 'Follow sits beside the first line of the name');
+    assert.ok(metrics.height <= 24 && metrics.size >= 12 && metrics.size <= 13, 'compact Follow button');
+  };
   assert.ok(await page.locator('#member-tags select option').count() > 40, 'the complete tag picker is available');
+  await checkFollow();
   if (width < 600) {
     await page.locator('.nav-menu').click();
     await visible('.nav-panel');
@@ -171,6 +186,7 @@ async function checkActions(page) {
     await visible(selector);
     await page.waitForLoadState('networkidle');
     await fits(path.split('#')[0]);
+    if (path.startsWith('/profile#')) await checkFollow();
     assert.deepEqual(trace.filter(r => r.path.startsWith('/api/')).map(r => r.path), ['/api/' + api]);
   }
   trace = [];

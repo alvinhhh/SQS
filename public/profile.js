@@ -71,7 +71,9 @@ function paintWho() {
   }
   byId('subjects').replaceChildren(...(person.subjects || []).map((subject) => element('span', '', subject)));
   const follow = followControl();
-  if (follow) facts.append(follow);
+  const heading = byId('profile-name');
+  heading.replaceChildren(byId('name'));
+  if (follow) (follow.matches('button') ? heading : facts).append(follow);
   paintSeen();
   paintLive();
   byId('who').hidden = false;
@@ -108,6 +110,7 @@ function followControl() {
       if (profile === current) control.disabled = false;
     }
   }, 'follow');
+  control.setAttribute('aria-label', 'Follow ' + current.person.name);
   control.setAttribute('aria-pressed', String(profile.following));
   control.title = 'Their posts come to your Following feed.';
   return control;
