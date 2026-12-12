@@ -20,7 +20,7 @@ export const MAX_NETWORK_SEARCH = 80;
 
 const WARMTH_RANK = { close: 0, warm: 1, met: 2 };
 
-const SHOWN_OWNER = (alias) => `(${alias}.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias}.member_id AND g.visibility = 'private'))
+const SHOWN_OWNER = (alias) => `(${alias}.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias}.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = ${alias}.member_id)`;
 
 // Lowercase and strip accents so "Sofía" and "sofia" group and match together.
@@ -515,7 +515,7 @@ export async function createIntroRequest(db, memberId, members, input) {
     `INSERT INTO intro_requests (request_id, day, updated_day, requester_id, connector_id, initiated_by, contact_id, wishlist_id, target_label, blurb)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE ${NOT_OMITTED} AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ?)
-     AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id IN (?, ?) AND visibility = 'private')
+     AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id IN (?, ?) AND visibility IS NOT 'sqs')
      AND (SELECT COUNT(*) FROM intro_requests WHERE status = 'pending' AND
        ((initiated_by = 'requester' AND requester_id = ?) OR (initiated_by = 'connector' AND connector_id = ?))) < ?
      AND (EXISTS (SELECT 1 FROM network_contacts WHERE id = ? AND member_id = ?) OR
@@ -559,7 +559,7 @@ export async function updateIntroRequest(db, memberId, id, input, members = null
     `UPDATE intro_requests SET status = ?, response_note = ?, updated_day = ?, revision = revision + 1
      WHERE id = ? AND status = 'pending' AND revision = ? AND ${NOT_OMITTED}
      AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id IN (requester_id, connector_id))
-     AND (? = 'withdrawn' OR NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id IN (requester_id, connector_id) AND visibility = 'private'))`
+     AND (? = 'withdrawn' OR NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id IN (requester_id, connector_id) AND visibility IS NOT 'sqs'))`
   ).bind(nextStatus, nextStatus === 'withdrawn' ? '' : responseNote, pacificDate.format(new Date()), reqId, input.revision, memberId, nextStatus).run();
   if (!changed(saved)) return conflict;
   const updated = await db.prepare('SELECT * FROM intro_requests WHERE id = ?').bind(reqId).first();

@@ -58,7 +58,7 @@ function targetQuery(kind) {
   if (kind === 'launch-update' || kind === 'comment') tests.push(notHidden('launch', 't.launchId'));
   if (kind === 'comment') tests.push(notHidden('launch-update', 't.updateId'), notHidden('update', 't.progressId'));
   if (kind === 'ask-comment') tests.push(notHidden('ask', 't.askId'));
-  return `SELECT t.*, EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id IN ${owners} AND p.visibility = 'private') AS privateExcerpt,
+  return `SELECT t.*, EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id IN ${owners} AND p.visibility IS NOT 'sqs') AS privateExcerpt,
     (${tests.join(' AND ')}) AS visible FROM (${TARGETS[kind]}) t
     WHERE NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id IN ${owners})`;
 }

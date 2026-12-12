@@ -72,6 +72,19 @@ export function cleanHide(input) {
   return HIDEABLE.filter((kind) => input.includes(kind));
 }
 
+// Persisted removals are permanent. A malformed value cannot mean consent to
+// restore details on the next read or on a later edit to unrelated fields.
+export function storedHide(text) {
+  try {
+    const raw = JSON.parse(text);
+    if (Array.isArray(raw) && raw.every(kind => typeof kind === 'string')) {
+      const known = cleanHide(raw);
+      if (!raw.length || known.length) return known;
+    }
+  } catch { /* unreadable */ }
+  return [...HIDEABLE];
+}
+
 // choices: Map of Discord id -> kinds that member has removed. null means the choices could not
 // be read, and then everything removable is left out for everyone: showing an age someone removed
 // would be worse than leaving a few out for a moment.
@@ -160,7 +173,7 @@ function introOf(student, hides) {
   }
   // Selected Discord messages have not been marked for redaction. Withhold those
   // portions while a privacy choice applies, including when choices cannot be read.
-  if (!hides.size && student.selectedIntro) text = [text, student.selectedIntro].filter(Boolean).join('\n\n');
+  if (!hides.size && !student.privateSelection && student.selectedIntro) text = [text, student.selectedIntro].filter(Boolean).join('\n\n');
   return text.trim();
 }
 // Which words of `words` are not in `instead`, as [{ from, to }] within `words`: the words that

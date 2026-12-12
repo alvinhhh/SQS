@@ -4,10 +4,10 @@
 // they are a member of the server. The directory itself lives in Workers KV, never
 // in this repository.
 
-import { HIDEABLE, ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, versionOf } from './public-view.js';
+import { ageFor, bylineIdentity, cleanAdditions, cleanHide, detailView, listView, listedMembers, memberProfile, ownEntryId, ownIntroLinks, ownRemovable, ownSummary, storedHide, versionOf } from './public-view.js';
 
 import { readBatch } from './d1-reads.js';
-import { chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
+import { InvalidDirectory, parseDirectory, chosenSubjects, ensureCatalog, includeMessages, saveChosenSubjects, updateDates, updatesFor, withChosenSubjects } from './catalog-storage.js';
 import { subjectNames } from './introduction-fields.js';
 import { discordCommand } from './discord-command.js';
 import { SECTIONS, changeProject, changeUpdate, createProject, pageFor, postUpdate, projectsFor, savePage } from './profiles.js';
@@ -72,8 +72,13 @@ export default {
     try {
       response = await route(request, env, ctx);
     } catch (error) {
-      console.error(error);
-      response = new Response('Something went wrong.', { status: 500 });
+      if (error instanceof InvalidDirectory) {
+        console.error('The directory or its removal records are unreadable.');
+        response = json({ message: 'The directory is unavailable. Try again later.' }, 503);
+      } else {
+        console.error(error);
+        response = new Response('Something went wrong.', { status: 500 });
+      }
     }
     return withSecurityHeaders(response);
   },
@@ -368,10 +373,10 @@ let parsedText, parsed;
 async function baseDirectory(request, env) {
   let text = await env.DIRECTORY.get('directory');
   // Nothing synced yet: fall back to the fictional demo entries.
-  if (!text) text = await (await env.ASSETS.fetch(new URL('/demo.json', request.url))).text();
+  if (text == null) text = await (await env.ASSETS.fetch(new URL('/demo.json', request.url))).text();
   // The short version sent to browsers is not a collision-proof cache key.
   if (text !== parsedText) {
-    parsed = { version: versionOf(text), doc: JSON.parse(text) };
+    parsed = { version: versionOf(text), doc: parseDirectory(text) };
     parsedText = text;
   }
   return parsed;
@@ -411,17 +416,28 @@ async function ownerDirectory(request, env, viewer) {
 }
 
 async function storedDirectory(request, env) {
+  return mergedDirectory(await baseDirectory(request, env), env);
+}
+
+// Start both live reads after KV. A removal made while KV is pending must
+// apply even when the directory text and the merged document are unchanged.
+async function directoryAndChoices(request, env) {
   const base = await baseDirectory(request, env);
+  return Promise.all([mergedDirectory(base, env), hiddenChoices(env)]);
+}
+
+async function mergedDirectory(base, env) {
   if (base.doc.demo) return base;
   const db = await database(env);
   // Read every override on every request. Only the merged document can be reused.
   const [{ results }, omissions, chosen] = await readBatch(db, [
-    db.prepare(`SELECT m.*, a.hide AS removed FROM catalog_messages AS m
+    db.prepare(`SELECT m.*, CASE WHEN a.member_id IS NULL THEN NULL ELSE COALESCE(a.hide, '') END AS removed FROM catalog_messages AS m
       LEFT JOIN additions AS a ON a.member_id = m.member_id ORDER BY m.posted, m.message_id`),
     db.prepare('SELECT member_id FROM catalog_omissions ORDER BY member_id'),
     db.prepare('SELECT member_id, subjects, revision FROM member_subjects ORDER BY member_id'),
   ]);
   if (!results.length && !omissions.results.length && !chosen.results.length) { selectedDirectory = undefined; return base; }
+  if (omissions.results.some(row => typeof row?.member_id !== 'string' || !row.member_id.trim())) throw new InvalidDirectory();
   const ids = omissions.results.map(row => row.member_id);
   const records = JSON.stringify([results, ids, chosen.results]);
   if (selectedDirectory?.base === base && selectedDirectory.records === records) return selectedDirectory.value;
@@ -451,6 +467,15 @@ async function database(env) {
   return env.DB;
 }
 
+function storedAdditions(text, field) {
+  try {
+    const list = JSON.parse(text);
+    if (Array.isArray(list) && list.every(item => (field === 'url' && typeof item === 'string') ||
+        (typeof item?.[field] === 'string' && (item.label == null || typeof item.label === 'string')))) return list;
+  } catch { /* omit just this field */ }
+  return [];
+}
+
 // What the given members added, as a Map of Discord id -> { links, contact }. If the store cannot
 // be read, entries are shown without additions rather than not at all.
 async function additionsFor(env, memberIds) {
@@ -459,11 +484,9 @@ async function additionsFor(env, memberIds) {
   try {
     const { results } = await env.DB.prepare(`SELECT member_id, links, contact, revision, hide FROM additions WHERE member_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(memberIds)).all();
     for (const row of results || []) {
-      try {
-        found.set(row.member_id, { links: JSON.parse(row.links), contact: JSON.parse(row.contact), revision: Number(row.revision) || 1, hide: cleanHide(JSON.parse(row.hide || '[]')) || [] });
-      } catch {
-        // An unreadable row is treated as nothing added.
-      }
+      const links = storedAdditions(row.links, 'url');
+      const contact = storedAdditions(row.contact, 'value');
+      found.set(row.member_id, { links, contact, revision: Number(row.revision) || 1, hide: storedHide(row.hide) });
     }
   } catch (error) {
     console.error('Could not read members\' additions:', error);
@@ -480,11 +503,11 @@ async function hiddenChoices(env, memberId = null) {
   try {
     const select = "SELECT member_id, hide FROM additions WHERE hide != '[]' OR hide IS NULL";
     const query = memberId ? env.DB.prepare("SELECT member_id, hide FROM additions WHERE member_id = ?").bind(memberId) : env.DB.prepare(select);
-    const { results } = await query.all();
-    for (const row of results || []) {
-      let kinds = null;
-      try { kinds = cleanHide(JSON.parse(row.hide)); } catch { /* unreadable: treated as hiding everything */ }
-      found.set(row.member_id, kinds || HIDEABLE);
+    const { results, success } = await query.all();
+    if (success === false || !Array.isArray(results)) throw new Error('Missing removal choices.');
+    for (const row of results) {
+      if (typeof row?.member_id !== 'string' || !row.member_id) throw new Error('Unidentified removal choice.');
+      found.set(row.member_id, storedHide(row.hide));
     }
     return found;
   } catch (error) {
@@ -497,7 +520,7 @@ async function sharedProfileUrls(db, identities, memberIds) {
   const urls = new Map();
   if (!db || !memberIds.length) return urls;
   const { results } = await db.prepare(`SELECT value AS member_id FROM json_each(?) ids
-    WHERE NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ids.value AND visibility = 'private')
+    WHERE NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ids.value AND visibility IS NOT 'sqs')
     AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id = ids.value)`).bind(JSON.stringify(memberIds)).all();
   for (const { member_id } of results) {
     const key = identities.byMember.get(member_id);
@@ -511,7 +534,7 @@ async function directory(request, env) {
   const { refusal, viewer, asked } = await allow(request, env, env.RATE_LIMITER, 'list');
   if (refusal) return refusal;
 
-  const [{ version, doc, subjectRevisions }, choices] = await Promise.all([storedDirectory(request, env), hiddenChoices(env)]);
+  const [{ version, doc, subjectRevisions }, choices] = await directoryAndChoices(request, env);
   const roles = rolesFor(env);
   const list = listView(doc, viewer, {
     q: asked.get('q'),
@@ -1062,16 +1085,21 @@ async function changelogDismiss(request, env) {
 async function upkeep(env, now = Date.now()) {
   if (!env.DB) return {};
   const db = await database(env);
-  const done = {};
-  await db.prepare('DELETE FROM revoked_sessions WHERE expires <= ?').bind(now).run();
-  // Radar stays current: a "Now" line nobody has touched in 30 days is cleared (the city stays),
-  // and trips are deleted 30 days after they end.
   const month = 30 * 24 * 60 * 60 * 1000;
-  done.staleStatuses = Number((await db.prepare("UPDATE member_status SET building = '', looking_for = '', revision = revision + 1 WHERE updated < ? AND (building <> '' OR looking_for <> '')")
-    .bind(now - month).run()).meta?.changes || 0);
-  const cutoff = pacificIsoDay(now - month);
-  done.oldTrips = Number((await db.prepare('DELETE FROM member_trips WHERE end_day < ?').bind(cutoff).run()).meta?.changes || 0);
-  return done;
+  // Independent, idempotent jobs. A failure in one must not roll the others back.
+  const jobs = [
+    ['expired sessions', 'DELETE FROM revoked_sessions WHERE expires <= ?', now],
+    ['stale statuses', "UPDATE member_status SET building = '', looking_for = '', revision = revision + 1 WHERE updated < ? AND (building <> '' OR looking_for <> '')", now - month],
+    ['old trips', 'DELETE FROM member_trips WHERE end_day < ?', pacificIsoDay(now - month)],
+  ];
+  await Promise.all(jobs.map(async ([name, sql, cutoff]) => {
+    try {
+      const result = await db.prepare(sql).bind(cutoff).run();
+      if (!result || result.success === false) throw new Error('No successful D1 result');
+    } catch (error) {
+      console.error(`Catalog upkeep failed for ${name}.`, error);
+    }
+  }));
 }
 
 // ---------- launches ----------
@@ -1148,7 +1176,7 @@ async function launch(request, env) {
 async function privatePage(db, ownId) {
   if (!ownId) return false;
   const page = await db.prepare('SELECT visibility FROM member_pages WHERE member_id = ?').bind(ownId).first();
-  return page?.visibility === 'private';
+  return Boolean(page && page.visibility !== 'sqs');
 }
 
 // ---------- warm-intro network ----------
@@ -1540,7 +1568,7 @@ async function image(request, env, ctx) {
   const viewer = { id: session.id, username: session.name };
   const { doc } = await ownerDirectory(request, env, viewer);
   const memberId = await resolveProfile(doc, signed.owner);
-  if (!memberId) return new Response(null, { status: 404 });
+  if (!memberId || !listedMembers(doc, viewer, rolesFor(env)).has(memberId)) return new Response(null, { status: 404 });
   const db = env.DB;
   const own = !doc.demo && ownEntryId(doc, viewer) === memberId;
   if (signed.kind === 'preview' && !own) return new Response(null, { status: 404 });
@@ -1566,7 +1594,7 @@ async function entry(request, env) {
 
   const key = asked.get('key') || '';
   if (!/^\d{1,6}$/.test(key)) return json({ error: 'not_found' }, 404);
-  const [{ version, doc }, choices] = await Promise.all([storedDirectory(request, env), hiddenChoices(env)]);
+  const [{ version, doc }, choices] = await directoryAndChoices(request, env);
   // The page's list is out of date: it has to reload before a position means anything.
   if (asked.get('v') !== version) return json({ error: 'stale' }, 409);
   const detail = detailView(doc, viewer, Number(key), choices);
@@ -1615,8 +1643,7 @@ async function saveMine(request, env) {
   // A removal is permanent. What a member sends can add to what they have removed, never take
   // any of it back, and only things their entry actually has can be removed.
   const stored = revision > 0 ? await db.prepare('SELECT hide FROM additions WHERE member_id = ?').bind(memberId).first() : null;
-  let removed;
-  try { removed = cleanHide(JSON.parse((stored && stored.hide) || '[]')) || []; } catch { removed = [...HIDEABLE]; }
+  const removed = stored ? storedHide(stored.hide) : [];
   const removable = ownRemovable(doc, viewer);
   const asked = (cleanHide(body.hide) || []).filter((kind) => removable.includes(kind));
   const hide = cleanHide([...removed, ...asked]);
@@ -1739,34 +1766,39 @@ async function callback(request, url, env) {
   const expectedState = readCookie(request, STATE_COOKIE);
   if (!code || !state || !expectedState || state !== expectedState) return deny('failed');
 
-  const tokenResponse = await fetch(DISCORD_API + '/oauth2/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: env.DISCORD_CLIENT_ID,
-      client_secret: env.DISCORD_CLIENT_SECRET,
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: url.origin + '/auth/callback',
-    }).toString(),
-  });
-  if (!tokenResponse.ok) return deny('failed');
-  const token = (await tokenResponse.json()).access_token;
-  if (!token) return deny('failed');
+  let member;
+  try {
+    const tokenResponse = await fetch(DISCORD_API + '/oauth2/token', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: env.DISCORD_CLIENT_ID,
+        client_secret: env.DISCORD_CLIENT_SECRET,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: url.origin + '/auth/callback',
+      }).toString(),
+    });
+    if (!tokenResponse.ok) return deny('failed');
+    const token = (await tokenResponse.json())?.access_token;
+    if (typeof token !== 'string' || !token.trim()) return deny('failed');
 
-  // The membership check. Discord answers 404 when the account is not in the server.
-  const memberResponse = await fetch(
-    `${DISCORD_API}/users/@me/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/member`,
-    { headers: { Authorization: 'Bearer ' + token } },
-  );
-  if (memberResponse.status === 403 || memberResponse.status === 404) return deny('not_member');
-  if (!memberResponse.ok) return deny('failed');
-  const member = await memberResponse.json();
-  // `pending` means they clicked the invite but have not passed the server's membership screening.
+    const memberResponse = await fetch(
+      `${DISCORD_API}/users/@me/guilds/${encodeURIComponent(env.DISCORD_GUILD_ID)}/member`,
+      { headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(8000) },
+    );
+    if (memberResponse.status === 403 || memberResponse.status === 404) return deny('not_member');
+    if (!memberResponse.ok) return deny('failed');
+    member = await memberResponse.json();
+  } catch {
+    // Network errors, timeouts and malformed replies must clear state without issuing a session.
+    return deny('failed');
+  }
+  if (typeof member?.user?.id !== 'string' || !/^\d{1,25}$/.test(member.user.id)
+      || typeof member.user.username !== 'string' || !member.user.username.trim()) return deny('failed');
   if (member.pending) return deny('pending');
-  // Optionally, being in the server is not enough: they must also hold one of the allowed roles.
   const requiredRoles = allowedRoleIds(env);
-  if (requiredRoles.length && !requiredRoles.some((roleId) => (member.roles || []).includes(roleId))) return deny('no_role');
+  if (requiredRoles.length && (!Array.isArray(member.roles) || !requiredRoles.some(id => member.roles.includes(id)))) return deny('no_role');
 
   // A member with an entry: keep the hash of their Discord profile picture so it can be shown with
   // their name. Signing in never fails because of this.
@@ -2310,7 +2342,7 @@ async function readSession(request, env, checkRevocation = true) {
       const db = await database(env);
       const revoked = await db.prepare('SELECT session_id FROM revoked_sessions WHERE session_id = ? AND expires > ?')
         .bind(data.sid, Date.now()).all();
-      if ((revoked.results || []).length) return null;
+      if (revoked?.success === false || !Array.isArray(revoked?.results) || revoked.results.length) return null;
     }
     return data;
   } catch {

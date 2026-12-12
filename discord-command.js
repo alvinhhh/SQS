@@ -40,9 +40,15 @@ export async function discordCommand(request, env, readDirectory, database, limi
     }
     const endpoint = 'https://discord.com/api/v10/webhooks/' + action.application_id + '/'
       + encodeURIComponent(action.token) + '/messages/@original';
-    const result = await fetch(endpoint, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }) });
-    if (!result.ok) console.error('Could not deliver the catalog command result:', result.status);
+    try {
+      const result = await fetch(endpoint, { method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(8000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content: message, allowed_mentions: { parse: [] } }) });
+      if (!result.ok) console.error('Could not deliver the catalog command result:', result.status);
+    } catch {
+      // The webhook URL contains the interaction token. Never log the request or error object.
+      console.error('Could not deliver the catalog command result.');
+    }
   })());
   return Response.json({ type: 5, data: { flags: 64 } });
 }

@@ -20,9 +20,9 @@ export const MAX_TRIPS = 8;
 export const MAX_TRIP_SPAN_DAYS = 180;
 export const MAX_RADAR_SEARCH = 80;
 
-const SHOWN_STATUS = `(s.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = s.member_id AND g.visibility = 'private'))
+const SHOWN_STATUS = `(s.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = s.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = s.member_id)`;
-const SHOWN_TRIP = `(t.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = t.member_id AND g.visibility = 'private'))
+const SHOWN_TRIP = `(t.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = t.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = t.member_id)`;
 
 const CITY_ALIASES = new Map([

@@ -9,8 +9,8 @@
 import { coauthorsOf } from './collab.js';
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
-import { linkedUpdate } from './profiles.js';
-import { MAX_README, README_VERSION, renderReadme } from './readme.js';
+import { linkedUpdate, projectLinksFrom } from './profiles.js';
+import { MAX_README, README_VERSION, renderReadme, storedTree } from './readme.js';
 
 export const MAX_LAUNCHES = 50;
 export const MAX_LAUNCH_UPDATES = 50;
@@ -39,7 +39,7 @@ const select = (more = '') => `SELECT l.id, l.member_id AS memberId, l.day, l.ti
   FROM member_launches l LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id`;
 const SELECTED = select();
 // A launch a moderator hid is kept from everyone but its author, like a page set to "only me".
-const SHOWN = `(l.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private')
+const SHOWN = `(l.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility IS NOT 'sqs')
     AND ${notHidden('launch', 'l.id')}))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = l.member_id)`;
 
@@ -137,13 +137,8 @@ export async function launchFor(db, id, readerId, { includeUpdates = true } = {}
   if (!row) return null;
   const { body, tree: stored, rendered, projectLinks, ...line } = row;
   // The links of the project it is about: where to find the thing itself.
-  let links = [];
-  try { links = JSON.parse(projectLinks || '[]'); } catch { /* shown without links */ }
-  let tree = null;
-  if (Number(rendered) === README_VERSION) {
-    try { tree = JSON.parse(stored); } catch { /* rebuilt below */ }
-  }
-  if (!Array.isArray(tree)) tree = treeOf(body);
+  const links = projectLinksFrom(projectLinks);
+  const tree = storedTree(stored, rendered, body, { videos: true });
   return { ...readLine(line), body, tree, links, updates: includeUpdates ? await launchUpdates(db, launchId, readerId) : [] };
 }
 

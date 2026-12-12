@@ -51,7 +51,7 @@ export async function commentsFor(db, members, reader, username, method, params)
   const { table, source } = targets[kind];
   const visible = `SELECT * FROM (${source}) t WHERE NOT EXISTS
     (SELECT 1 FROM catalog_omissions o WHERE o.member_id = t.owner)
-    AND (t.owner = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = t.owner AND p.visibility = 'private')
+    AND (t.owner = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = t.owner AND p.visibility IS NOT 'sqs')
       AND ${notHidden(kind, String(id))} AND ${notHidden('launch', 't.launchId')}))`;
   const who = reader || '';
   const parent = await db.prepare(visible).bind(id, who).first();

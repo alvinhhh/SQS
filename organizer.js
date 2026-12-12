@@ -15,7 +15,7 @@ import { CATEGORIES, visibleContacts, visibleWishlist } from './network.js';
 export const WEEKS = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const PUBLIC_PAGE = (alias) => `NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias} AND g.visibility = 'private')
+const PUBLIC_PAGE = (alias) => `NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias} AND g.visibility IS NOT 'sqs')
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = ${alias})`;
 
 // The Sunday that ends each of the last `count` weeks, oldest first, with each week's label.

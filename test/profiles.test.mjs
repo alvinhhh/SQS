@@ -888,3 +888,47 @@ test('profile and directory contact counts follow page visibility and removal', 
   assert.equal((await f.profile()).status, 404);
   assert.equal(await entry('44'), undefined);
 });
+
+test('broken cached trees, links, selections and tag choices do not take down a profile or launch', async t => {
+  const f = await fixture(t);
+  await f.page({ readme: '# Rebuilt page' });
+  const project = (await f.project()).body.projects[0];
+  const posted = (await f.launch({ body: '# Rebuilt launch', projectId: project.id })).body.launch;
+  f.sqlite.exec(`
+    INSERT INTO catalog_messages VALUES ('77', '44', 'two', 'Two', 'Hello', '2026-11-03', '{');
+    INSERT INTO member_subjects VALUES ('42', 'null', 2), ('44', '["Art"]', 2);
+    INSERT INTO additions VALUES ('42', '["bad"]', '{}', 1, '[]');
+  `);
+  for (const invalid of ['{', 'null', '[null]', '[{"t":"p","a":{},"c":{}}]', '[{"t":"img","a":{},"c":[]}]',
+    '[{"t":"video","c":[]}]', '[{"t":"a","a":{"href":"javascript:bad"},"c":[]}]']) {
+    f.sqlite.prepare('UPDATE member_pages SET tree = ?').run(invalid);
+    f.sqlite.prepare('UPDATE member_launches SET tree = ?').run(invalid);
+    f.sqlite.prepare('UPDATE member_projects SET links = ?').run(invalid);
+    const view = await f.profile();
+    assert.equal(view.status, 200);
+    assert.match(flat(view.body.page.tree), /Rebuilt page/);
+    assert.deepEqual(view.body.projects[0].links, []);
+    assert.deepEqual(view.body.person.subjects, ['Robotics']);
+    const launch = (await f.one(posted.id)).body.launch;
+    assert.match(flat(launch.tree), /Rebuilt launch/);
+    assert.deepEqual(launch.links, []);
+  }
+  assert.deepEqual((await f.profile('44')).body.person.subjects, ['Art']);
+});
+
+test('unrecognized page visibility withholds private sections, including feeds and network listings', async t => {
+  const f = await fixture(t);
+  await f.page({ readme: '# Hidden' });
+  await f.project();
+  const launch = (await f.launch()).body.launch;
+  f.sqlite.exec(`UPDATE member_pages SET visibility = 'broken';
+    INSERT INTO network_contacts(member_id, request_id, day, name) VALUES ('42', 'bad', '11/1/26', 'Hidden contact')`);
+  const view = await f.profile('42', '44');
+  assert.equal(view.status, 200);
+  assert.deepEqual(view.body.page.tree, []);
+  assert.deepEqual(view.body.projects, []);
+  assert.equal((await f.one(launch.id, '44')).status, 404);
+  assert.deepEqual((await f.request('/api/home', { member: '44' })).body.items, []);
+  assert.deepEqual((await f.request('/api/network', { member: '44' })).body.contacts, []);
+  assert.equal((await f.profile()).body.page.visibility, 'private');
+});

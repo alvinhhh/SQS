@@ -93,15 +93,25 @@ export async function guestMemberKey(memberId, secret) {
 
 // ---------- what a member shares with guests ----------
 
-const readShares = (text) => {
-  let shares = [];
-  try { shares = JSON.parse(text || '[]'); } catch { /* shared nothing */ }
-  return Array.isArray(shares) ? SHARE_KINDS.filter((kind) => shares.includes(kind)) : [];
+// Do not salvage a partial grant from a malformed permission or cosigner list.
+function readList(text, allowed) {
+  try {
+    const list = JSON.parse(text);
+    if (Array.isArray(list) && list.every(allowed)) return list;
+  } catch { /* deny access */ }
+  return [];
+}
+
+const readCosigners = text => readList(text, id => typeof id === 'string' && id.length > 0);
+const readShares = text => {
+  const shares = readList(text, kind => SHARE_KINDS.includes(kind));
+  return SHARE_KINDS.filter(kind => shares.includes(kind) && (kind !== 'reach' || shares.includes('page')));
 };
 
 export async function guestSharing(db, memberId) {
   const row = await db.prepare('SELECT shares, age FROM guest_sharing WHERE member_id = ?').bind(memberId).first();
-  return { shares: readShares(row && row.shares), age: Boolean(row && Number(row.age)) };
+  const shares = readShares(row?.shares);
+  return { shares, age: shares.length > 0 && Number(row.age) === 1 };
 }
 
 // { shares: ['page', 'launches', ...], age: true | false }. Sharing nothing deletes the row.
@@ -127,11 +137,11 @@ export async function saveGuestSharing(db, memberId, input, now = Date.now()) {
 // set to "Only you" and members not erased. `reach` is dropped where `page` is missing.
 export async function sharingRows(db) {
   const { results } = await db.prepare(`SELECT s.member_id AS memberId, s.shares, s.age FROM guest_sharing s
-    WHERE NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = s.member_id AND p.visibility = 'private')
+    WHERE NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = s.member_id AND p.visibility IS NOT 'sqs')
       AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = s.member_id)`).all();
   return (results || []).map((row) => {
     const shares = readShares(row.shares);
-    return { memberId: row.memberId, shares: shares.includes('page') ? shares : shares.filter((kind) => kind !== 'reach'), age: Boolean(Number(row.age)) };
+    return { memberId: row.memberId, shares, age: shares.includes('page') && Number(row.age) === 1 };
   });
 }
 
@@ -157,8 +167,7 @@ function cleanGuest(input) {
 }
 
 function readGuest(row, readerId) {
-  let cosigners = [];
-  try { cosigners = JSON.parse(row.cosigners || '[]'); } catch { /* none */ }
+  const cosigners = readCosigners(row.cosigners);
   return {
     id: Number(row.id), name: row.name, firm: row.firm, kind: row.kind, looking: row.looking, site: row.site,
     created: Number(row.created), cosigners, approved: Boolean(Number(row.approved_valid)),
@@ -173,7 +182,7 @@ function readGuest(row, readerId) {
 // Whether a guest is in: not suspended, approved by a current moderator/staff member (who is not
 // omitted or opted out), and still cosigned by at least one listed member (`members`).
 export function admitted(guest, members = null, roles = null, optOut = null) {
-  if (!guest || guest.suspended || !guest.approved) return false;
+  if (!guest || guest.suspended || !guest.approved || !Array.isArray(guest.cosigners)) return false;
   if (roles && !canOrganize(guest.approvedBy, roles)) return false;
   if (optOut && optOut.has(guest.approvedBy)) return false;
   const listed = members ? guest.cosigners.filter((id) => members.has(id)).length : guest.cosigners.length;
@@ -383,8 +392,7 @@ export async function guestByToken(db, token, now = Date.now()) {
   const row = await db.prepare(`SELECT g.id, g.approved_by, (${APPROVED}) AS approved_valid, g.suspended, ${COSIGNERS} AS cosigners FROM guests g
     WHERE g.token_hash = ? AND g.token_created > ? AND ${ACTIVE}`).bind(await sha256(token), now - LINK_MS).first();
   if (!row) return null;
-  let cosigners = [];
-  try { cosigners = JSON.parse(row.cosigners || '[]'); } catch { /* none */ }
+  const cosigners = readCosigners(row.cosigners);
   return { id: Number(row.id), approved: Boolean(Number(row.approved_valid)), approvedBy: row.approved_by || null, suspended: Boolean(Number(row.suspended)), cosigners };
 }
 
@@ -408,8 +416,7 @@ export async function activeGuest(db, id, version, now = Date.now()) {
   if (!row) return null;
   // Seen at most once an hour, so reading the site does not write on every request.
   if (!row.last_seen || now - Number(row.last_seen) > 3600000) await db.prepare('UPDATE guests SET last_seen = ? WHERE id = ?').bind(now, row.id).run();
-  let cosigners = [];
-  try { cosigners = JSON.parse(row.cosigners || '[]'); } catch { /* none */ }
+  const cosigners = readCosigners(row.cosigners);
   return { id: Number(row.id), name: row.name, firm: row.firm, kind: row.kind, looking: row.looking,
     approved: Boolean(Number(row.approved_valid)), approvedBy: row.approved_by || null, suspended: Boolean(Number(row.suspended)), cosigners };
 }
@@ -435,8 +442,7 @@ export async function pendingGuestCount(db, memberId, { members = null, roles = 
     )`).bind(memberId, memberId, memberId, now - LINK_MS, now, memberId, memberId, memberId, now - LINK_MS, now).all();
   let total = 0;
   for (const row of results || []) {
-    let cosigners = [];
-    try { cosigners = JSON.parse(row.cosigners || '[]'); } catch { /* none */ }
+    const cosigners = readCosigners(row.cosigners);
     const guest = { cosigners, suspended: Boolean(Number(row.suspended)), approved: Boolean(Number(row.approved_valid)), approvedBy: row.approved_by || null };
     if (!admitted(guest, members, roles, optOut)) continue;
     total += Number(row.open_reachouts || 0) + (Number(row.needs_link) ? 1 : 0);
@@ -452,8 +458,7 @@ export async function admittedGuestIds(db, ids, members, roles = null, optOut = 
     WHERE g.id IN (SELECT value FROM json_each(?)) AND ${ACTIVE}`).bind(JSON.stringify(wanted)).all();
   const admittedIds = new Set();
   for (const row of results) {
-    let cosigners = [];
-    try { cosigners = JSON.parse(row.cosigners || '[]'); } catch { /* none */ }
+    const cosigners = readCosigners(row.cosigners);
     const guest = { cosigners, suspended: Boolean(Number(row.suspended)), approved: Boolean(Number(row.approved_valid)), approvedBy: row.approved_by || null };
     if (admitted(guest, members, roles, optOut)) admittedIds.add(Number(row.id));
   }

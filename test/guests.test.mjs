@@ -9,8 +9,8 @@ import worker from '../worker.js';
 import { ensureCatalog } from '../catalog-storage.js';
 import { d1Adapter } from '../scripts/sqlite-adapter.mjs';
 import { profileKey } from '../profile-identity.js';
-import { MAX_COSIGNS, guestMemberKey, saveGuestSharing } from '../guests.js';
-import { MAX_OPEN_REACHOUTS, MAX_OPENINGS } from '../guest-board.js';
+import { activeGuest, admitted, guestFor, MAX_COSIGNS, guestMemberKey, saveGuestSharing } from '../guests.js';
+import { createReachout, MAX_OPEN_REACHOUTS, MAX_OPENINGS } from '../guest-board.js';
 
 const origin = 'https://catalog.test';
 // Members One (age 16), Two (age 17), Three, Four, and the moderator Mo.
@@ -818,4 +818,39 @@ test('Final clean-pass hardening: invalid interest id returns 400, ex-nominator 
   assert.equal((await f.share(TWO, [])).status, 200);
   f.doc.students.splice(idx, 0, removedMember);
   assert.ok(cookie);
+});
+
+test('corrupt sharing grants no access, including when a reach-out is written', async t => {
+  const f = await fixture(t);
+  const { cookie, id } = await guestIn(f);
+  await f.share(ONE, ['page', 'reach'], true);
+  await f.share(TWO, ['page']);
+  const key = await guestMemberKey(ONE, f.env.SESSION_SECRET);
+  for (const raw of ['{', 'null', '{"x":"page","y":"reach"}', '["page","reach",false]', '["page","reach","bad"]']) {
+    f.sqlite.prepare('UPDATE guest_sharing SET shares = ? WHERE member_id = ?').run(raw, ONE);
+    const people = await f.asGuest(cookie, '/api/guest/view');
+    assert.equal(people.status, 200);
+    assert.deepEqual(people.body.people.map(row => row.author), ['Two']);
+    assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).status, 404);
+    const attempt = await createReachout(f.db, id, ONE, { body: 'Example', requestId: randomUUID() });
+    assert.equal(attempt.status, 404);
+    assert.equal(count(f, 'guest_reachouts'), 0);
+  }
+  f.sqlite.prepare(`UPDATE guest_sharing SET shares = '["page"]', age = 2 WHERE member_id = ?`).run(ONE);
+  const item = await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key });
+  assert.equal(item.body.person.age, undefined);
+  f.sqlite.prepare("INSERT INTO member_pages(member_id, visibility) VALUES (?, 'broken')").run(ONE);
+  assert.equal((await f.asGuest(cookie, '/api/guest/item', { kind: 'person', key })).status, 404);
+});
+
+test('bad cosigner aggregates confer neither cosigner privileges nor guest admission', async () => {
+  for (const raw of ['{', '{}', 'null', JSON.stringify(ONE), JSON.stringify([ONE, null])]) {
+    const db = { prepare() { return { bind() { return this; }, async first() {
+      return { id: 1, last_seen: Date.now(), approved_valid: 1, approved_by: MOD, cosigners: raw };
+    } }; } };
+    const row = await guestFor(db, 1, ONE);
+    assert.deepEqual(row.cosigners, []);
+    assert.equal(row.cosigned, undefined);
+    assert.equal(admitted(await activeGuest(db, 1, 1), new Map([[ONE, {}]])), false);
+  }
 });

@@ -83,17 +83,19 @@ const refused = (status) => new Response(null, { status });
 
 async function fetchPicture(address, ownHost) {
   let url = imageAddress(address, ownHost);
+  const signal = AbortSignal.timeout(10000); // One deadline for all redirects and the body.
   for (let hop = 0; url && hop <= MAX_HOPS; hop += 1) {
     const response = await fetch(url.href, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(10000),
+      signal,
       headers: { Accept: 'image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8', 'User-Agent': 'Mozilla/5.0 (compatible; image-proxy)' },
     });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('Location');
       await response.body?.cancel().catch(() => {});
       // Every stop on the way is held to the same rules as the first address.
-      url = location ? imageAddress(new URL(location, url).href, ownHost) : null;
+      if (!location?.trim()) return null;
+      try { url = imageAddress(new URL(location, url).href, ownHost); } catch { return null; }
       continue;
     }
     if (response.status !== 200) { await response.body?.cancel().catch(() => {}); return null; }

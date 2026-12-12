@@ -5,7 +5,7 @@
 
 import { find as findLinks } from 'linkifyjs';
 import { labelFor } from './public-view.js';
-import { MAX_README, README_VERSION, renderReadme } from './readme.js';
+import { MAX_README, README_VERSION, renderReadme, storedTree } from './readme.js';
 
 export const MAX_PROJECTS = 12;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -37,12 +37,8 @@ function layoutOf(value) {
 export async function pageFor(db, memberId) {
   const row = await db.prepare('SELECT readme, tree, rendered, visibility, layout, revision FROM member_pages WHERE member_id = ?').bind(memberId).first();
   if (!row) return { readme: '', tree: [], visibility: 'sqs', layout: [...SECTIONS], revision: 0 };
-  let tree = null;
-  if (Number(row.rendered) === README_VERSION) {
-    try { tree = JSON.parse(row.tree); } catch { /* rebuilt below */ }
-  }
-  if (!Array.isArray(tree)) tree = renderReadme(row.readme).tree;
-  return { readme: row.readme, tree, visibility: row.visibility === 'private' ? 'private' : 'sqs',
+  const tree = storedTree(row.tree, row.rendered, row.readme);
+  return { readme: row.readme, tree, visibility: row.visibility === 'sqs' ? 'sqs' : 'private',
     layout: layoutOf(row.layout) || [...SECTIONS], revision: Number(row.revision) };
 }
 
@@ -75,10 +71,20 @@ export async function savePage(db, memberId, input) {
 
 // ---------- projects ----------
 
+export function projectLinksFrom(text) {
+  try {
+    const links = JSON.parse(text);
+    if (!Array.isArray(links) || links.length > 6) return [];
+    return links.filter(link => {
+      if (typeof link?.url !== 'string' || typeof link.label !== 'string' || link.url.length > 2048) return false;
+      const url = new URL(link.url);
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+    });
+  } catch { return []; }
+}
+
 function readProject(row) {
-  let links = [];
-  try { links = JSON.parse(row.links); } catch { /* shown without links */ }
-  return { id: row.id, title: row.title, description: row.description, links, revision: Number(row.revision) };
+  return { id: row.id, title: row.title, description: row.description, links: projectLinksFrom(row.links), revision: Number(row.revision) };
 }
 
 export async function projectsFor(db, memberId) {

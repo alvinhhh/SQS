@@ -170,6 +170,43 @@ export function renderReadme(markdown, { videos = false } = {}) {
   return { tree, images: count.images };
 }
 
+// Stored trees are a rendering cache. Check the nested structure before walking
+// it or signing picture URLs. Corrupt entries can be rebuilt from the original text.
+function validTree(tree, videos) {
+  let nodes = 0, images = 0, players = 0;
+  function valid(children, depth) {
+    if (!Array.isArray(children) || depth > MAX_DEPTH) return false;
+    return children.every(node => {
+      if (++nodes > MAX_NODES) return false;
+      if (typeof node === 'string') return true;
+      if (!node || !README_TAGS.includes(node.t) || !node.a || typeof node.a !== 'object' || Array.isArray(node.a)) return false;
+      const { t, a, c } = node;
+      if (Object.values(a).some(value => !['string', 'number', 'boolean'].includes(typeof value))) return false;
+      if (t === 'img' && (!imageAddress(a.src) || ++images > MAX_IMAGES)) return false;
+      if (t === 'a' && !linkAddress(a.href)) return false;
+      if (t === 'video') {
+        if (!videos || ++players > MAX_VIDEOS || !['youtube', 'drive'].includes(a.kind)
+            || typeof a.id !== 'string' || !/^[a-zA-Z0-9_-]{10,100}$/.test(a.id)
+            || (a.poster && !imageAddress(a.poster))) return false;
+      }
+      if ((t === 'img' || t === 'video') && c?.length !== 0) return false;
+      return valid(c, depth + 1);
+    });
+  }
+  return valid(tree, 0);
+}
+
+export function storedTree(text, version, markdown, { videos = false } = {}) {
+  if (Number(version) === README_VERSION) {
+    try {
+      const tree = JSON.parse(text);
+      if (validTree(tree, videos)) return tree;
+    } catch { /* rebuild from markdown */ }
+  }
+  if (typeof markdown !== 'string' || markdown.length > MAX_README) return [];
+  try { return renderReadme(markdown, { videos }).tree; } catch { return []; }
+}
+
 // The same tree with each picture's address replaced by this site's own address for it.
 export async function withProxiedImages(tree, proxied) {
   const out = [];

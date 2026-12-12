@@ -11,9 +11,9 @@ const SHORT_DAY = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/;
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const SHOWN_LAUNCH = `(l.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility = 'private'))
+const SHOWN_LAUNCH = `(l.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = l.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = l.member_id)`;
-const SHOWN_UPDATE = `(u.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = u.member_id AND g.visibility = 'private'))
+const SHOWN_UPDATE = `(u.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = u.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = u.member_id)`;
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -151,17 +151,18 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
     db.prepare(
       `SELECT l.id, l.member_id AS memberId, l.day, l.title, l.tagline, l.project_id AS projectId, p.title AS project,
         ${commentCount('launch', 'l.id')} AS commentCount,
-        (SELECT json_object('id', a.id, 'title', a.title, 'kind', a.kind) FROM member_asks a
-          WHERE a.member_id = l.member_id AND a.project_id = l.project_id AND a.resolved = 0 AND a.expires > ?
-          AND ${notHidden('ask', 'a.id')} ORDER BY a.id DESC LIMIT 1) AS openAsk,
+        ask.id AS askId, ask.title AS askTitle, ask.kind AS askKind,
         (SELECT COUNT(*) FROM launch_votes v WHERE v.launch_id = l.id) AS votes,
         EXISTS (SELECT 1 FROM launch_votes v WHERE v.launch_id = l.id AND v.member_id = ?) AS voted
        FROM member_launches l
        LEFT JOIN member_projects p ON p.id = l.project_id AND p.member_id = l.member_id
+       LEFT JOIN member_asks ask ON ask.id = (SELECT a.id FROM member_asks a
+          WHERE a.member_id = l.member_id AND a.project_id = l.project_id AND a.resolved = 0 AND a.expires > ?
+          AND ${notHidden('ask', 'a.id')} ORDER BY a.id DESC LIMIT 1)
        WHERE ${SHOWN_LAUNCH} AND ${notHidden('launch', 'l.id')}
        AND l.day IN (SELECT value FROM json_each(?))
        ORDER BY l.id DESC`
-    ).bind(now, who, who, days),
+    ).bind(who, now, who, days),
     db.prepare(
       `SELECT u.id, u.launch_id AS launchId, l.title AS launchTitle, u.member_id AS memberId, u.day, u.body,
         ${commentCount('launch-update', 'u.id')} AS commentCount
@@ -191,7 +192,7 @@ export async function sundayIssue(db, ownId, members, byline, { week = '', now =
       day: row.day,
       title: row.title,
       tagline: row.tagline || '',
-      ...(row.openAsk ? { openAsk: JSON.parse(row.openAsk) } : {}),
+      ...(row.askId ? { openAsk: { id: Number(row.askId), title: row.askTitle, kind: row.askKind } } : {}),
       votes: Number(row.votes || 0),
       voted: Boolean(Number(row.voted)),
       commentCount: Number(row.commentCount || 0),

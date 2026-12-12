@@ -40,7 +40,7 @@ export async function setCoauthor(db, ownerId, launchId, memberId, invite, now =
   if (!already && Number(count.n) >= MAX_COAUTHORS) return { status: 409, message: `A launch can name up to ${MAX_COAUTHORS} co-authors.` };
   if (!already) {
     const added = await db.prepare(`INSERT INTO launch_coauthors (launch_id, member_id, status, created) SELECT ?, ?, 'invited', ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED}
-      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')
+      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs')
       AND (SELECT COUNT(*) FROM launch_coauthors WHERE launch_id = ?) < ?
       ON CONFLICT(launch_id, member_id) DO NOTHING`).bind(launchId, memberId, now, memberId, ownerId, memberId, launchId, MAX_COAUTHORS).run();
     if (!added.meta.changes && !await db.prepare('SELECT 1 FROM launch_coauthors WHERE launch_id = ? AND member_id = ?').bind(launchId, memberId).first()) {
@@ -59,7 +59,7 @@ export async function answerCoauthor(db, memberId, launchId, accept, now = Date.
   if (accept) {
     const saved = await db.prepare(`UPDATE launch_coauthors SET status = 'accepted' WHERE launch_id = ? AND member_id = ?
         AND NOT EXISTS (SELECT 1 FROM catalog_omissions WHERE member_id IN (?, ?))
-        AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')
+        AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs')
         AND ${notHidden('launch', 'launch_coauthors.launch_id')}`).bind(launchId, memberId, memberId, row.owner, row.owner).run();
     if (!saved.meta.changes) return missingLaunch;
     return { status: 200, coauthor: 'accepted' };
@@ -99,19 +99,19 @@ export async function saveVouch(db, voucherId, voucheeId, input, now = Date.now(
   if (voucherId === voucheeId) return { status: 400, message: 'You cannot vouch for yourself.' };
   const body = vouchText(input.text);
   if (!body || body.length > MAX_VOUCH) return { status: 400, message: `Write a vouch of up to ${MAX_VOUCH} characters.` };
-  const page = await db.prepare("SELECT 1 AS hidden FROM member_pages WHERE member_id = ? AND visibility = 'private'").bind(voucheeId).first();
+  const page = await db.prepare("SELECT 1 AS hidden FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs'").bind(voucheeId).first();
   if (page) return { status: 403, message: 'This member’s page is set to “Only you”.' };
   const existing = await db.prepare('SELECT id FROM vouches WHERE voucher_id = ? AND vouchee_id = ?').bind(voucherId, voucheeId).first();
   if (existing) {
     const saved = await db.prepare(`UPDATE vouches SET body = ?, updated = ? WHERE id = ? AND ${NOT_OMITTED} AND ${NOT_OMITTED}
-      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')`)
+      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs')`)
       .bind(body, now, existing.id, voucherId, voucheeId, voucheeId).run();
     if (!saved.meta.changes) return { status: 403, message: 'This entry is unavailable.' };
     return { status: 200, saved: true };
   }
   const count = await db.prepare('SELECT COUNT(*) AS n FROM vouches WHERE voucher_id = ?').bind(voucherId).first();
   if (Number(count.n) >= MAX_VOUCHES_GIVEN) return { status: 409, message: `You can vouch for up to ${MAX_VOUCHES_GIVEN} members.` };
-  const added = await db.prepare(`INSERT INTO vouches (voucher_id, vouchee_id, body, day, created, updated) SELECT ?, ?, ?, ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED} AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private') AND (SELECT COUNT(*) FROM vouches WHERE voucher_id = ?) < ?
+  const added = await db.prepare(`INSERT INTO vouches (voucher_id, vouchee_id, body, day, created, updated) SELECT ?, ?, ?, ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED} AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs') AND (SELECT COUNT(*) FROM vouches WHERE voucher_id = ?) < ?
     ON CONFLICT(voucher_id, vouchee_id) DO NOTHING`).bind(voucherId, voucheeId, body, pacificDate.format(new Date(now)), now, now, voucherId, voucheeId, voucheeId, voucherId, MAX_VOUCHES_GIVEN).run();
   if (!(added.meta && added.meta.changes)) return { status: 403, message: 'This entry is unavailable.' };
   return { status: 200, saved: true };

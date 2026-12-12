@@ -2,6 +2,47 @@ import { introductionFields, MAX_SUBJECTS, reviewedSubjects, subjectNames } from
 import { linkedUpdate } from './profiles.js';
 import { commentCount } from './comments.js';
 import { hiddenFlag, notHidden } from './moderation.js';
+import { keyOf } from './public-view.js';
+
+// A bulk import is one KV value. Discard an unusable row or optional field,
+// but never use a partial opt-out list or fall back to an older directory.
+export class InvalidDirectory extends Error {}
+
+export function parseDirectory(text) {
+  let doc;
+  try { doc = JSON.parse(text); } catch { throw new InvalidDirectory(); }
+  const record = value => value && typeof value === 'object' && !Array.isArray(value);
+  const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
+  if (!record(doc) || !Array.isArray(doc.students)
+      || (doc.optOut !== undefined && (!strings(doc.optOut) || doc.optOut.some(id => !id.trim() || id.trim() !== id)))
+      || (doc.demo !== undefined && typeof doc.demo !== 'boolean')) throw new InvalidDirectory();
+  if (typeof doc.source?.channelUrl !== 'string') delete doc.source;
+  const labels = value => record(value) && Object.keys(value).every(key => key && keyOf(new Set(key.split('+'))) === key);
+  doc.students = doc.students.filter(student => {
+    if (!record(student) || typeof student.id !== 'string' || !student.id.trim() || student.id.trim() !== student.id) return false;
+    if (Number.isInteger(student.grade)) student.grade = String(student.grade);
+    for (const key of ['discord', 'name', 'intro', 'location', 'grade', 'posted', 'selectedIntro']) {
+      if (student[key] != null && typeof student[key] !== 'string') return false;
+    }
+    // Malformed redaction metadata cannot safely be discarded while retaining the text.
+    if (student.texts != null && (student.cuts != null || !labels(student.texts) || !strings(Object.values(student.texts)))) return false;
+    if (student.cuts != null && (!labels(student.cuts) || Object.values(student.cuts).some(pairs =>
+      !Array.isArray(pairs) || pairs.some(pair => !strings(pair) || pair.length !== 2 || !pair[0]
+        || !student.intro?.includes(pair[0]) || student.intro.indexOf(pair[0]) !== student.intro.lastIndexOf(pair[0]))))) return false;
+    for (const key of ['subjects', 'matches', 'messageIds']) {
+      if (student[key] != null && !strings(student[key])) student[key] = [];
+    }
+    if (student.links) student.links = Array.isArray(student.links)
+      ? student.links.filter(link => typeof link?.url === 'string' && (link.label == null || typeof link.label === 'string')) : [];
+    if (student.contact) student.contact = Array.isArray(student.contact)
+      ? student.contact.filter(item => typeof item?.value === 'string' && (item.label == null || typeof item.label === 'string')) : [];
+    return true;
+  });
+  for (const [field, valid] of [['messageMatches', strings], ['messageMatchReasons', record]]) {
+    if (doc[field]) doc[field] = Object.fromEntries(Object.entries(doc[field]).filter(([, value]) => valid(value)));
+  }
+  return doc;
+}
 
 // Selected Discord messages and member posts live outside the bulk directory import.
 export const catalogSchema = [
@@ -358,7 +399,7 @@ export async function saveChosenSubjects(db, memberId, input, current = []) {
 
 // A page set to "only me" keeps its updates from everyone but its owner, and so does a moderator
 // hiding one update.
-const SHOWN = `(member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility = 'private')
+const SHOWN = `(member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = profile_updates.member_id AND p.visibility IS NOT 'sqs')
   AND ${notHidden('update', 'profile_updates.seq')}))`;
 
 // The posting dates of each member's updates, oldest first. `ownId` is the reader's own entry.

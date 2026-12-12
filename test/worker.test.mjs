@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker.js';
+import { servePicture } from '../image-proxy.js';
 
 const ORIGIN = 'https://catalog.test';
 const GUILD = '100000000000000010';
@@ -1242,6 +1243,20 @@ test('a selected introduction is published once, grouped by author and restricte
   await sendAction(action);
   assert.equal(replies.pop(), 'This entry is unavailable.');
   assert.equal((await (await get(env, '/api/directory', viewer)).json()).total, 0);
+
+  // The deferred webhook can time out after the acknowledgement. Its URL is secret.
+  const logged = t.mock.method(console, 'error', () => {});
+  let delivery;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    delivery = init;
+    throw new DOMException(url, 'TimeoutError');
+  });
+  assert.equal((await sendAction(action)).type, 5);
+  assert.equal(delivery.method, 'PATCH');
+  assert.equal(delivery.redirect, 'error');
+  assert.ok(delivery.signal instanceof AbortSignal);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.deepEqual(logged.mock.calls[0].arguments, ['Could not deliver the catalog command result.']);
 });
 
 test('a member can remove their age, school year and location for good', { skip: !sqlite }, async (t) => {
@@ -1401,4 +1416,172 @@ test('cold sign-in, network and hourly upkeep fit the initialized D1 free-plan b
   await job;
   assert.equal((await db.prepare("SELECT building FROM member_status WHERE member_id = '42'").first()).building, '');
   assert.ok(queries < 35, String(queries));
+});
+
+test('OAuth timeouts and unreadable or incomplete Discord responses clear state without a session', async t => {
+  const observed = [];
+  const deadlines = t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('late', 'TimeoutError')));
+  let stage, reply;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    observed.push(init);
+    if (stage === 'member' && url.endsWith('/token')) return Response.json({ access_token: 'fixture' });
+    if (reply === 'timeout') init.signal.throwIfAborted();
+    return new Response(reply);
+  });
+  for ([stage, reply] of [['token', 'timeout'], ['member', 'timeout'], ['token', '<html>'], ['member', '{'],
+    ['token', '{"access_token":{}}'], ['member', '{}'], ['member', '{"user":{"id":"42"}}']]) {
+    observed.length = 0;
+    const { response, cookies } = await signIn(makeEnv(), 'member');
+    assert.equal(response.headers.get('Location'), '/?denied=failed');
+    assert.equal(cookies, '');
+    assert.match(response.headers.getSetCookie()[0], /sqs_oauth_state=;.*Max-Age=0/);
+    assert.equal(observed.length, stage === 'member' ? 2 : 1);
+    assert.ok(observed.every(init => init.signal instanceof AbortSignal && init.redirect === 'error'));
+  }
+  assert.ok(deadlines.mock.calls.every(({ arguments: [ms] }) => ms > 0 && ms <= 10000));
+});
+
+test('a bad redirect or timeout yields 502 and a valid redirect shares the original image deadline', async t => {
+  const request = new Request(ORIGIN + '/img/test');
+  const calls = [];
+  let location;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, signal: init.signal });
+    if (url.endsWith('/second')) return new Response('bytes', { headers: { 'Content-Type': 'image/png' } });
+    if (location === 'timeout') throw new DOMException('late', 'TimeoutError');
+    return new Response(null, { status: 302, headers: location === null ? {} : { Location: location } });
+  });
+  const load = () => servePicture(request, 'https://cdn.example.org/first', { cacheControl: 'no-store' });
+  for (location of ['https://[bad', 'https://invalid.example:xyz/', '', null, 'timeout']) {
+    calls.length = 0;
+    assert.equal((await load()).status, 502);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].signal instanceof AbortSignal);
+  }
+  calls.length = 0;
+  location = '/second';
+  const result = await load();
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get('Cache-Control'), 'no-store');
+  assert.equal(calls[1].url, 'https://cdn.example.org/second');
+  assert.equal(calls[0].signal, calls[1].signal);
+});
+
+test('hourly cleanup logs each failed job and still runs the other jobs', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const { ensureCatalog } = await import('../catalog-storage.js');
+  const db = memoryDatabase(t);
+  await ensureCatalog(db);
+  const jobs = ['revoked_sessions', 'member_status', 'member_trips'];
+  for (const [index, failed] of jobs.entries()) {
+    await db.prepare("INSERT OR REPLACE INTO revoked_sessions VALUES ('old', 1)").run();
+    await db.prepare("INSERT OR REPLACE INTO member_status(member_id, building, updated) VALUES ('42', 'old', 1)").run();
+    await db.prepare("INSERT OR REPLACE INTO member_trips(id, member_id, request_id, city, city_key, start_day, end_day) VALUES (1, '42', 'a', 'Town', 'town', '2020-01-01', '2020-01-02')").run();
+    const env = makeEnv({ DB: { prepare(sql) {
+      if (!sql.includes(failed)) return db.prepare(sql);
+      if (index === 0) throw new Error('prepare failed');
+      return { bind() { return this; }, async run() {
+        if (index === 1) throw new Error('write failed');
+        return { success: false };
+      } };
+    } } });
+    let job;
+    await worker.scheduled({ scheduledTime: Date.now() }, env, { waitUntil(work) { job = work; } });
+    await job;
+    assert.equal(logged.mock.callCount(), index + 1);
+    assert.match(logged.mock.calls[index].arguments[0], [/expired sessions/, /stale statuses/, /old trips/][index]);
+    assert.equal(Boolean(await db.prepare('SELECT 1 FROM revoked_sessions').first()), index === 0);
+    assert.equal((await db.prepare('SELECT building FROM member_status').first()).building, index === 1 ? 'old' : '');
+    assert.equal(Boolean(await db.prepare('SELECT 1 FROM member_trips').first()), index === 2);
+  }
+});
+
+test('bad optional KV fields stay local to their row and a corrupt directory or opt-out list never reuses a cached roster', async t => {
+  fakeDiscord(t);
+  const logged = t.mock.method(console, 'error', () => {});
+  let stored = JSON.stringify({ students: [
+    null, { id: {}, name: 'Invalid' }, { id: '1', name: 'Invalid cuts', cuts: { age: [null] } },
+    { id: '2', intro: 'Bad labels', texts: false }, { id: '3', intro: 'Bad labels', texts: {}, cuts: {} },
+    { id: '4', intro: 'Bad labels', cuts: { age: [['absent', '']] } },
+    { id: '5', intro: 'Bad labels', cuts: { age: [['Bad']] } }, { id: '6', intro: 'Bad labels', cuts: { unknown: [] } },
+    { id: '7', name: 'Other', intro: 'Test', grade: 11, matches: {}, links: [null], contact: 'no', subjects: 'bad' },
+    { id: '42', name: 'Member', intro: 'Test', subjects: ['Art'] },
+  ], messageMatches: { 7: null }, messageMatchReasons: { 7: null }, optOut: ['88'] });
+  const env = makeEnv({ DIRECTORY: { get: async () => stored } });
+  const { cookies } = await signIn(env, 'member');
+  const list = () => get(env, '/api/directory', cookies);
+  const valid = stored;
+  const entries = (await (await list()).json()).entries;
+  assert.deepEqual(entries.map(row => row.name), ['Member', 'Other']);
+  assert.deepEqual(entries[1].subjects, []);
+  assert.equal(entries[1].grade, '11');
+  for (stored of ['', '{"sensitive-fragment"', '{}', '{"students":{},"optOut":[]}', '{"students":[],"optOut":[null]}',
+    '{"students":[],"optOut":[" "]}', '{"students":[],"optOut":"7"}', '{"students":[],"demo":"false"}']) {
+    const response = await list();
+    assert.equal(response.status, 503);
+    assert.doesNotMatch(await response.text(), /Member|Other|sensitive-fragment/);
+  }
+  assert.doesNotMatch(JSON.stringify(logged.mock.calls.map(call => call.arguments)), /sensitive-fragment/);
+  stored = valid;
+  assert.deepEqual((await (await list()).json()).entries, entries);
+});
+
+test('invalid stored removals hide every field on reads and stay hidden across an unrelated edit', async t => {
+  fakeDiscord(t);
+  const db = memoryDatabase(t);
+  const doc = { students: [{ id: '42', name: 'Member', age: 18, location: 'Town', grade: 'Senior',
+    intro: 'Hello, 18, Senior, Town.', cuts: { age: [[', 18', '']], location: [[', Town', '']], grade: [[', Senior', '']] } }] };
+  const env = makeEnv({ DB: db, DIRECTORY: { get: async () => JSON.stringify(doc) } });
+  const { cookies } = await signIn(env, 'member');
+  for (const hide of ['{', '{}', 'null', '["bad"]', '[null]', '']) {
+    await db.prepare("INSERT OR REPLACE INTO additions VALUES ('42', '{', '[]', 1, ?)").bind(hide).run();
+    const list = await (await get(env, '/api/directory', cookies)).json();
+    const row = list.entries[0];
+    assert.deepEqual([row.age, row.grade, row.location, row.excerpt, row.editRevision], [null, undefined, null, 'Hello.', 1]);
+    assert.equal((await (await get(env, '/api/directory?q=Town', cookies)).json()).matched, 0);
+    const save = await post(env, '/api/me', { links: ['https://example.org'], contact: [], hide: [], revision: 1 }, cookies);
+    assert.equal(save.status, 200);
+    assert.deepEqual(JSON.parse((await db.prepare('SELECT hide FROM additions').first()).hide), ['age', 'grade', 'location']);
+    assert.equal((await (await get(env, '/api/directory', cookies)).json()).entries[0].excerpt, 'Hello.');
+  }
+});
+
+test('incomplete D1 reads cannot grant a live session or release hidden fields', async t => {
+  fakeDiscord(t);
+  t.mock.method(console, 'error', () => {});
+  const env = makeEnv();
+  const { cookies } = await signIn(env, 'member');
+  const prepare = env.DB.prepare;
+  let failed = 'SELECT member_id, hide FROM additions';
+  env.DB.prepare = sql => sql.startsWith(failed) ? {
+    bind() { return this; }, async all() { return { success: false, results: [] }; },
+  } : prepare(sql);
+  const rows = (await (await get(env, '/api/directory', cookies)).json()).entries;
+  assert.ok(rows.every(row => !row.age));
+  failed = 'SELECT session_id FROM revoked_sessions';
+  assert.equal((await get(env, '/api/directory', cookies)).status, 401);
+});
+
+test('a removal made while KV is pending takes effect on this read and malformed omissions block all rows', async t => {
+  fakeDiscord(t);
+  t.mock.method(console, 'error', () => {});
+  const db = memoryDatabase(t);
+  const text = JSON.stringify({ students: [{ id: '42', name: 'Member', intro: 'Hello, 18.', age: 18, cuts: { age: [[', 18', '']] } }] });
+  const env = makeEnv({ DB: db, DIRECTORY: { get: async () => text } });
+  const { cookies } = await signIn(env, 'member');
+  const page = await (await get(env, '/api/directory', cookies)).json();
+  assert.equal(page.entries[0].age, 18);
+  for (const path of ['/api/directory', '/api/entry?key=0&v=' + page.version]) {
+    await db.prepare('DELETE FROM additions').run();
+    const started = Promise.withResolvers(), pending = Promise.withResolvers();
+    env.DIRECTORY.get = () => { started.resolve(); return pending.promise; };
+    const reading = get(env, path, cookies);
+    await started.promise;
+    await db.prepare(`INSERT INTO additions VALUES ('42', '[]', '[]', 1, '["age"]')`).run();
+    pending.resolve(text);
+    const data = await (await reading).json();
+    assert.equal(data.entries ? data.entries[0].excerpt : data.intro, 'Hello.');
+  }
+  await db.prepare("INSERT INTO catalog_omissions VALUES ('')").run();
+  assert.equal((await get(env, '/api/directory', cookies)).status, 503);
 });

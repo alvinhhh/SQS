@@ -33,7 +33,7 @@ const likeOf = (words) => '%' + words.replace(/[\\%_]/g, '\\$&') + '%';
 
 // What a reader may see of a post by `alias`.member_id: their own, or a post on a page members can
 // see, from someone still listed, that no moderator hid. One ? (the reader).
-const shown = (alias, kind, id = alias + '.id') => `(${alias}.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias}.member_id AND g.visibility = 'private'))
+const shown = (alias, kind, id = alias + '.id') => `(${alias}.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = ${alias}.member_id AND g.visibility IS NOT 'sqs'))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = ${alias}.member_id) AND ${notHidden(kind, id)}`;
 
 // ---------- follows ----------
@@ -42,7 +42,7 @@ export async function setFollow(db, followerId, followeeId, on, now = Date.now()
   if (followerId === followeeId) return { status: 400, message: 'You cannot follow yourself.' };
   if (on) {
     const added = await db.prepare(`INSERT INTO follows (follower_id, followee_id, created) SELECT ?, ?, ? WHERE ${NOT_OMITTED} AND ${NOT_OMITTED}
-      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility = 'private')
+      AND NOT EXISTS (SELECT 1 FROM member_pages WHERE member_id = ? AND visibility IS NOT 'sqs')
       AND (SELECT COUNT(*) FROM follows WHERE follower_id = ?) < ?
       ON CONFLICT(follower_id, followee_id) DO NOTHING`).bind(followerId, followeeId, now, followerId, followeeId, followeeId, followerId, MAX_FOLLOWS).run();
     if (!added.meta.changes && !await isFollowing(db, followerId, followeeId)) {
@@ -201,7 +201,7 @@ export async function searchAll(db, readerId, members, query, now = Date.now()) 
     run(`SELECT 'update' AS type, u.seq AS id, u.member_id AS memberId, u.day, u.body AS text, ${commentCount('update', 'u.seq')} AS comments
       FROM profile_updates u WHERE u.deleted = 0 AND ${shown('u', 'update', 'u.seq')} AND ${has('u.body')} ORDER BY u.seq DESC`, 1),
     run(`SELECT p.id, p.member_id AS memberId, p.title, p.description AS text FROM member_projects p
-      WHERE (p.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = p.member_id AND g.visibility = 'private'))
+      WHERE (p.member_id = ? OR NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = p.member_id AND g.visibility IS NOT 'sqs'))
         AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = p.member_id)
         AND ${has('p.title', 'p.description')} ORDER BY p.id DESC`, 2),
   ]);

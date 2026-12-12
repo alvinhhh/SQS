@@ -50,9 +50,12 @@ export async function createReachout(db, guestId, memberId, input, now = Date.no
   if (already) return already.member_id === memberId ? { status: 200, reachout: readReachout(already) } : retry;
   const added = await db.prepare(`INSERT INTO guest_reachouts (guest_id, member_id, request_id, body, created)
     SELECT ?, ?, ?, ?, ? WHERE ${GUEST_IN('?')} AND ${NOT_OMITTED}
-      AND NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = ? AND p.visibility = 'private')
+      AND NOT EXISTS (SELECT 1 FROM member_pages p WHERE p.member_id = ? AND p.visibility IS NOT 'sqs')
       AND EXISTS (SELECT 1 FROM guest_sharing s WHERE s.member_id = ?
-        AND EXISTS (SELECT 1 FROM json_each(s.shares) WHERE value = 'reach') AND EXISTS (SELECT 1 FROM json_each(s.shares) WHERE value = 'page'))
+        AND CASE WHEN json_valid(s.shares) THEN json_type(s.shares) = 'array'
+          AND NOT EXISTS (SELECT 1 FROM json_each(s.shares) WHERE type != 'text' OR value NOT IN ('page','launches','asks','reach'))
+          AND EXISTS (SELECT 1 FROM json_each(s.shares) WHERE value = 'reach')
+          AND EXISTS (SELECT 1 FROM json_each(s.shares) WHERE value = 'page') ELSE 0 END)
       AND (SELECT COUNT(*) FROM guest_reachouts WHERE guest_id = ? AND status = 'open') < ${MAX_OPEN_REACHOUTS}
       AND NOT EXISTS (SELECT 1 FROM guest_reachouts WHERE guest_id = ? AND member_id = ? AND status IN ('declined', 'blocked'))
     ON CONFLICT DO NOTHING`)

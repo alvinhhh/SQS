@@ -24,7 +24,7 @@ export const MAX_ASK_BODY = 2000;
 export const MAX_ASK_SEARCH = 80;
 
 // A post a moderator hid is kept from everyone but its author.
-const SHOWN = `(a.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = a.member_id AND g.visibility = 'private')
+const SHOWN = `(a.member_id = ? OR (NOT EXISTS (SELECT 1 FROM member_pages g WHERE g.member_id = a.member_id AND g.visibility IS NOT 'sqs')
     AND ${notHidden('ask', 'a.id')}))
   AND NOT EXISTS (SELECT 1 FROM catalog_omissions o WHERE o.member_id = a.member_id)`;
 
